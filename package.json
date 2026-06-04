@@ -19,7 +19,7 @@
 		"release": "./scripts/release.sh"
 	},
 	"devDependencies": {
-		"@icp-sdk/bindgen": "^0.3.0",
+		"@icp-sdk/bindgen": "^0.4.0",
 		"prettier": "^3.8.2",
 		"prettier-plugin-motoko": "^0.13.0",
 		"prettier-plugin-organize-imports": "^4.3.0"
