@@ -13,7 +13,7 @@ escrow = { path = "src/escrow" }
 ic-cdk = "0.20"
 ic-cdk-macros = "0.20"
 ic-cdk-timers = "1.0"
-pocket-ic = "13.0.0"
+pocket-ic = "14.0.0"
 
 [workspace.lints.rust]
 warnings = "deny"
