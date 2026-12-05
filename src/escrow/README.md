@@ -21,6 +21,7 @@ Two distinct mechanisms gate funds across the lifecycle:
 
 - The creator's consent is automatically set to `Accepted` at creation time.
 - For deals with a known counterparty, the counterparty must call `consent_deal` before funding can proceed.
+- A first `consent_deal` after `expires_at_ns` is rejected with `Expired` and pulls nothing; the creator can still cancel the deal and recover the deposit.
 - For tips (unknown recipient), the recipient's consent is implicitly granted when they claim.
 - Either party can call `reject_deal` to permanently refuse, transitioning the deal to `Rejected`.
 

@@ -28,12 +28,13 @@ use escrow::{
     api::deals::{
         errors::EscrowError,
         params::{
-            AcceptDealArgs, ConsentDealArgs, CreateDealArgs, FundDealArgs, ReclaimDealArgs,
-            RejectDealArgs,
+            AcceptDealArgs, CancelDealArgs, ConsentDealArgs, CreateDealArgs, FundDealArgs,
+            ReclaimDealArgs, RejectDealArgs,
         },
         results::{
-            AcceptDealResult, ConsentDealResult, CreateDealResult, DealView, GetDealResult,
-            ProcessExpiredDealsResult, ReclaimDealResult, RejectDealResult, SignDealResult,
+            AcceptDealResult, CancelDealResult, ConsentDealResult, CreateDealResult, DealView,
+            GetDealResult, ProcessExpiredDealsResult, ReclaimDealResult, RejectDealResult,
+            SignDealResult,
         },
     },
     types::{
@@ -863,4 +864,61 @@ fn consent_deal_without_approval_returns_dispute_reserve_required() {
         ConsentDealResult::Err(EscrowError::DisputeReserveRequired) => {}
         other => panic!("expected DisputeReserveRequired, got {other:?}"),
     }
+}
+
+// ---------------------------------------------------------------------------
+// consent_deal after expiry
+// ---------------------------------------------------------------------------
+
+#[test]
+fn consent_deal_after_expiry_is_rejected_and_pulls_nothing() {
+    // A late consent used to fund an already expired deal: neither
+    // party could sign or open a dispute any more, and the expiry
+    // sweep settled it to the recipient on the default-YES rule.
+    let (pic, escrow, ledger) = setup();
+    let amount: u128 = 1_000_000_000;
+    let lf = ledger.fee;
+    ledger.approve(
+        payer(),
+        escrow.canister_id(),
+        payer_create_approval(amount, lf),
+    );
+    let deal = create_bound_deal_as(&escrow, payer(), &ledger, amount, short_expiry(&pic));
+    ledger.approve(
+        recipient(),
+        escrow.canister_id(),
+        deal.fees.dispute_reserve_per_party + lf,
+    );
+    pic.advance_time(Duration::from_mins(2));
+    pic.tick();
+    let recipient_before = ledger.balance_of_owner(recipient());
+
+    let result = try_consent(&escrow, recipient(), deal.id);
+
+    match result {
+        ConsentDealResult::Err(EscrowError::Expired) => {}
+        other => panic!("expected Expired, got {other:?}"),
+    }
+    assert_eq!(ledger.balance_of_owner(recipient()), recipient_before);
+    assert_eq!(
+        use_get_deal(&escrow, payer(), deal.id).status,
+        DealStatus::Created
+    );
+
+    // The payer can still take the deposit back.
+    let cancelled: CancelDealResult = escrow
+        .update(
+            payer(),
+            "cancel_deal",
+            (CancelDealArgs { deal_id: deal.id },),
+        )
+        .expect("cancel_deal call");
+    assert!(
+        matches!(cancelled, CancelDealResult::Ok(_)),
+        "cancel_deal: {cancelled:?}"
+    );
+    assert_eq!(
+        use_get_deal(&escrow, payer(), deal.id).status,
+        DealStatus::Cancelled
+    );
 }

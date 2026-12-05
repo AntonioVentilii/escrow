@@ -467,7 +467,7 @@ pub async fn consent(
 ) -> Result<DealView, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
 
-    let is_payer = validation::validate_can_consent(&deal, caller)?;
+    let is_payer = validation::validate_can_consent(&deal, caller, now)?;
 
     // Idempotent short-circuit: caller already consented (and, if
     // they were the counterparty, already deposited their
