@@ -4,19 +4,19 @@ An escrow engine for the [Internet Computer](https://internetcomputer.org/): a s
 
 **Who it is for.** Apps where people who don't know each other exchange value and part of the deal happens off-chain: a peer-to-peer trade paid by bank transfer, a freelance job, a second-hand sale, a tip sent as a link. The canister cannot see whether the goods arrived or the transfer landed, so the two parties tell it, and human arbitration takes over when they disagree.
 
-**Why the Internet Computer.** The canister holds the funds itself, each deal in its own subaccount, and moves them with ICRC-1 / ICRC-2 calls: no bridge, no off-chain server, no keeper bot. On-chain timers handle expiry, the management canister's `raw_rand` draws the arbitrator panels, and any ICRC token works, including chain-key tokens such as ckBTC, ckETH and ckUSDC.
+**Why the Internet Computer.** The canister holds the funds itself, each deal in its own subaccount, and moves them with ICRC-1 / ICRC-2 calls: no bridge, no off-chain server, no keeper bot. On-chain timers handle expiry, the management canister's `raw_rand` draws the arbitrator panels, and any token whose ledger implements ICRC-1 and ICRC-2 works (deposits use `icrc2_transfer_from`), including chain-key tokens such as ckBTC, ckETH and ckUSDC.
 
 > [!WARNING]
 > Pre-1.0 and not audited. The staging canister is reinstalled on every deploy. Do not use it with funds you cannot afford to lose. See [What is not there yet](#what-is-not-there-yet).
 
 ## How a deal works
 
-1. **Create.** One party creates the deal and, in the same call, deposits what it owes: the payer the amount, each party a small dispute reserve.
-2. **Consent.** The other party accepts and deposits its own share. The deal is now `Funded`.
+1. **Create.** One party creates the deal and, in the same call, deposits what it owes: a small dispute reserve, plus the amount if the creator is the payer. A recipient can also create the deal as an invoice and deposit only its reserve.
+2. **Consent.** The other party accepts and deposits its own share: its reserve, plus the amount if it is the payer. The deal is now `Funded`.
 3. **Sign.** Each party signs `Yes` (the deal went through) or `No` (it did not).
 4. **Outcome.** Both `Yes`: the recipient is paid. Both `No`: the payer is refunded. One of each: a dispute opens.
 5. **Dispute.** A panel drawn at random from a curated pool of arbitrators reviews the evidence and votes; the majority decides. Arbitrators can only release the funds to the recipient or refund the payer, never send them anywhere else.
-6. **Timeout.** When a funded deal expires, a timer settles it on its own. A party that never signed counts as `Yes`, so a payer who did not get what was promised must sign `No` before the deadline.
+6. **Timeout.** When a funded deal expires, a timer resolves it with the rule of step 4, counting a party that never signed as `Yes`: a silent deal settles to the recipient, two `No` refund the payer, a `Yes` and a `No` open a dispute. So a payer who did not get what was promised must sign `No` before the deadline.
 
 ```mermaid
 stateDiagram-v2
@@ -33,11 +33,11 @@ stateDiagram-v2
 
 **Tips** are the one-sided variant: the payer locks funds behind a random claim code, whoever holds the code can claim them, and an unclaimed tip goes back to the payer after expiry.
 
-Fees are fixed per deal when it is created, so a later configuration change cannot alter a deal in flight. Every deal is also an [ICRC-7](https://github.com/dfinity/ICRC/tree/main/ICRCs/ICRC-7) NFT, so wallets and explorers can list deals without custom code.
+The escrow's own fees (service fee, creation fee, dispute reserve) are fixed per deal when it is created, so a later configuration change cannot alter a deal in flight; the token ledger's transfer fee is charged at its current value on each transfer. Every deal is also an [ICRC-7](https://github.com/dfinity/ICRC/tree/main/ICRCs/ICRC-7) NFT, so wallets and explorers can list deals without custom code.
 
 ## Try it
 
-The fastest way to see every flow run is the integration suite, which installs the canister and a real ICRC ledger in [PocketIC](https://github.com/dfinity/pocketic) and checks every balance:
+The integration suite installs the canister and a real ICRC ledger in [PocketIC](https://github.com/dfinity/pocketic), drives the deal flows end to end and checks the resulting balances:
 
 ```bash
 npm run build
