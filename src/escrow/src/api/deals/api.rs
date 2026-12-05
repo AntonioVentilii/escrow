@@ -31,6 +31,11 @@ use crate::{
 /// A cryptographically random claim code is generated and returned in the
 /// `DealView`. This code must be included in QR / share links so that an
 /// unbound recipient can later claim the deal.
+///
+/// The creator's deposit is pulled via ICRC-2 inside this call. If it
+/// fails the deal is stored as `Cancelled` and the call returns an error:
+/// `DisputeReserveRequired` for a bound deal, the ledger's own
+/// `TransferFailed` / `LedgerError` for a tip (which has no reserve).
 #[update(guard = "caller_is_not_anonymous")]
 #[must_use]
 pub async fn create_deal(args: CreateDealArgs) -> CreateDealResult {

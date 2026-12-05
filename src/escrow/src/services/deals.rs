@@ -58,10 +58,9 @@ pub fn load_creation_fee() -> u128 {
 /// at finalize time. The (at-most-one-unit) overage on odd fees
 /// stays in the deal subaccount and accrues to the operator.
 ///
-/// `creation_fee` is passed in by the caller so tip flows can
-/// zero it out — there's no bound counterparty to spam, so no
-/// deterrent applies. Bound deals pass through the live
-/// `Config.creation_fee` snapshot.
+/// Returns the bound-deal snapshot. `create` zeroes the creation
+/// fee and the dispute reserve for tips, which have no bound
+/// counterparty to spam or to dispute with.
 #[must_use]
 pub fn compute_deal_fees(
     amount: u128,
@@ -135,27 +134,35 @@ pub async fn create(
     let token_ledger = args.asset.as_icrc()?;
     let escrow_fee = load_escrow_fee();
     let ledger_fee = ledger::fee(token_ledger).await?;
-    // Tips (no bound recipient) skip the anti-spam creation_fee —
-    // there's no counterparty to harass with spam invitations.
-    // Bound deals pay the snapshotted Config.creation_fee per
-    // [`DEFAULT_CREATION_FEE`].
-    let creation_fee = if args.recipient.is_some() {
-        load_creation_fee()
-    } else {
-        0
-    };
-    let fees = compute_deal_fees(
+    let bound_fees = compute_deal_fees(
         args.amount,
         escrow_fee,
-        creation_fee,
+        load_creation_fee(),
         &dispute_cfg,
         ledger_fee,
     );
-    // For the min-amount floor we use the panel size that will
-    // actually be in effect: the deal's locked override if
-    // `Some(_)`, otherwise the current canister default.
-    let effective_panel_size = args.panel_size.unwrap_or(dispute_cfg.panel_size);
-    validation::validate_min_amount(args.amount, &fees, ledger_fee, effective_panel_size)?;
+    // A tip has no bound counterparty after party resolution: nobody
+    // to spam with invitations and nobody to dispute with, so it
+    // carries neither the creation fee nor a dispute reserve.
+    let fees = if recipient.is_some() {
+        bound_fees
+    } else {
+        DealFees {
+            creation_fee: 0,
+            dispute_reserve_per_party: 0,
+            ..bound_fees
+        }
+    };
+    // A bound deal must survive a dispute with the panel size that
+    // will actually be in effect: the deal's locked override if
+    // `Some(_)`, otherwise the current canister default. A tip cannot
+    // be disputed, so only its happy path counts.
+    if recipient.is_some() {
+        let effective_panel_size = args.panel_size.unwrap_or(dispute_cfg.panel_size);
+        validation::validate_min_amount(args.amount, &fees, ledger_fee, effective_panel_size)?;
+    } else {
+        validation::validate_min_tip_amount(args.amount, &fees, ledger_fee)?;
+    }
 
     let claim_code = generate_claim_code().await?;
 
@@ -203,9 +210,9 @@ pub async fn create(
     // they're on the hook for as part of `create_deal` itself.
     // Three cases driven by `(payer, recipient)`:
     //
-    // - **Tip** (`recipient = None`): payer is the creator and the only future actor. Pulls `amount
-    //   + DC/2` to the deal subaccount; status flips straight to `Funded` (no counterparty to
-    //   consent). No `creation_fee` (no spam target).
+    // - **Tip** (`recipient = None`): payer is the creator and the only future actor. Pulls
+    //   `amount` to the deal subaccount; status flips straight to `Funded` (no counterparty to
+    //   consent). No `creation_fee` and no dispute reserve (no spam target, nothing to dispute).
     // - **3a payer-creator** (caller is the bound payer): pulls `amount + DC/2` to the deal
     //   subaccount + `creation_fee` to the treasury subaccount. Status stays `Created` until the
     //   recipient consents.
@@ -264,7 +271,7 @@ async fn execute_create_time_creator_deposit(
     let is_tip = deal.recipient.is_none();
     let caller_is_payer = deal.payer == Some(caller);
     let reserve = deal.fees.dispute_reserve_per_party;
-    // - tip:   payer pulls `amount + DC/2` (legacy fee math; tip recipient gets DC/2 on accept).
+    // - tip:   payer pulls `amount` (a tip carries no dispute reserve).
     // - 3a:    payer (creator) pulls `amount + DC/2`.
     // - 3b:    recipient (creator) pulls just `DC/2`.
     let big_pull = if caller_is_payer {
@@ -285,15 +292,20 @@ async fn execute_create_time_creator_deposit(
             big_pull,
         )
         .await;
-        if pull_result.is_err() {
+        if let Err(pull_error) = pull_result {
             with_deal(deal_id, |d| {
                 d.status = DealStatus::Cancelled;
                 d.updated_at_ns = Some(now);
                 d.updated_by = Some(caller);
             });
-            // The error variant depends on the case: 3a/tip payer
-            // not approving the deal amount maps to
-            // `DisputeReserveRequired` (legacy variant covering
+            // A tip deposits no reserve, so the reserve-specific
+            // variant would misdirect the caller: surface the ledger's
+            // own error instead.
+            if is_tip {
+                return Err(pull_error);
+            }
+            // Bound deals: a 3a payer not approving the deal amount
+            // maps to `DisputeReserveRequired` (legacy variant covering
             // create-time pull failures). 3b recipient already had
             // the same mapping pre-restructure.
             return Err(EscrowError::DisputeReserveRequired);
@@ -455,7 +467,7 @@ pub async fn consent(
 ) -> Result<DealView, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
 
-    let is_payer = validation::validate_can_consent(&deal, caller)?;
+    let is_payer = validation::validate_can_consent(&deal, caller, now)?;
 
     // Idempotent short-circuit: caller already consented (and, if
     // they were the counterparty, already deposited their

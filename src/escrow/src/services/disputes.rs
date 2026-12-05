@@ -72,6 +72,67 @@ pub fn arbitration_fee_from_snapshot(fees: &DealFees) -> u128 {
     fees.dispute_reserve_per_party.saturating_mul(2)
 }
 
+/// Splits the part of the dispute reserve the panel was not paid.
+///
+/// The panel pool is the two parties' reserves, never the deal
+/// amount. Whatever the panel does not take (all of it on
+/// `NoQuorum`, most of it on a withdrawal, rounding dust on a
+/// verdict) goes back to the parties in equal halves, so nothing is
+/// stranded in the deal subaccount. The odd unit goes to the
+/// prevailing party, whose payout already absorbs the panel's ledger
+/// fees.
+///
+/// Returns `(prevailing_share, other_share)`.
+#[must_use]
+pub fn split_unused_reserve(arbitration_fee: u128, paid_to_panel: u128) -> (u128, u128) {
+    let unused = arbitration_fee.saturating_sub(paid_to_panel);
+    let other_share = unused / 2;
+    (unused.saturating_sub(other_share), other_share)
+}
+
+/// Returns the non-prevailing party's share of the unused reserve.
+///
+/// Runs before the prevailing payout and records its block on the
+/// dispute, so a retried resolution skips it instead of paying it
+/// twice. A share that does not cover the ledger fee stays in the
+/// subaccount as dust.
+async fn refund_unused_reserve(
+    token_ledger: Principal,
+    deal: &Deal,
+    dispute_id: DisputeId,
+    prevailing: Principal,
+    other_share: u128,
+    ledger_fee: u128,
+) -> Result<(), EscrowError> {
+    let already_refunded = load_dispute(dispute_id)
+        .ok_or(EscrowError::DisputeNotFound)?
+        .unused_reserve_refund_tx
+        .is_some();
+    let refund = other_share.saturating_sub(ledger_fee);
+    if already_refunded || refund == 0 {
+        return Ok(());
+    }
+    let other = if deal.payer == Some(prevailing) {
+        deal.recipient.ok_or(EscrowError::NeitherPartySet)?
+    } else {
+        deal.payer.ok_or(EscrowError::PayerNotSet)?
+    };
+    let block_index = ledger::transfer(
+        token_ledger,
+        Some(deal.escrow_subaccount.clone()),
+        Account {
+            owner: other,
+            subaccount: None,
+        },
+        refund,
+    )
+    .await?;
+    with_dispute(dispute_id, |d| {
+        d.unused_reserve_refund_tx = Some(block_index);
+    });
+    Ok(())
+}
+
 /// Returns the eligible arbitrator pool for a dispute on `deal`, with
 /// per-arbitrator selection weights:
 /// - Active status only.
@@ -364,6 +425,7 @@ async fn open_locked(
         outcome: None,
         payer_withdraw_proposal: None,
         recipient_withdraw_proposal: None,
+        unused_reserve_refund_tx: None,
     });
 
     // Wire the dispute back to the deal + transition to Disputed.
@@ -591,8 +653,10 @@ fn outcome_to_deal_status(outcome: &DisputeOutcome) -> DealStatus {
 ///    `disputes_with_majority` for those whose vote matched the outcome. `NoQuorum` / `Withdrawn`
 ///    outcomes only updated `disputes_assigned` (already bumped at `open_dispute` time); they don't
 ///    touch `voted` / `with_majority`.
-/// 6. Prevailing party transfer: send `prevailing_payout` from the escrow subaccount to recipient
-///    (`Settled`) or payer (`Refunded` / `NoQuorum`).
+/// 6. Reserve and prevailing party transfers: the reserve the panel was not paid is split between
+///    the parties ([`split_unused_reserve`]); the other party's half goes out first and is recorded
+///    on the dispute, then `prevailing_payout` (full amount plus its half, minus ledger fees) goes
+///    to recipient (`Settled`) or payer (`Refunded` / `NoQuorum`).
 /// 7. Mark deal as `ArbitratedSettled` / `ArbitratedRefunded`.
 /// 8. Mark dispute as `Resolved` with the outcome.
 pub async fn finalize(dispute_id: DisputeId, now_ns: u64) -> Result<DisputeView, EscrowError> {
@@ -703,16 +767,22 @@ async fn finalize_locked(
     // Update arbitrator reliability counters.
     apply_score_updates(&dispute.panel, majority.as_ref());
 
-    // 6: prevailing party payout.
+    // 6: prevailing party payout. The panel is paid out of the
+    // reserves, so the prevailing party gets the full amount plus
+    // its half of whatever reserve the panel did not take, minus the
+    // ledger fees of the panel transfers and of its own transfer.
     let total_arbitrator_outflow = (non_abstain_count as u128).saturating_mul(fee_per_arbitrator);
-    let total_ledger_fees = if pays_arbitrators {
+    // Panel transfers only go out when each voter's slice is non-zero.
+    let total_ledger_fees = if pays_arbitrators && fee_per_arbitrator > 0 {
         (non_abstain_count as u128).saturating_mul(ledger_fee)
     } else {
         0
     };
+    let (prevailing_reserve_share, other_reserve_share) =
+        split_unused_reserve(dispute.arbitration_fee, total_arbitrator_outflow);
     let prevailing_payout = deal
         .amount
-        .saturating_sub(total_arbitrator_outflow)
+        .saturating_add(prevailing_reserve_share)
         .saturating_sub(total_ledger_fees)
         // Subtract one more ledger fee for the prevailing-party transfer itself.
         .saturating_sub(ledger_fee);
@@ -738,6 +808,16 @@ async fn finalize_locked(
             ));
         }
     };
+    refund_unused_reserve(
+        token_ledger,
+        &deal,
+        dispute.id,
+        prevailing_principal,
+        other_reserve_share,
+        ledger_fee,
+    )
+    .await?;
+
     let prevailing_account = Account {
         owner: prevailing_principal,
         subaccount: None,
@@ -884,6 +964,18 @@ pub async fn withdraw(
         });
     }
 
+    // A previous attempt already recorded an agreement but its
+    // payouts failed. Retry exactly that agreement: the proposals can
+    // no longer change who prevails, or a retry could refund one side
+    // as the losing party and then pay it again as the winner.
+    if let Some(DisputeOutcome::Withdrawn { agreed }) = dispute.outcome.clone() {
+        let deal_id = deal.id;
+        try_acquire_lock(deal_id)?;
+        let result = withdraw_finalize_locked(deal, dispute, agreed, now_ns).await;
+        release_lock(deal_id);
+        return result;
+    }
+
     // Update the proposal record. Idempotent (same value twice = no-op).
     let proposal_for_storage = proposal.clone();
     let snapshot = with_dispute(dispute_id, move |d| {
@@ -916,9 +1008,9 @@ pub async fn withdraw(
         // `withdraw_finalize_locked` and pollute the resolved dispute
         // with new evidence or votes.
         //
-        // Use `get_or_insert` so a retry that re-enters this branch
-        // (e.g. the previous attempt's ledger calls failed) doesn't
-        // overwrite the already-set outcome with a fresh clone.
+        // Retries of a failed payout take the early return above, so
+        // this records the first agreement; `get_or_insert` keeps it
+        // that way defensively.
         let outcome_for_storage = DisputeOutcome::Withdrawn {
             agreed: agreed_outcome.clone(),
         };
@@ -999,9 +1091,11 @@ async fn withdraw_finalize_locked(
     } else {
         0
     };
+    let (prevailing_reserve_share, other_reserve_share) =
+        split_unused_reserve(dispute.arbitration_fee, total_arbitrator_outflow);
     let prevailing_payout = deal
         .amount
-        .saturating_sub(total_arbitrator_outflow)
+        .saturating_add(prevailing_reserve_share)
         .saturating_sub(total_arbitrator_ledger_fees)
         .saturating_sub(ledger_fee);
 
@@ -1027,6 +1121,16 @@ async fn withdraw_finalize_locked(
             ));
         }
     };
+    refund_unused_reserve(
+        token_ledger,
+        &deal,
+        dispute.id,
+        prevailing_principal,
+        other_reserve_share,
+        ledger_fee,
+    )
+    .await?;
+
     let prevailing_account = Account {
         owner: prevailing_principal,
         subaccount: None,
@@ -1265,7 +1369,7 @@ mod tests {
 
     use super::{
         arbitration_fee_from_snapshot, compute_arbitration_fee, eligible_arbitrators, get,
-        get_public, list_for_caller, load_dispute_config, select_panel,
+        get_public, list_for_caller, load_dispute_config, select_panel, split_unused_reserve,
     };
     use crate::{
         api::{deals::errors::EscrowError, disputes::params::ListMyDisputesArgs},
@@ -1358,6 +1462,33 @@ mod tests {
             creation_fee: 20_000,
         };
         assert_eq!(arbitration_fee_from_snapshot(&fees), 60_000);
+    }
+
+    #[test]
+    fn split_unused_reserve_returns_everything_when_panel_is_unpaid() {
+        assert_eq!(
+            split_unused_reserve(50_000_000, 0),
+            (25_000_000, 25_000_000)
+        );
+    }
+
+    #[test]
+    fn split_unused_reserve_leaves_nothing_when_panel_takes_the_pool() {
+        assert_eq!(split_unused_reserve(60_000, 60_000), (0, 0));
+    }
+
+    #[test]
+    fn split_unused_reserve_gives_the_odd_unit_to_the_prevailing_party() {
+        // Three voters on a pool of 50_000_000 are paid 16_666_666 each.
+        assert_eq!(split_unused_reserve(50_000_000, 49_999_998), (1, 1));
+        assert_eq!(split_unused_reserve(50_000_001, 49_999_998), (2, 1));
+    }
+
+    #[test]
+    fn split_unused_reserve_never_exceeds_the_reserve() {
+        assert_eq!(split_unused_reserve(10, 20), (0, 0));
+        let (prevailing, other) = split_unused_reserve(12_345, 2_000);
+        assert_eq!(prevailing + other, 10_345);
     }
 
     #[test]
@@ -1589,6 +1720,7 @@ mod tests {
             outcome: None,
             payer_withdraw_proposal: None,
             recipient_withdraw_proposal: None,
+            unused_reserve_refund_tx: None,
         });
         let view = get(payer, dispute.id).unwrap();
         assert_eq!(view.id, dispute.id);
@@ -1619,6 +1751,7 @@ mod tests {
             outcome: None,
             payer_withdraw_proposal: None,
             recipient_withdraw_proposal: None,
+            unused_reserve_refund_tx: None,
         });
         assert!(get(arbitrator, dispute.id).is_ok());
     }
@@ -1643,6 +1776,7 @@ mod tests {
             outcome: None,
             payer_withdraw_proposal: None,
             recipient_withdraw_proposal: None,
+            unused_reserve_refund_tx: None,
         });
         let err = get(stranger, dispute.id).unwrap_err();
         assert_eq!(err, EscrowError::NotAuthorised);
@@ -1673,6 +1807,7 @@ mod tests {
             outcome: None,
             payer_withdraw_proposal: None,
             recipient_withdraw_proposal: None,
+            unused_reserve_refund_tx: None,
         });
         let stranger = principal(200);
         let view = get_public(dispute.id).unwrap();
@@ -1703,6 +1838,7 @@ mod tests {
             outcome: None,
             payer_withdraw_proposal: None,
             recipient_withdraw_proposal: None,
+            unused_reserve_refund_tx: None,
         });
         let mine = list_for_caller(payer, &ListMyDisputesArgs::default());
         assert!(mine.iter().any(|d| d.deal_id == deal.id));
@@ -1760,6 +1896,7 @@ mod tests {
             outcome: None,
             payer_withdraw_proposal: None,
             recipient_withdraw_proposal: None,
+            unused_reserve_refund_tx: None,
         });
         with_deal(deal.id, |d| {
             d.dispute = Some(dispute.id);
@@ -2031,6 +2168,7 @@ mod tests {
             outcome: None,
             payer_withdraw_proposal: None,
             recipient_withdraw_proposal: None,
+            unused_reserve_refund_tx: None,
         });
         (payer, arbitrators, dispute.id)
     }

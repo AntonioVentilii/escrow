@@ -95,7 +95,8 @@ pub struct DealFees {
     /// transfer); consumed by the arbitrator panel on
     /// `Disputed → ArbitratedX`. Snapshot of
     /// `compute_arbitration_fee(amount, DisputeConfig) / 2` at
-    /// create time.
+    /// create time. Set to `0` for tip flows, which cannot be
+    /// disputed.
     pub dispute_reserve_per_party: u128,
 
     /// Reduced-fee percentage the arbitrator panel receives when
