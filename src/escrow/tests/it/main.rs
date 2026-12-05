@@ -4,6 +4,7 @@ mod arbitrators;
 mod deals_money_flow;
 mod disputes_evidence;
 mod disputes_finalize;
+mod disputes_money_flow;
 mod disputes_open;
 mod disputes_vote;
 mod disputes_withdraw;

@@ -49,15 +49,18 @@ sequenceDiagram
     E->>E: tally_votes (quorum = floor(N/2)+1 non-abstain)
 
     alt Majority CC
-        E->>L: split arbitration fee across non-abstain voters
-        E->>L: transfer(remainder → R)
+        E->>L: split the reserves (DC) across non-abstain voters
+        E->>L: transfer(unused reserve / 2 → P)
+        E->>L: transfer(amount + unused reserve / 2 → R)
         Note over E: ArbitratedSettled
     else Majority IC
-        E->>L: split arbitration fee across non-abstain voters
-        E->>L: transfer(remainder → P)
+        E->>L: split the reserves (DC) across non-abstain voters
+        E->>L: transfer(unused reserve / 2 → R)
+        E->>L: transfer(amount + unused reserve / 2 → P)
         Note over E: ArbitratedRefunded
     else No quorum / tie
-        E->>L: transfer(remainder → P) [arbitrators NOT paid]
+        E->>L: transfer(DC/2 → R) [arbitrators NOT paid]
+        E->>L: transfer(amount + DC/2 → P)
         Note over E: ArbitratedRefunded
     end
 ```
@@ -82,7 +85,8 @@ sequenceDiagram
     Note over E: both proposals match → resolve
 
     E->>L: split (arbitration_fee × withdraw_fee_pct / 100) across panel
-    E->>L: transfer(remainder → R) [matches CC outcome]
+    E->>L: transfer(unused reserve / 2 → P)
+    E->>L: transfer(amount + unused reserve / 2 → R) [matches CC outcome]
     Note over E: ArbitratedSettled (Withdrawn)
 ```
 
