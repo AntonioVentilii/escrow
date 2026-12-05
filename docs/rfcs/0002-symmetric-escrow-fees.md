@@ -4,7 +4,7 @@
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | Author  | @antonioventilii                                                                                                                            |
 | Created | 2026-05-14                                                                                                                                  |
-| Status  | Proposed                                                                                                                                    |
+| Status  | Implemented                                                                                                                                 |
 | Targets | escrow `v0.1.x` (next minor — adds Candid types + a `Config` field; backward-compatible deserialisation for existing `v0.0.5` stable state) |
 | Related | [RFC-001](./0001-dispute-resolution.md) (dispute resolution + arbitrators)                                                                  |
 

@@ -17,7 +17,7 @@ Claude-specific runtime layer. Anything not contradicted here defers to
   ledger) + ICRC-7 (every deal is an NFT) + ICRC-10 (supported standards
   discovery).
 - **Canister ID:** `umxj5-niaaa-aaaae-af2sq-cai` (staging, mainnet
-  subnet). Latest tag: `v0.0.3`.
+  subnet). Version: `Cargo.toml` and the latest git tag.
 - **Frontend:** [`../pandame/`](../pandame/) — separate repo. Do not
   modify it from here.
 - **Essential commands:**

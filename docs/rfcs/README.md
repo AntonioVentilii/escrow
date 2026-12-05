@@ -9,6 +9,6 @@ process is documented in
 | #   | Title                                                                      | Status      |
 | --- | -------------------------------------------------------------------------- | ----------- |
 | 001 | [Dispute resolution + arbitrators](./0001-dispute-resolution.md)           | Implemented |
-| 002 | [Symmetric escrow fees + dispute reserve](./0002-symmetric-escrow-fees.md) | Proposed    |
+| 002 | [Symmetric escrow fees + dispute reserve](./0002-symmetric-escrow-fees.md) | Implemented |
 
 > Status values: `Proposed` / `Accepted` / `Implemented` / `Withdrawn`.

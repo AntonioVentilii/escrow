@@ -49,39 +49,12 @@ Read it once per session.
   Candid interface. Coordinate breaking changes — see
   [`../pr-and-ci.md#9-cross-repo-coordination-pandame`](../pr-and-ci.md#9-cross-repo-coordination-pandame).
 
-## Where things go (one-liner)
+## Where things go
 
-```
-src/escrow/
-├── escrow.did              Generated Candid IDL (DO NOT hand-edit; npm run did)
-├── src/
-│   ├── lib.rs              Canister entry — init / pre_upgrade / post_upgrade,
-│   │                       export_candid! macro at the bottom.
-│   ├── api/
-│   │   ├── deals/          Public deal endpoints (params / results / errors / api).
-│   │   ├── icrc7/          ICRC-7 NFT query / transfer (always-Err) endpoints.
-│   │   ├── reliability/    Per-principal reliability score.
-│   │   └── admin/          Controller-gated config + treasury endpoints, plus the public `get_fees` snapshot.
-│   ├── services/
-│   │   ├── deals.rs        Core deal business logic (create / fund / accept / …).
-│   │   ├── expiry.rs       Batch expired-deal refund processing.
-│   │   ├── housekeeping.rs Repeating timer that auto-refunds expired deals.
-│   │   ├── icrc7.rs        ICRC-7 service logic.
-│   │   └── reliability.rs  Reliability score computation.
-│   ├── types/
-│   │   ├── deal.rs         Internal `Deal`, `DealStatus`, `Consent`, `DealMetadata`.
-│   │   ├── icrc7.rs        ICRC-7 / ICRC-16 `Value` type and helpers.
-│   │   ├── ledger_types.rs ICRC-1 / -2 `Account` and transfer types.
-│   │   └── state.rs        Canister `Config` + `StableState` for persistence.
-│   ├── memory.rs           Thread-local storage + atomic ID + save/restore.
-│   ├── ledger.rs           ICRC-1 / -2 inter-canister call helpers + `raw_rand`.
-│   ├── subaccounts.rs      Deterministic per-deal subaccount derivation.
-│   ├── validation.rs       State-machine + consent + input validators.
-│   └── guards.rs           Caller guards (`caller_is_not_anonymous`).
-└── tests/                  pocket-ic integration suite.
-```
-
-Full taxonomy and naming conventions: [`structure.md`](./structure.md).
+The folder taxonomy, one line per module, lives in
+[`structure.md`](./structure.md): read it before adding or moving a file.
+`src/escrow/escrow.did` is generated (`npm run did`, never hand-edit) and
+`src/escrow/tests/` holds the pocket-ic integration suite.
 
 ## What "good" looks like in this repo
 
