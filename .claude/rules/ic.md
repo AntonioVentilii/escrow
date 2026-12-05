@@ -9,7 +9,7 @@
 
 ## Canister identity
 
-- **Staging:** `umxj5-niaaa-aaaae-af2sq-cai` (latest tag `v0.0.3`).
+- **Staging:** `umxj5-niaaa-aaaae-af2sq-cai`.
 - **Local:** ephemeral, allocated by `dfx deploy`.
 
 ## Public Candid interface

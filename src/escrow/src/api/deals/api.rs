@@ -57,10 +57,13 @@ pub async fn accept_deal(
         .into()
 }
 
-/// Reclaims escrowed funds from an expired, unclaimed deal back to the payer.
+/// Resolves an expired `Funded` deal on the payer's request.
 ///
-/// Only callable after the deal's `expires_at_ns` deadline has passed. The deal
-/// transitions from `Funded` to `Refunded`.
+/// Only the payer can call it, and only after `expires_at_ns`. A tip is
+/// refunded to the payer (`Refunded`). A bound deal goes through the same
+/// default-YES tally as the expiry sweep: a missing signature counts as `Yes`,
+/// so a silent deal settles to the recipient, both `No` refunds the payer
+/// (`Aborted`), and a mixed tally opens a dispute.
 #[update(guard = "caller_is_not_anonymous")]
 pub async fn reclaim_deal(ReclaimDealArgs { deal_id }: ReclaimDealArgs) -> ReclaimDealResult {
     services::deals::reclaim(msg_caller(), deal_id, time())
@@ -160,11 +163,11 @@ pub async fn sign_no(FundDealArgs { deal_id }: FundDealArgs) -> SignDealResult {
         .into()
 }
 
-/// Batch-processes expired deals by refunding escrowed tokens back to their
-/// payers.
+/// Batch-processes expired `Funded` deals, as the expiry sweep does.
 ///
-/// Scans up to `limit` expired-but-still-funded deals and attempts to reclaim
-/// each one. Returns the IDs of deals that were successfully refunded.
+/// Scans up to `limit` of them: tips are refunded to the payer, bound deals go
+/// through the default-YES tally described on [`reclaim_deal`]. Returns the IDs
+/// of the deals that were processed.
 #[update(guard = "caller_is_not_anonymous")]
 pub async fn process_expired_deals(limit: u32) -> ProcessExpiredDealsResult {
     services::expiry::process_expired(limit).await.into()

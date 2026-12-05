@@ -18,16 +18,20 @@ src/escrow/src/
 │   │   ├── params.rs       Public Candid argument structs (`CreateDealArgs`, …).
 │   │   ├── results.rs      Public Candid view structs and `*Result` enums.
 │   │   └── errors.rs       The `EscrowError` enum (the canonical error type).
+│   ├── disputes/           Dispute endpoints (open, evidence, vote, finalize, withdraw, queries).
+│   ├── arbitrators/        Arbitrator self-service + public queries (registration is in admin/).
 │   ├── icrc7/              ICRC-7 NFT query/transfer endpoints + ICRC-10 supported-standards.
 │   ├── reliability/        Reliability-score read endpoint.
-│   └── admin/              Controller-gated config + treasury endpoints, plus the public `get_fees` snapshot.
+│   └── admin/              Controller-gated config, arbitrator registry + treasury endpoints, plus the public `get_fees` snapshot.
 │
 ├── services/               Core business logic. Pure of `ic_cdk::api` for testability.
 │   ├── mod.rs
 │   ├── admin.rs            Treasury subaccount wrappers (balance / withdraw) for controller-only admin endpoints.
+│   ├── arbitrators.rs      Curated arbitrator registry (register, status changes, eligibility).
 │   ├── deals.rs            create / accept / reclaim / cancel / consent / reject / sign. Money flows on first action.
+│   ├── disputes.rs         Dispute lifecycle: panel draw, evidence, votes, finalize / withdraw payouts, auto-finalize.
 │   ├── expiry.rs           Expired-deal dispatcher: tip → refund payer; bound → auto-YES tally.
-│   ├── housekeeping.rs     Repeating timer that calls expiry.rs every 5 minutes.
+│   ├── housekeeping.rs     Two repeating timers (every 5 minutes): the expiry sweep and the dispute auto-finalize.
 │   ├── icrc7.rs            ICRC-7 service logic (token metadata, ownership, transfer rejection).
 │   └── reliability.rs      Reliability-score computation.
 │

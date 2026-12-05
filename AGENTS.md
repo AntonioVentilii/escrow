@@ -33,8 +33,8 @@ via `npm run did` and never modifies anything in this repo.
 | CI / infra  | `.github/workflows/`, `.github/actions/` | YAML                       | Restricted                              |
 | Release     | `package.json`, `Cargo.toml`             | npm + cargo                | Restricted (use `npm run release`)      |
 
-The canister is published as `v0.0.3` on staging
-(`umxj5-niaaa-aaaae-af2sq-cai`).
+The staging canister is `umxj5-niaaa-aaaae-af2sq-cai`. The current version
+is the `version` in `Cargo.toml` and the latest git tag.
 
 ---
 

@@ -247,17 +247,15 @@ EXPIRY (tip):            refund payer → Refunded (also via manual reclaim_deal
 
 **Invoice flow — recipient-creator (3b)**: recipient commits at create; payer's consent deposits `amount + DC/2` and auto-flips to `Funded`. Visual: [`docs/flows/recipient-creator.md`](../../docs/flows/recipient-creator.md).
 
-1. Recipient creates deal with `payer` specified → `recipient_consent = Accepted`
-2. Payer calls `consent_deal` → `payer_consent = Accepted`
-3. Recipient pre-approves `DC/2 + creation_fee + 2*LF`, calls `create_deal({ payer: Some(P), … })` → canister pulls `DC/2` to deal subaccount + `creation_fee` to treasury. Status `Created`. `recipient_consent = Accepted`, `payer_consent = Pending`.
-4. Payer pre-approves `amount + DC/2 + LF`, calls `consent_deal(deal_id)` → canister pulls `amount + DC/2`. Status auto-flips `Created → Funded`. Both consents `Accepted`.
-5. Same two-signature tally as above.
+1. Recipient pre-approves `DC/2 + creation_fee + 2*LF`, calls `create_deal({ payer: Some(P), … })` → canister pulls `DC/2` to deal subaccount + `creation_fee` to treasury. Status `Created`. `recipient_consent = Accepted`, `payer_consent = Pending`.
+2. Payer pre-approves `amount + DC/2 + LF`, calls `consent_deal(deal_id)` → canister pulls `amount + DC/2`. Status auto-flips `Created → Funded`. Both consents `Accepted`.
+3. Same two-signature tally as above.
 
 ### Fee accounting
 
 Every deal locks a [`DealFees`](./src/types/deal.rs) snapshot at `create_deal` time so subsequent admin `update_config` calls cannot retroactively change the agreed economics. The snapshot carries the escrow service fee, the per-party dispute reserve, the withdraw-fee percentage, the create-time ledger fee (record-only — every actual transfer re-queries the live `icrc1_fee`), and the anti-spam `creation_fee`.
 
-On every post-funding terminal-state transition (`Settled`, `Refunded`, `Aborted`, `ArbitratedSettled`, `ArbitratedRefunded`), the recipient or payer receives the deal amount minus `escrow_fee` and one outgoing ledger fee. The `escrow_fee` stays in the per-deal subaccount as the operator's share (a sweeper is out of scope for now). The `creation_fee` was already moved to the treasury subaccount at create time and is unaffected by terminal transitions.
+On the post-funding terminal states reached without arbitration (`Settled`, `Refunded`, `Aborted`), the recipient or payer receives the deal amount minus `escrow_fee` and one outgoing ledger fee. Arbitrated outcomes (`ArbitratedSettled`, `ArbitratedRefunded`) follow the dispute payout described in [`docs/flows/dispute.md`](../../docs/flows/dispute.md). The `escrow_fee` stays in the per-deal subaccount as the operator's share (a sweeper is out of scope for now). The `creation_fee` was already moved to the treasury subaccount at create time and is unaffected by terminal transitions.
 
 | Field on `DealFees`         | What it locks                                                                                                                                                                                                                                                                                                                                 |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
