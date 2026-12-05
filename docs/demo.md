@@ -49,8 +49,10 @@ In the dispute each party's reserve (25,000,000, half of a 5% panel fee) pays th
 
 ## Requirements
 
-- [`dfx`](https://internetcomputer.org/docs/building-apps/getting-started/install), which also builds the canister with the Rust toolchain pinned in `rust-toolchain.toml`.
-- `jq`, `curl` and `shasum`.
+- [`dfx`](https://internetcomputer.org/docs/building-apps/getting-started/install).
+- The Rust toolchain pinned in `rust-toolchain.toml` (with its `wasm32-unknown-unknown` target): the script builds the canister with `cargo`.
+- `python3`, to read the ledger's Candid interface out of its wasm.
+- `jq`, `curl`, `shasum`, `gunzip` and `realpath`.
 - The project's local port free: the script refuses to run if a replica is already up for this project.
 
 The ICRC ledger is the same pinned DFINITY release the integration suite uses. The script reads its version and SHA-256 from the test fixture (`src/escrow/tests/it/utils/icrc_ledger.rs`), reuses the copy the tests cached under `target/` and otherwise downloads and verifies it.

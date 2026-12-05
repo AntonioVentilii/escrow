@@ -77,8 +77,14 @@ fi
 WORK="$(mktemp -d)"
 export DFX_CONFIG_ROOT="$WORK/config"
 export DFX_WARNING=-mainnet_plaintext_identity
+# Every call below must hit the throwaway local replica, whatever network
+# the caller's environment selects.
+export DFX_NETWORK=local
+STARTED_REPLICA=false
 cleanup() {
-  (cd "$WORK" && dfx stop >/dev/null 2>&1) || true
+  if [[ "$STARTED_REPLICA" == true ]]; then
+    (cd "$WORK" && dfx stop >/dev/null 2>&1) || true
+  fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -128,12 +134,14 @@ if dfx ping local >/dev/null 2>&1; then
 fi
 
 step "Starting a clean local replica"
+STARTED_REPLICA=true
 dfx start --clean --background >/dev/null 2>&1
 say "replica up"
 
-for name in payer recipient arb1 arb2 arb3; do
+for name in admin payer recipient arb1 arb2 arb3; do
   dfx identity new "demo-$name" --storage-mode plaintext >/dev/null 2>&1
 done
+dfx identity use demo-admin >/dev/null 2>&1
 principal_of() { dfx identity get-principal --identity "demo-$1"; }
 ADMIN="$(dfx identity get-principal)"
 PAYER="$(principal_of payer)"
@@ -188,7 +196,7 @@ ledger() {
   local who="$1" method="$2" arg="$3"
   dfx canister call --identity "$who" ledger "$method" "$arg" --output json
 }
-balance() { ledger default icrc1_balance_of "($(account "$1"))" | tr -d '"_'; }
+balance() { ledger demo-admin icrc1_balance_of "($(account "$1"))" | tr -d '"_'; }
 approve() {
   ledger "$1" icrc2_approve "(record { spender = $(account "$ESCROW"); amount = $2 : nat })" >/dev/null
 }
@@ -231,9 +239,9 @@ CONFIG="$(dfx canister call escrow config |
   sed -E 's/evidence_window_ns = [0-9_]+/evidence_window_ns = 20_000_000_000/; s/voting_window_ns = [0-9_]+/voting_window_ns = 20_000_000_000/')"
 dfx canister call escrow update_config "$CONFIG" >/dev/null
 for arb in arb1 arb2 arb3; do
-  escrow default admin_register_arbitrator "(record { \"principal\" = principal \"$(principal_of "$arb")\" })" >/dev/null
+  escrow demo-admin admin_register_arbitrator "(record { \"principal\" = principal \"$(principal_of "$arb")\" })" >/dev/null
 done
-say "fees: $(escrow default get_fees '()' | jq -c .)"
+say "fees: $(escrow demo-admin get_fees '()' | jq -c .)"
 
 new_funded_deal() {
   approve demo-payer "$ALLOWANCE"
