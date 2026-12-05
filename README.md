@@ -1,49 +1,89 @@
 # Escrow
 
-A generic escrow engine on the [Internet Computer](https://internetcomputer.org/), built as a Rust canister.
+An escrow engine for the [Internet Computer](https://internetcomputer.org/): a single Rust canister that holds ICRC tokens for two parties until they agree on how the deal ended, and calls in a randomly drawn panel of arbitrators when they don't.
 
-Two flows on top of one engine, both following the **commit-at-first-action** principle (every party deposits everything they owe on their first money-moving call — there is no separate "fund" step). **Bound deals** between two known parties: creator's `create_deal` deposits their share, counterparty's `consent_deal` deposits theirs and auto-flips the deal to `Funded`; settlement is then driven by a two-party signature tally — each side records `Yes` or `No`, and the result drives `Settled` (both `Yes`), `Aborted` (both `No`), or auto-`Disputed` (mixed) — with a panel of curated arbitrators to resolve disputes. Bound deals also pay a small `creation_fee` at create that lands in the canister's controller-controlled treasury subaccount (anti-spam deterrent). **Tips** to an unknown recipient: payer's `create_deal` deposits the full amount and the deal goes straight to `Funded`; anyone with the bearer claim code can claim before expiry, otherwise the payer is refunded. Every deal is also exposed as an **ICRC-7 non-fungible token**, enabling standard wallets, explorers, and other canisters to discover and display deals without custom integration.
+**Who it is for.** Apps where people who don't know each other exchange value and part of the deal happens off-chain: a peer-to-peer trade paid by bank transfer, a freelance job, a second-hand sale, a tip sent as a link. The canister cannot see whether the goods arrived or the transfer landed, so the two parties tell it, and human arbitration takes over when they disagree.
 
-## Standards compliance
+**Why the Internet Computer.** The canister holds the funds itself, each deal in its own subaccount, and moves them with ICRC-1 / ICRC-2 calls: no bridge, no off-chain server, no keeper bot. On-chain timers handle expiry, the management canister's `raw_rand` draws the arbitrator panels, and any ICRC token works, including chain-key tokens such as ckBTC, ckETH and ckUSDC.
 
-| Standard | Description                                        |
-| -------- | -------------------------------------------------- |
-| ICRC-1   | Fungible token transfers (settlement & refund)     |
-| ICRC-2   | Token approval (`transfer_from` for funding deals) |
-| ICRC-7   | Non-fungible token queries (deals as NFTs)         |
-| ICRC-10  | Supported-standards discovery                      |
+> [!WARNING]
+> Pre-1.0 and not audited. The staging canister is reinstalled on every deploy. Do not use it with funds you cannot afford to lose. See [What is not there yet](#what-is-not-there-yet).
 
-## Use cases
+## How a deal works
 
-Each row links to a visual flow doc with sequence + state diagrams.
+1. **Create.** One party creates the deal and, in the same call, deposits what it owes: the payer the amount, each party a small dispute reserve.
+2. **Consent.** The other party accepts and deposits its own share. The deal is now `Funded`.
+3. **Sign.** Each party signs `Yes` (the deal went through) or `No` (it did not).
+4. **Outcome.** Both `Yes`: the recipient is paid. Both `No`: the payer is refunded. One of each: a dispute opens.
+5. **Dispute.** A panel drawn at random from a curated pool of arbitrators reviews the evidence and votes; the majority decides. Arbitrators can only release the funds to the recipient or refund the payer, never send them anywhere else.
+6. **Timeout.** When a funded deal expires, a timer settles it on its own. A party that never signed counts as `Yes`, so a payer who did not get what was promised must sign `No` before the deadline.
 
-| Use case                             | Description                                                                                                                                                         | Visual flow                                                          |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| **Tip**                              | Payer locks tokens for an unknown recipient; anyone with the bearer claim code can claim before expiry, otherwise the payer gets a refund.                          | [`docs/flows/tip.md`](docs/flows/tip.md)                             |
-| **Payer-creator deal (3a)**          | Payer creates a bound deal with a known recipient. Recipient consents (deposits dispute reserve), payer funds, both parties sign at settlement (`Yes` / `No`).      | [`docs/flows/payer-creator.md`](docs/flows/payer-creator.md)         |
-| **Recipient-creator deal (3b)**      | Recipient creates an invoice for a known payer (deposits the dispute reserve atomically). Payer consents and funds; both parties sign at settlement.                | [`docs/flows/recipient-creator.md`](docs/flows/recipient-creator.md) |
-| **Dispute** (overlay on bound deals) | Either bound party can open a dispute (manually, via mixed sign-tally, or via expiry's auto-YES rule). Random arbitrator panel votes; majority decides the outcome. | [`docs/flows/dispute.md`](docs/flows/dispute.md)                     |
+```mermaid
+stateDiagram-v2
+    [*] --> Created: create_deal
+    Created --> Funded: consent_deal
+    Created --> Cancelled: cancel_deal
+    Created --> Rejected: reject_deal
+    Funded --> Settled: both sign Yes
+    Funded --> Aborted: both sign No
+    Funded --> Disputed: one Yes, one No
+    Disputed --> ArbitratedSettled: panel releases
+    Disputed --> ArbitratedRefunded: panel refunds or no quorum
+```
 
-Index + glossary: [`docs/flows/README.md`](docs/flows/README.md). Long-form security model + frontend integration for the tip flow: [`TIPS.md`](TIPS.md). Future use cases (instalment payments, multi-party escrow, ...) are tracked in the [future expansion](src/escrow/README.md#future-expansion) section.
+**Tips** are the one-sided variant: the payer locks funds behind a random claim code, whoever holds the code can claim them, and an unclaimed tip goes back to the payer after expiry.
 
-## Scalability
+Fees are fixed per deal when it is created, so a later configuration change cannot alter a deal in flight. Every deal is also an [ICRC-7](https://github.com/dfinity/ICRC/tree/main/ICRCs/ICRC-7) NFT, so wallets and explorers can list deals without custom code.
 
-The canister currently stores all deals in heap memory (~4–8 M deals). ICRC-7 has no built-in token-state sharding, so all deal NFTs live in one canister. A phased migration to `ic-stable-structures` (hundreds of millions of deals) and optional canister sharding (unbounded) is documented in the [scalability & limitations](src/escrow/README.md#scalability--limitations) section.
+## Try it
 
-## Technical documentation
+The fastest way to see every flow run is the integration suite, which installs the canister and a real ICRC ledger in [PocketIC](https://github.com/dfinity/pocketic) and checks every balance:
 
-For the full API reference, deal lifecycle, module structure, and ICRC-7 NFT interface, see the [escrow canister README](src/escrow/README.md).
+```bash
+npm run build
+npm run test:integration
+```
 
-## 📖 Project Guidelines & AI Agent Docs
+It needs npm and the Rust toolchain pinned in `rust-toolchain.toml`. The ledger wasm is downloaded once from a pinned DFINITY release and checked against its SHA-256.
+
+The flows are also drawn, with sequence and state diagrams, in [`docs/flows/`](docs/flows/):
+
+| Flow                                                          | What happens                                                                   |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| [Payer creates the deal](docs/flows/payer-creator.md)         | The payer locks the amount and invites a known recipient.                      |
+| [Recipient creates the deal](docs/flows/recipient-creator.md) | The recipient sends an invoice; the payer funds it by accepting.               |
+| [Dispute](docs/flows/dispute.md)                              | Evidence, panel vote, payout, or an out-of-band agreement between the parties. |
+| [Tip](docs/flows/tip.md)                                      | Funds locked behind a claim code for anyone who has the link.                  |
+
+## What is not there yet
+
+| Area        | Today                                                                           | Next                                                                                                         |
+| ----------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Control     | The canister's controllers can upgrade it, so they could move any deal's funds. | Governance where no single party can upgrade or move funds alone. Not started.                               |
+| Arbitrators | Registered by the controllers.                                                  | Open registration with stake.                                                                                |
+| Settlement  | ICRC tokens only, chain-key tokens included.                                    | Native settlement on other chains through threshold signatures. Not started; `Asset` is the extension point. |
+| Evidence    | A note, a URL and the SHA-256 of the file.                                      | Verifiable proofs of an off-chain payment.                                                                   |
+| Storage     | Heap memory, saved in full on every upgrade.                                    | `ic-stable-structures`, see [scalability](src/escrow/README.md#scalability--limitations).                    |
+| Audit       | None.                                                                           | Before any 1.0.                                                                                              |
+
+## Documentation
+
+- [`src/escrow/README.md`](src/escrow/README.md): the full API, the deal lifecycle, fee accounting and the ICRC-7 interface.
+- [`TIPS.md`](TIPS.md): the tip flow's security model and frontend notes.
+- [`docs/rfcs/`](docs/rfcs/): design decisions, including [dispute resolution](docs/rfcs/0001-dispute-resolution.md) and [fees and reserves](docs/rfcs/0002-symmetric-escrow-fees.md).
+
+Standards implemented: ICRC-1 and ICRC-2 (token transfers and approvals, through the token's ledger), ICRC-7 (deals as NFTs) and ICRC-10 (supported-standards discovery).
+
+## Project guidelines and AI agent docs
 
 This project follows strict development patterns. AI agents (Claude Code, Cursor, Copilot, Codex, …) and humans should start at the canonical entry point:
 
-- **[AGENTS.md](./AGENTS.md)** — universal entry for every AI agent.
-- **[CLAUDE.md](./CLAUDE.md)** — Claude-specific runtime layer (defers to AGENTS.md).
-- **[docs/ai/](./docs/ai/)** — long-form documentation:
-  - [`docs/ai/governance.md`](./docs/ai/governance.md) — truth hierarchy, boundaries, capabilities, RFC workflow, meta-update rule.
-  - [`docs/ai/pr-and-ci.md`](./docs/ai/pr-and-ci.md) — PR conventions, CI gates, local quality gates.
-  - [`docs/ai/backend/`](./docs/ai/backend/) — Rust + IC + ICRC + state-machine + Candid conventions, structure, patterns.
-- **[docs/rfcs/](./docs/rfcs/)** — substantive design RFCs (created when the first one lands).
-- **[.agents/workflows/](./.agents/workflows/)** — operational runbooks (deploy, …).
-- **[.claude/rules/](./.claude/rules/)** — Claude-only quick-reference cards that defer to `docs/ai/`.
+- **[AGENTS.md](./AGENTS.md)**: universal entry for every AI agent.
+- **[CLAUDE.md](./CLAUDE.md)**: Claude-specific runtime layer (defers to AGENTS.md).
+- **[docs/ai/](./docs/ai/)**: long-form documentation:
+  - [`docs/ai/governance.md`](./docs/ai/governance.md): truth hierarchy, boundaries, capabilities, RFC workflow, meta-update rule.
+  - [`docs/ai/pr-and-ci.md`](./docs/ai/pr-and-ci.md): PR conventions, CI gates, local quality gates.
+  - [`docs/ai/backend/`](./docs/ai/backend/): Rust + IC + ICRC + state-machine + Candid conventions, structure, patterns.
+- **[docs/rfcs/](./docs/rfcs/)**: substantive design RFCs.
+- **[.agents/workflows/](./.agents/workflows/)**: operational runbooks (deploy, …).
+- **[.claude/rules/](./.claude/rules/)**: Claude-only quick-reference cards that defer to `docs/ai/`.
