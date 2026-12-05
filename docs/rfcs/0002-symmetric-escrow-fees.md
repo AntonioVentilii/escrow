@@ -266,8 +266,18 @@ Accepted`. (Step is optional; `fund_deal` auto-sets the consent.)
 | `Refunded` (expiry / `reclaim_deal`) | —                                                    | `A + DC/2 − EF − ledger_fee` (combined) | `DC/2 − ledger_fee`                           | `EF`                                             |
 | `Cancelled` (before fund)            | —                                                    | — (nothing in escrow if no consent yet) | `DC/2 − ledger_fee` if receiver had consented | `0` (operator absorbs the outgoing `ledger_fee`) |
 | `Rejected`                           | —                                                    | (payer hadn't funded yet)               | `DC/2 − ledger_fee` if receiver had consented | `0` (operator absorbs the outgoing `ledger_fee`) |
-| `ArbitratedSettled`                  | `A − DC − EF − ledger_fee`                           | reserved for the dispute panel          | —                                             | `EF` + arbitrator panel gets `DC`                |
-| `ArbitratedRefunded`                 | reserved for the dispute panel                       | `A − DC − EF − ledger_fee`              | —                                             | `EF` + arbitrator panel gets `DC`                |
+| `ArbitratedSettled`                  | `A + U/2 − (k + 1) × ledger_fee`                     | `U/2 − ledger_fee`                      | included in recipient transfer                | nothing; the panel gets `DC − U`                 |
+| `ArbitratedRefunded`                 | `U/2 − ledger_fee`                                   | `A + U/2 − (k + 1) × ledger_fee`        | included in recipient transfer                | nothing; the panel gets `DC − U`                 |
+
+> **Arbitrated rows:** the panel is paid out of the two reserves, never
+> out of `A`. `k` is the number of arbitrators paid and `U` is the part
+> of `DC` they were not paid: rounding dust on a verdict, all of `DC`
+> on `NoQuorum`, `DC × (100 − withdraw_fee_pct) / 100` plus dust on a
+> withdrawal. `U` goes back to the parties in equal halves (the odd
+> unit to the prevailing party), so no reserve is left in the deal
+> subaccount. A half that does not cover a ledger fee stays as dust.
+> The prevailing party pays the ledger fees of the panel transfers.
+> `EF` is not charged on arbitrated outcomes today.
 
 > **Note:** `Cancelled` and `Rejected` are pre-funding terminations
 > and are callable by either party (`validate_can_cancel` /

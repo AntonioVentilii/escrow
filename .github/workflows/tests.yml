@@ -13,6 +13,7 @@ jobs:
   unit:
     name: Unit Tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     concurrency:
       group: tests-unit-${{ github.ref }}
       cancel-in-progress: false
@@ -24,6 +25,8 @@ jobs:
 
       - name: Prepare
         uses: ./.github/actions/prepare
+        with:
+          lint-tools: 'false'
 
       - name: Build
         run: npm run build
@@ -34,6 +37,7 @@ jobs:
   integration:
     name: Integration Tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     concurrency:
       group: tests-integration-${{ github.ref }}
       cancel-in-progress: false
@@ -45,6 +49,8 @@ jobs:
 
       - name: Prepare
         uses: ./.github/actions/prepare
+        with:
+          lint-tools: 'false'
 
       - name: Build
         run: npm run build
@@ -57,6 +63,7 @@ jobs:
     needs: ['unit', 'integration']
     if: ${{ always() }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     concurrency:
       group: tests-pass-${{ github.ref }}
       cancel-in-progress: true
