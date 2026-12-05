@@ -143,6 +143,11 @@ because they cover the whole repo. The `tests` workflow runs too,
 but a doc-only change can't break it (no Rust source touched), so it
 passes trivially.
 
+Two rules keep the jobs from hanging on setup:
+
+- Every job sets `timeout-minutes`, so a stuck step fails instead of running until GitHub cancels it.
+- Jobs that only build and test call `./.github/actions/prepare` with `lint-tools: 'false'`: they skip shfmt, cargo-binstall, cargo-sort, zizmor and yq. Steps that run `cargo-binstall` get `GITHUB_TOKEN`, because without it the tool hits GitHub's anonymous API limit and retries with no upper bound.
+
 ## 6. After CI fails
 
 - **`format` failed** → run `npm run format` locally and push the
