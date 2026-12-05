@@ -16,6 +16,37 @@ It takes about two minutes, most of it waiting for the dispute windows, which th
 
 Every step prints the deal status and the balances of the payer, the recipient and, for the dispute, each arbitrator. The amounts are in base units of a demo token with 8 decimals and a ledger fee of 10 000.
 
+## Sample output
+
+The balance lines are net changes since the start of each scenario, ledger fees and the escrow's service and creation fees included.
+
+```text
+== 1. A deal both parties sign Yes
+   amount 1,000,000,000, ledger fee 10,000 per transfer or approval
+   deal 1 created by the payer and accepted by the recipient: Funded
+   recipient signs Yes: Funded
+   payer signs Yes: Settled
+   payer -1,000,060,000   recipient +999,950,000   (net change since before the deal)
+
+== 2. A deal the parties disagree on
+   payer -1,025,050,000   recipient -25,020,000   (deal 2 funded: amount and reserves deposited)
+   recipient signs Yes, payer signs No: Disputed, dispute 1 opened with a random panel
+   recipient submits evidence; waiting for the evidence window to close
+   the three arbitrators vote that the deal concluded correctly; waiting for the voting window
+   dispute finalized: ArbitratedSettled
+   arbitrator arb1 +16,666,666
+   arbitrator arb2 +16,666,666
+   arbitrator arb3 +16,666,666
+   payer -1,025,050,000   recipient +974,940,001   (net change since before the deal)
+
+== 3. A tip nobody claims
+   payer -1,000,020,000   recipient +0   (tip 3 locked for 15 seconds: Funded)
+   after the timeout the payer reclaims it: Refunded
+   payer -50,000   recipient +0   (net change since before the tip)
+```
+
+In the dispute each party's reserve (25,000,000, half of a 5% panel fee) pays the panel, and the recipient receives the full amount minus the ledger fees of the panel transfers and its own.
+
 ## Requirements
 
 - [`dfx`](https://internetcomputer.org/docs/building-apps/getting-started/install), which also builds the canister with the Rust toolchain pinned in `rust-toolchain.toml`.
