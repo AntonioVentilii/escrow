@@ -153,11 +153,16 @@ pub async fn create(
             ..bound_fees
         }
     };
-    // For the min-amount floor we use the panel size that will
-    // actually be in effect: the deal's locked override if
-    // `Some(_)`, otherwise the current canister default.
-    let effective_panel_size = args.panel_size.unwrap_or(dispute_cfg.panel_size);
-    validation::validate_min_amount(args.amount, &fees, ledger_fee, effective_panel_size)?;
+    // A bound deal must survive a dispute with the panel size that
+    // will actually be in effect: the deal's locked override if
+    // `Some(_)`, otherwise the current canister default. A tip cannot
+    // be disputed, so only its happy path counts.
+    if recipient.is_some() {
+        let effective_panel_size = args.panel_size.unwrap_or(dispute_cfg.panel_size);
+        validation::validate_min_amount(args.amount, &fees, ledger_fee, effective_panel_size)?;
+    } else {
+        validation::validate_min_tip_amount(args.amount, &fees, ledger_fee)?;
+    }
 
     let claim_code = generate_claim_code().await?;
 
@@ -287,15 +292,20 @@ async fn execute_create_time_creator_deposit(
             big_pull,
         )
         .await;
-        if pull_result.is_err() {
+        if let Err(pull_error) = pull_result {
             with_deal(deal_id, |d| {
                 d.status = DealStatus::Cancelled;
                 d.updated_at_ns = Some(now);
                 d.updated_by = Some(caller);
             });
-            // The error variant depends on the case: 3a/tip payer
-            // not approving the deal amount maps to
-            // `DisputeReserveRequired` (legacy variant covering
+            // A tip deposits no reserve, so the reserve-specific
+            // variant would misdirect the caller: surface the ledger's
+            // own error instead.
+            if is_tip {
+                return Err(pull_error);
+            }
+            // Bound deals: a 3a payer not approving the deal amount
+            // maps to `DisputeReserveRequired` (legacy variant covering
             // create-time pull failures). 3b recipient already had
             // the same mapping pre-restructure.
             return Err(EscrowError::DisputeReserveRequired);

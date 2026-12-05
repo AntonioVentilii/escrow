@@ -54,7 +54,7 @@ pub fn validate_create(amount: u128, expires_at_ns: u64, now_ns: u64) -> Result<
 /// leave zero remainder for the recipient or the prevailing party.
 #[must_use]
 pub fn compute_min_viable_amount(fees: &DealFees, ledger_fee: u128, panel_size: u32) -> u128 {
-    let happy = fees.escrow_fee.saturating_add(ledger_fee);
+    let happy = compute_min_viable_tip_amount(fees, ledger_fee);
     let dispute = fees
         .dispute_reserve_per_party
         .saturating_mul(2)
@@ -73,7 +73,30 @@ pub fn validate_min_amount(
     ledger_fee: u128,
     panel_size: u32,
 ) -> Result<(), EscrowError> {
-    let floor = compute_min_viable_amount(fees, ledger_fee, panel_size);
+    reject_at_or_below_floor(
+        amount,
+        compute_min_viable_amount(fees, ledger_fee, panel_size),
+    )
+}
+
+/// Returns the strict floor for a tip. A tip can never be disputed,
+/// so only the happy path counts: the claim or the expiry refund pays
+/// one outgoing ledger fee and keeps `escrow_fee` in the subaccount.
+#[must_use]
+pub fn compute_min_viable_tip_amount(fees: &DealFees, ledger_fee: u128) -> u128 {
+    fees.escrow_fee.saturating_add(ledger_fee)
+}
+
+/// Same contract as [`validate_min_amount`], for a tip.
+pub fn validate_min_tip_amount(
+    amount: u128,
+    fees: &DealFees,
+    ledger_fee: u128,
+) -> Result<(), EscrowError> {
+    reject_at_or_below_floor(amount, compute_min_viable_tip_amount(fees, ledger_fee))
+}
+
+fn reject_at_or_below_floor(amount: u128, floor: u128) -> Result<(), EscrowError> {
     if amount <= floor {
         return Err(EscrowError::AmountBelowMinimum {
             min: floor.saturating_add(1),
@@ -1471,7 +1494,10 @@ mod tests {
 
     // --- validate_min_amount + compute_min_viable_amount ---
 
-    use super::{compute_min_viable_amount, validate_min_amount};
+    use super::{
+        compute_min_viable_amount, compute_min_viable_tip_amount, validate_min_amount,
+        validate_min_tip_amount,
+    };
     use crate::types::deal::DealFees;
 
     fn fees(escrow_fee: u128, dispute_reserve_per_party: u128) -> DealFees {
@@ -1536,6 +1562,19 @@ mod tests {
         let f = fees(20_000, 5_000);
         match validate_min_amount(1_000, &f, 10_000, 3).unwrap_err() {
             EscrowError::AmountBelowMinimum { min } => assert_eq!(min, 50_001),
+            other => panic!("wrong error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn min_tip_amount_ignores_the_dispute_floor() {
+        // A tip cannot be disputed: only EF + LF = 30_000 counts,
+        // whatever the panel size.
+        let f = fees(20_000, 0);
+        assert_eq!(compute_min_viable_tip_amount(&f, 10_000), 30_000);
+        assert!(validate_min_tip_amount(30_001, &f, 10_000).is_ok());
+        match validate_min_tip_amount(30_000, &f, 10_000).unwrap_err() {
+            EscrowError::AmountBelowMinimum { min } => assert_eq!(min, 30_001),
             other => panic!("wrong error: {other:?}"),
         }
     }

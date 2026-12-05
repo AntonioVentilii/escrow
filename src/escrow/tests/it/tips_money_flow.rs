@@ -12,6 +12,7 @@ use std::sync::Arc;
 use candid::Principal;
 use escrow::{
     api::deals::{
+        errors::EscrowError,
         params::{AcceptDealArgs, CreateDealArgs, ReclaimDealArgs},
         results::{AcceptDealResult, CreateDealResult, DealView, GetDealResult, ReclaimDealResult},
     },
@@ -43,11 +44,15 @@ fn setup() -> (Arc<PocketIc>, PicCanister, IcrcLedger) {
     (pic, escrow, ledger)
 }
 
-fn create_tip(pic: &PocketIc, escrow: &PicCanister, ledger: &IcrcLedger) -> DealView {
-    ledger.approve(payer(), escrow.canister_id(), AMOUNT + ledger.fee);
+fn try_create_tip(
+    pic: &PocketIc,
+    escrow: &PicCanister,
+    amount: u128,
+    ledger: &IcrcLedger,
+) -> CreateDealResult {
     let now_ns = pic.get_time().as_nanos_since_unix_epoch();
     let args = CreateDealArgs {
-        amount: AMOUNT,
+        amount,
         asset: Asset::Icrc(ledger.principal()),
         expires_at_ns: now_ns + 3_600_000_000_000,
         payer: None,
@@ -56,13 +61,26 @@ fn create_tip(pic: &PocketIc, escrow: &PicCanister, ledger: &IcrcLedger) -> Deal
         note: None,
         panel_size: None,
     };
-    let result: CreateDealResult = escrow
+    escrow
         .update(payer(), "create_deal", (args,))
-        .expect("create_deal call");
-    match result {
+        .expect("create_deal call")
+}
+
+fn create_tip_of(
+    pic: &PocketIc,
+    escrow: &PicCanister,
+    ledger: &IcrcLedger,
+    amount: u128,
+) -> DealView {
+    ledger.approve(payer(), escrow.canister_id(), amount + ledger.fee);
+    match try_create_tip(pic, escrow, amount, ledger) {
         CreateDealResult::Ok(view) => *view,
         CreateDealResult::Err(e) => panic!("create_deal: {e:?}"),
     }
+}
+
+fn create_tip(pic: &PocketIc, escrow: &PicCanister, ledger: &IcrcLedger) -> DealView {
+    create_tip_of(pic, escrow, ledger, AMOUNT)
 }
 
 fn claim(escrow: &PicCanister, tip: &DealView) -> AcceptDealResult {
@@ -177,4 +195,41 @@ fn unclaimed_tip_refunds_payer_after_expiry() {
         ledger.balance_of_owner(payer()) - payer_before,
         AMOUNT - tip.fees.escrow_fee - ledger.fee
     );
+}
+
+#[test]
+fn small_tip_only_needs_to_cover_escrow_and_ledger_fee() {
+    // A tip cannot be disputed, so the dispute floor of a bound deal
+    // does not apply: with EF = 20_000 and LF = 10_000 the smallest
+    // tip is 30_001, and its claimer receives 1.
+    let (pic, escrow, ledger) = setup();
+    let lf = ledger.fee;
+    ledger.approve(payer(), escrow.canister_id(), 40_000 + lf);
+    match try_create_tip(&pic, &escrow, 30_000, &ledger) {
+        CreateDealResult::Err(EscrowError::AmountBelowMinimum { min }) => {
+            assert_eq!(min, 30_001);
+        }
+        other => panic!("expected AmountBelowMinimum, got {other:?}"),
+    }
+
+    let tip = create_tip_of(&pic, &escrow, &ledger, 30_001);
+    let result = claim(&escrow, &tip);
+
+    assert!(
+        matches!(result, AcceptDealResult::Ok(_)),
+        "accept_deal: {result:?}"
+    );
+    assert_eq!(ledger.balance_of_owner(claimer()), 1);
+}
+
+#[test]
+fn tip_without_approval_reports_the_ledger_error() {
+    let (pic, escrow, ledger) = setup();
+
+    let result = try_create_tip(&pic, &escrow, AMOUNT, &ledger);
+
+    match result {
+        CreateDealResult::Err(EscrowError::TransferFailed(_)) => {}
+        other => panic!("expected TransferFailed, got {other:?}"),
+    }
 }
