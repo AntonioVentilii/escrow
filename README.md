@@ -46,6 +46,8 @@ npm run test:integration
 
 It needs npm and the Rust toolchain pinned in `rust-toolchain.toml`. The ledger wasm is downloaded once from a pinned DFINITY release and checked against its SHA-256.
 
+To watch the same flows happen on a local replica, with every balance printed as it moves, run the [local demo](docs/demo.md) (`scripts/demo.sh`, about two minutes).
+
 The flows are also drawn, with sequence and state diagrams, in [`docs/flows/`](docs/flows/):
 
 | Flow                                                          | What happens                                                                   |
