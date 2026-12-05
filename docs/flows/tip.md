@@ -14,10 +14,10 @@ sequenceDiagram
     participant L as ICRC Ledger
     participant R as Recipient (anyone with code)
 
-    P->>L: icrc2_approve(E, amount + DC/2 + LF)
+    P->>L: icrc2_approve(E, amount + LF)
     P->>E: create_deal({ recipient: None, amount, expiry })
     Note over E: generate claim_code (raw_rand)
-    E->>L: transfer_from(P → escrow subaccount, amount + DC/2)
+    E->>L: transfer_from(P → escrow subaccount, amount)
     E-->>P: deal_id + claim_code (in DealView)
     Note over E: Funded — no counterparty consent needed for tips
 
@@ -33,7 +33,7 @@ sequenceDiagram
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Funded: create_deal (pulls amount + DC/2 atomically)
+    [*] --> Funded: create_deal (pulls amount atomically)
     Funded --> Settled: accept_deal(claim_code)
     Funded --> Refunded: expiry sweep OR manual reclaim_deal(P)
 ```
