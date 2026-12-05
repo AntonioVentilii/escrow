@@ -20,8 +20,7 @@ docs/ai/
     └── patterns.md              Rust + IC + ICRC + state-machine + Candid + idempotency idioms
 ```
 
-Active RFCs live under [`docs/rfcs/`](../rfcs/) (created when the first
-RFC is filed).
+RFCs live under [`docs/rfcs/`](../rfcs/), indexed in its README.
 
 ## Audience
 
