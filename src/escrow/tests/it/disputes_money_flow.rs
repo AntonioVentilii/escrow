@@ -1,0 +1,438 @@
+//! Integration tests for the money flow of a resolved dispute, driven
+//! against a real ICRC-1 / ICRC-2 ledger installed in pocket-ic.
+//!
+//! A funded bound deal holds `amount + 2 * reserve` in its
+//! subaccount. The panel is paid out of the two reserves, never out
+//! of `amount`, and whatever reserve the panel does not take goes back
+//! to the parties. These tests check the balances of every party and
+//! that the deal subaccount is left holding at most rounding dust.
+
+use core::time::Duration;
+use std::sync::Arc;
+
+use candid::Principal;
+use escrow::{
+    api::{
+        admin::{
+            params::AdminRegisterArbitratorArgs,
+            results::{AdminRegisterArbitratorResult, UpdateConfigResult},
+        },
+        deals::{
+            params::{ConsentDealArgs, CreateDealArgs, FundDealArgs},
+            results::{
+                ConsentDealResult, CreateDealResult, DealView, GetDealResult, SignDealResult,
+            },
+        },
+        disputes::{
+            params::{CastVoteArgs, FinalizeDisputeArgs, WithdrawDisputeArgs},
+            results::{CastVoteResult, FinalizeDisputeResult, WithdrawDisputeResult},
+        },
+    },
+    types::{
+        asset::Asset,
+        deal::DealStatus,
+        dispute::{DisputeId, Vote},
+        state::Config,
+    },
+};
+use pocket_ic::PocketIc;
+
+use crate::utils::{
+    icrc_ledger::{IcrcLedger, IcrcLedgerBuilder},
+    pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
+};
+
+const AMOUNT: u128 = 1_000_000_000;
+/// Default `Config.creation_fee`, pulled from the creator at create.
+const CREATION_FEE: u128 = 20_000;
+/// Default evidence window (3 days) and voting window (2 days), plus a margin.
+const PAST_EVIDENCE: Duration = Duration::from_mins(3 * 1_440 + 1);
+const PAST_VOTING: Duration = Duration::from_mins(2 * 1_440 + 1);
+
+fn payer() -> Principal {
+    Principal::from_slice(&[1])
+}
+
+fn recipient() -> Principal {
+    Principal::from_slice(&[2])
+}
+
+fn admin() -> Principal {
+    Principal::from_slice(&[9])
+}
+
+fn arbitrators() -> [Principal; 3] {
+    [
+        Principal::from_slice(&[20]),
+        Principal::from_slice(&[21]),
+        Principal::from_slice(&[22]),
+    ]
+}
+
+struct Env {
+    pic: Arc<PocketIc>,
+    escrow: PicCanister,
+    ledger: IcrcLedger,
+}
+
+impl Env {
+    fn new() -> Self {
+        let pic = Arc::new(PocketIc::new());
+        let escrow = PicCanisterBuilder::new("escrow")
+            .with_controllers(vec![admin()])
+            .deploy_to(&pic);
+        let ledger = IcrcLedgerBuilder::new()
+            .with_initial_balance(payer(), 1_000_000_000_000)
+            .with_initial_balance(recipient(), 1_000_000_000_000)
+            .deploy_to(&pic);
+        for arbitrator in arbitrators() {
+            let result: AdminRegisterArbitratorResult = escrow
+                .update(
+                    admin(),
+                    "admin_register_arbitrator",
+                    (AdminRegisterArbitratorArgs {
+                        principal: arbitrator,
+                    },),
+                )
+                .expect("admin_register_arbitrator call");
+            assert!(matches!(result, AdminRegisterArbitratorResult::Ok(_)));
+        }
+        Self {
+            pic,
+            escrow,
+            ledger,
+        }
+    }
+
+    /// Creates a 3a deal and has the recipient consent, leaving it `Funded`.
+    fn funded_deal(&self) -> DealView {
+        let lf = self.ledger.fee;
+        self.ledger.approve(
+            payer(),
+            self.escrow.canister_id(),
+            AMOUNT + AMOUNT / 40 + CREATION_FEE + 2 * lf + 1,
+        );
+        let now_ns = self.pic.get_time().as_nanos_since_unix_epoch();
+        let args = CreateDealArgs {
+            amount: AMOUNT,
+            asset: Asset::Icrc(self.ledger.principal()),
+            expires_at_ns: now_ns + 30 * 86_400_000_000_000,
+            payer: Some(payer()),
+            recipient: Some(recipient()),
+            title: None,
+            note: None,
+            panel_size: None,
+        };
+        let created: CreateDealResult = self
+            .escrow
+            .update(payer(), "create_deal", (args,))
+            .expect("create_deal call");
+        let CreateDealResult::Ok(deal) = created else {
+            panic!("create_deal: {created:?}");
+        };
+        self.ledger.approve(
+            recipient(),
+            self.escrow.canister_id(),
+            deal.fees.dispute_reserve_per_party + lf,
+        );
+        let consented: ConsentDealResult = self
+            .escrow
+            .update(
+                recipient(),
+                "consent_deal",
+                (ConsentDealArgs { deal_id: deal.id },),
+            )
+            .expect("consent_deal call");
+        assert!(matches!(consented, ConsentDealResult::Ok(_)));
+        self.deal(deal.id)
+    }
+
+    /// Recipient signs Yes, payer signs No: the mixed tally opens a dispute.
+    fn open_dispute(&self, deal_id: u64) -> DisputeId {
+        let yes: SignDealResult = self
+            .escrow
+            .update(recipient(), "sign_yes", (FundDealArgs { deal_id },))
+            .expect("sign_yes call");
+        assert!(matches!(yes, SignDealResult::Ok(_)));
+        let no: SignDealResult = self
+            .escrow
+            .update(payer(), "sign_no", (FundDealArgs { deal_id },))
+            .expect("sign_no call");
+        assert!(matches!(no, SignDealResult::Ok(_)), "sign_no: {no:?}");
+        let deal = self.deal(deal_id);
+        assert_eq!(deal.status, DealStatus::Disputed);
+        deal.dispute.expect("dispute id on a disputed deal")
+    }
+
+    fn vote(&self, arbitrator: Principal, dispute_id: DisputeId, vote: Vote) {
+        let result: CastVoteResult = self
+            .escrow
+            .update(
+                arbitrator,
+                "cast_vote",
+                (CastVoteArgs { dispute_id, vote },),
+            )
+            .expect("cast_vote call");
+        assert!(
+            matches!(result, CastVoteResult::Ok(_)),
+            "cast_vote: {result:?}"
+        );
+    }
+
+    fn finalize(&self, dispute_id: DisputeId) {
+        let result: FinalizeDisputeResult = self
+            .escrow
+            .update(
+                payer(),
+                "finalize_dispute",
+                (FinalizeDisputeArgs { dispute_id },),
+            )
+            .expect("finalize_dispute call");
+        assert!(
+            matches!(result, FinalizeDisputeResult::Ok(_)),
+            "finalize_dispute: {result:?}"
+        );
+    }
+
+    fn propose_withdraw(&self, caller: Principal, dispute_id: DisputeId, vote: Vote) {
+        let result: WithdrawDisputeResult = self
+            .escrow
+            .update(
+                caller,
+                "withdraw_dispute",
+                (WithdrawDisputeArgs {
+                    dispute_id,
+                    proposal: Some(vote),
+                },),
+            )
+            .expect("withdraw_dispute call");
+        assert!(
+            matches!(result, WithdrawDisputeResult::Ok(_)),
+            "withdraw_dispute: {result:?}"
+        );
+    }
+
+    fn advance(&self, by: Duration) {
+        self.pic.advance_time(by);
+        self.pic.tick();
+    }
+
+    fn deal(&self, deal_id: u64) -> DealView {
+        let result: GetDealResult = self
+            .escrow
+            .query(payer(), "get_deal", (deal_id,))
+            .expect("get_deal call");
+        match result {
+            GetDealResult::Ok(view) => *view,
+            GetDealResult::Err(e) => panic!("get_deal: {e:?}"),
+        }
+    }
+
+    fn balance(&self, owner: Principal) -> u128 {
+        self.ledger.balance_of_owner(owner)
+    }
+
+    fn subaccount_balance(&self, deal: &DealView) -> u128 {
+        self.ledger
+            .balance_of_subaccount(self.escrow.canister_id(), deal.escrow_subaccount.clone())
+    }
+}
+
+#[test]
+fn finalize_majority_pays_panel_from_reserves_and_winner_the_full_amount() {
+    let env = Env::new();
+    let lf = env.ledger.fee;
+    let deal = env.funded_deal();
+    let reserve = deal.fees.dispute_reserve_per_party;
+    assert_eq!(env.subaccount_balance(&deal), AMOUNT + 2 * reserve);
+
+    let dispute_id = env.open_dispute(deal.id);
+    let recipient_before = env.balance(recipient());
+    let payer_before = env.balance(payer());
+
+    env.advance(PAST_EVIDENCE);
+    for arbitrator in arbitrators() {
+        env.vote(arbitrator, dispute_id, Vote::ConcludedCorrectly);
+    }
+    env.advance(PAST_VOTING);
+    env.finalize(dispute_id);
+
+    let pool = 2 * reserve;
+    let fee_per_arbitrator = pool / 3;
+    let unused = pool - 3 * fee_per_arbitrator;
+    let other_share = unused / 2;
+    let prevailing_share = unused - other_share;
+
+    assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedSettled);
+    for arbitrator in arbitrators() {
+        assert_eq!(env.balance(arbitrator), fee_per_arbitrator);
+    }
+    assert_eq!(
+        env.balance(recipient()) - recipient_before,
+        AMOUNT + prevailing_share - 3 * lf - lf,
+        "the winner gets the full amount; the panel is paid from the reserves"
+    );
+    // The loser's share of the rounding dust does not cover a ledger fee.
+    assert_eq!(env.balance(payer()), payer_before);
+    assert_eq!(env.subaccount_balance(&deal), other_share);
+}
+
+#[test]
+fn finalize_without_quorum_returns_both_reserves() {
+    let env = Env::new();
+    let lf = env.ledger.fee;
+    let deal = env.funded_deal();
+    let reserve = deal.fees.dispute_reserve_per_party;
+
+    let dispute_id = env.open_dispute(deal.id);
+    let recipient_before = env.balance(recipient());
+    let payer_before = env.balance(payer());
+
+    env.advance(PAST_EVIDENCE);
+    env.advance(PAST_VOTING);
+    env.finalize(dispute_id);
+
+    assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedRefunded);
+    assert_eq!(env.balance(payer()) - payer_before, AMOUNT + reserve - lf);
+    assert_eq!(env.balance(recipient()) - recipient_before, reserve - lf);
+    assert_eq!(env.subaccount_balance(&deal), 0);
+}
+
+#[test]
+fn withdraw_pays_reduced_fee_and_returns_the_rest_of_the_reserves() {
+    let env = Env::new();
+    let lf = env.ledger.fee;
+    let deal = env.funded_deal();
+    let reserve = deal.fees.dispute_reserve_per_party;
+
+    let dispute_id = env.open_dispute(deal.id);
+    let recipient_before = env.balance(recipient());
+    let payer_before = env.balance(payer());
+
+    env.propose_withdraw(payer(), dispute_id, Vote::ConcludedCorrectly);
+    env.propose_withdraw(recipient(), dispute_id, Vote::ConcludedCorrectly);
+
+    let pool = 2 * reserve * u128::from(deal.fees.withdraw_fee_pct) / 100;
+    let fee_per_arbitrator = pool / 3;
+    let unused = 2 * reserve - 3 * fee_per_arbitrator;
+    let other_share = unused / 2;
+    let prevailing_share = unused - other_share;
+
+    assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedSettled);
+    for arbitrator in arbitrators() {
+        assert_eq!(env.balance(arbitrator), fee_per_arbitrator);
+    }
+    assert_eq!(
+        env.balance(recipient()) - recipient_before,
+        AMOUNT + prevailing_share - 3 * lf - lf
+    );
+    assert_eq!(env.balance(payer()) - payer_before, other_share - lf);
+    assert_eq!(env.subaccount_balance(&deal), 0);
+}
+
+#[test]
+fn finalize_twice_moves_no_more_funds() {
+    let env = Env::new();
+    let deal = env.funded_deal();
+    let dispute_id = env.open_dispute(deal.id);
+
+    env.advance(PAST_EVIDENCE);
+    for arbitrator in arbitrators() {
+        env.vote(arbitrator, dispute_id, Vote::IncorrectlyConcluded);
+    }
+    env.advance(PAST_VOTING);
+    env.finalize(dispute_id);
+
+    let payer_after = env.balance(payer());
+    let recipient_after = env.balance(recipient());
+    let subaccount_after = env.subaccount_balance(&deal);
+
+    env.finalize(dispute_id);
+
+    assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedRefunded);
+    assert_eq!(env.balance(payer()), payer_after);
+    assert_eq!(env.balance(recipient()), recipient_after);
+    assert_eq!(env.subaccount_balance(&deal), subaccount_after);
+}
+
+#[test]
+fn withdraw_retry_after_ledger_failure_keeps_the_recorded_agreement() {
+    let env = Env::new();
+    let lf = env.ledger.fee;
+    let ledger_controller = Principal::from_slice(&[10, 0, 1]);
+    let deal = env.funded_deal();
+    let reserve = deal.fees.dispute_reserve_per_party;
+    let dispute_id = env.open_dispute(deal.id);
+    let recipient_before = env.balance(recipient());
+
+    // Both parties agree the deal concluded correctly, but the ledger
+    // is down: the agreement is recorded and the payouts fail.
+    env.propose_withdraw(payer(), dispute_id, Vote::ConcludedCorrectly);
+    env.pic
+        .stop_canister(env.ledger.principal(), Some(ledger_controller))
+        .expect("stop ledger");
+    let failed: WithdrawDisputeResult = env
+        .escrow
+        .update(
+            recipient(),
+            "withdraw_dispute",
+            (WithdrawDisputeArgs {
+                dispute_id,
+                proposal: Some(Vote::ConcludedCorrectly),
+            },),
+        )
+        .expect("withdraw_dispute call");
+    assert!(matches!(failed, WithdrawDisputeResult::Err(_)));
+
+    // Both then try to flip the agreement before the retry.
+    env.pic
+        .start_canister(env.ledger.principal(), Some(ledger_controller))
+        .expect("start ledger");
+    env.propose_withdraw(payer(), dispute_id, Vote::IncorrectlyConcluded);
+
+    let pool = 2 * reserve * u128::from(deal.fees.withdraw_fee_pct) / 100;
+    let fee_per_arbitrator = pool / 3;
+    let unused = 2 * reserve - 3 * fee_per_arbitrator;
+    let prevailing_share = unused - unused / 2;
+
+    assert_eq!(
+        env.deal(deal.id).status,
+        DealStatus::ArbitratedSettled,
+        "the retry settles the recorded agreement, not the changed proposal"
+    );
+    assert_eq!(
+        env.balance(recipient()) - recipient_before,
+        AMOUNT + prevailing_share - 3 * lf - lf
+    );
+    assert_eq!(env.subaccount_balance(&deal), 0);
+}
+
+#[test]
+fn finalize_with_a_free_panel_charges_no_panel_ledger_fees() {
+    let env = Env::new();
+    let lf = env.ledger.fee;
+    let mut config = Config::default();
+    config.dispute_config.arbitration_fee_bps = 0;
+    config.dispute_config.arbitration_min_fee = 0;
+    let updated: UpdateConfigResult = env
+        .escrow
+        .update(admin(), "update_config", (config,))
+        .expect("update_config call");
+    assert!(matches!(updated, UpdateConfigResult::Ok), "{updated:?}");
+
+    let deal = env.funded_deal();
+    assert_eq!(deal.fees.dispute_reserve_per_party, 0);
+    let dispute_id = env.open_dispute(deal.id);
+    let recipient_before = env.balance(recipient());
+
+    env.advance(PAST_EVIDENCE);
+    for arbitrator in arbitrators() {
+        env.vote(arbitrator, dispute_id, Vote::ConcludedCorrectly);
+    }
+    env.advance(PAST_VOTING);
+    env.finalize(dispute_id);
+
+    assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedSettled);
+    assert_eq!(env.balance(recipient()) - recipient_before, AMOUNT - lf);
+    assert_eq!(env.subaccount_balance(&deal), 0);
+}

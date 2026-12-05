@@ -54,7 +54,7 @@ pub fn validate_create(amount: u128, expires_at_ns: u64, now_ns: u64) -> Result<
 /// leave zero remainder for the recipient or the prevailing party.
 #[must_use]
 pub fn compute_min_viable_amount(fees: &DealFees, ledger_fee: u128, panel_size: u32) -> u128 {
-    let happy = fees.escrow_fee.saturating_add(ledger_fee);
+    let happy = compute_min_viable_tip_amount(fees, ledger_fee);
     let dispute = fees
         .dispute_reserve_per_party
         .saturating_mul(2)
@@ -73,7 +73,30 @@ pub fn validate_min_amount(
     ledger_fee: u128,
     panel_size: u32,
 ) -> Result<(), EscrowError> {
-    let floor = compute_min_viable_amount(fees, ledger_fee, panel_size);
+    reject_at_or_below_floor(
+        amount,
+        compute_min_viable_amount(fees, ledger_fee, panel_size),
+    )
+}
+
+/// Returns the strict floor for a tip. A tip can never be disputed,
+/// so only the happy path counts: the claim or the expiry refund pays
+/// one outgoing ledger fee and keeps `escrow_fee` in the subaccount.
+#[must_use]
+pub fn compute_min_viable_tip_amount(fees: &DealFees, ledger_fee: u128) -> u128 {
+    fees.escrow_fee.saturating_add(ledger_fee)
+}
+
+/// Same contract as [`validate_min_amount`], for a tip.
+pub fn validate_min_tip_amount(
+    amount: u128,
+    fees: &DealFees,
+    ledger_fee: u128,
+) -> Result<(), EscrowError> {
+    reject_at_or_below_floor(amount, compute_min_viable_tip_amount(fees, ledger_fee))
+}
+
+fn reject_at_or_below_floor(amount: u128, floor: u128) -> Result<(), EscrowError> {
     if amount <= floor {
         return Err(EscrowError::AmountBelowMinimum {
             min: floor.saturating_add(1),
@@ -423,8 +446,19 @@ pub fn validate_can_cancel(deal: &Deal, caller: Principal) -> Result<bool, Escro
 /// Consent is allowed in `Created` or `Funded` states (a counterparty may
 /// consent after the other party has already funded).
 ///
+/// A first consent on an expired `Created` deal is rejected with
+/// `Expired`: it would fund a deal that is already past its deadline,
+/// where neither party can sign or open a dispute any more and the
+/// expiry sweep would settle it at once on the default-YES rule. A
+/// repeated consent from a party that already consented stays an
+/// idempotent success.
+///
 /// Returns the caller's role: `true` if payer, `false` if recipient.
-pub fn validate_can_consent(deal: &Deal, caller: Principal) -> Result<bool, EscrowError> {
+pub fn validate_can_consent(
+    deal: &Deal,
+    caller: Principal,
+    now_ns: u64,
+) -> Result<bool, EscrowError> {
     match deal.status {
         DealStatus::Created | DealStatus::Funded => {}
         _ => {
@@ -435,7 +469,18 @@ pub fn validate_can_consent(deal: &Deal, caller: Principal) -> Result<bool, Escr
         }
     }
 
-    resolve_caller_role(deal, caller)
+    let is_payer = resolve_caller_role(deal, caller)?;
+    let caller_consent = if is_payer {
+        &deal.payer_consent
+    } else {
+        &deal.recipient_consent
+    };
+    let first_consent = !matches!(caller_consent, Consent::Accepted);
+    if deal.status == DealStatus::Created && first_consent && deal.expires_at_ns <= now_ns {
+        return Err(EscrowError::Expired);
+    }
+
+    Ok(is_payer)
 }
 
 /// Validates that the caller can reject a deal.
@@ -978,7 +1023,7 @@ mod tests {
     fn consent_ok_for_payer() {
         let payer = test_principal(1);
         let deal = make_deal(DealStatus::Created, Some(payer), None);
-        let is_payer = validate_can_consent(&deal, payer).unwrap();
+        let is_payer = validate_can_consent(&deal, payer, 100).unwrap();
         assert!(is_payer);
     }
 
@@ -987,7 +1032,7 @@ mod tests {
         let payer = test_principal(1);
         let recip = test_principal(2);
         let deal = make_deal(DealStatus::Created, Some(payer), Some(recip));
-        let is_payer = validate_can_consent(&deal, recip).unwrap();
+        let is_payer = validate_can_consent(&deal, recip, 100).unwrap();
         assert!(!is_payer);
     }
 
@@ -997,7 +1042,7 @@ mod tests {
         let stranger = test_principal(3);
         let deal = make_deal(DealStatus::Created, Some(payer), None);
         assert!(matches!(
-            validate_can_consent(&deal, stranger),
+            validate_can_consent(&deal, stranger, 100),
             Err(EscrowError::NotAuthorised)
         ));
     }
@@ -1007,9 +1052,42 @@ mod tests {
         let payer = test_principal(1);
         let deal = make_deal(DealStatus::Settled, Some(payer), None);
         assert!(matches!(
-            validate_can_consent(&deal, payer),
+            validate_can_consent(&deal, payer, 100),
             Err(EscrowError::InvalidState { .. })
         ));
+    }
+
+    #[test]
+    fn consent_rejects_first_consent_on_expired_created_deal() {
+        let payer = test_principal(1);
+        let recip = test_principal(2);
+        let mut deal = make_deal(DealStatus::Created, Some(payer), Some(recip));
+        deal.payer_consent = Consent::Accepted;
+        deal.recipient_consent = Consent::Pending;
+        assert!(matches!(
+            validate_can_consent(&deal, recip, 200),
+            Err(EscrowError::Expired)
+        ));
+        assert!(validate_can_consent(&deal, recip, 199).is_ok());
+    }
+
+    #[test]
+    fn consent_stays_idempotent_for_consented_party_after_expiry() {
+        let payer = test_principal(1);
+        let recip = test_principal(2);
+        let mut deal = make_deal(DealStatus::Created, Some(payer), Some(recip));
+        deal.payer_consent = Consent::Accepted;
+        assert!(validate_can_consent(&deal, payer, 500).unwrap());
+    }
+
+    #[test]
+    fn consent_on_funded_deal_ignores_expiry() {
+        let payer = test_principal(1);
+        let recip = test_principal(2);
+        let mut deal = make_deal(DealStatus::Funded, Some(payer), Some(recip));
+        deal.payer_consent = Consent::Accepted;
+        deal.recipient_consent = Consent::Accepted;
+        assert!(!validate_can_consent(&deal, recip, 500).unwrap());
     }
 
     // --- reject ---
@@ -1471,7 +1549,10 @@ mod tests {
 
     // --- validate_min_amount + compute_min_viable_amount ---
 
-    use super::{compute_min_viable_amount, validate_min_amount};
+    use super::{
+        compute_min_viable_amount, compute_min_viable_tip_amount, validate_min_amount,
+        validate_min_tip_amount,
+    };
     use crate::types::deal::DealFees;
 
     fn fees(escrow_fee: u128, dispute_reserve_per_party: u128) -> DealFees {
@@ -1536,6 +1617,19 @@ mod tests {
         let f = fees(20_000, 5_000);
         match validate_min_amount(1_000, &f, 10_000, 3).unwrap_err() {
             EscrowError::AmountBelowMinimum { min } => assert_eq!(min, 50_001),
+            other => panic!("wrong error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn min_tip_amount_ignores_the_dispute_floor() {
+        // A tip cannot be disputed: only EF + LF = 30_000 counts,
+        // whatever the panel size.
+        let f = fees(20_000, 0);
+        assert_eq!(compute_min_viable_tip_amount(&f, 10_000), 30_000);
+        assert!(validate_min_tip_amount(30_001, &f, 10_000).is_ok());
+        match validate_min_tip_amount(30_000, &f, 10_000).unwrap_err() {
+            EscrowError::AmountBelowMinimum { min } => assert_eq!(min, 30_001),
             other => panic!("wrong error: {other:?}"),
         }
     }

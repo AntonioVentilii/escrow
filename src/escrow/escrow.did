@@ -280,7 +280,8 @@ type DealFees = record {
 	// transfer); consumed by the arbitrator panel on
 	// `Disputed → ArbitratedX`. Snapshot of
 	// `compute_arbitration_fee(amount, DisputeConfig) / 2` at
-	// create time.
+	// create time. Set to `0` for tip flows, which cannot be
+	// disputed.
 	dispute_reserve_per_party : nat;
 	// Ledger `icrc1_fee` value at create time, in the deal's
 	// token. RECORD ONLY — never used for arithmetic. Every
@@ -989,6 +990,11 @@ service : () -> {
 	// A cryptographically random claim code is generated and returned in the
 	// `DealView`. This code must be included in QR / share links so that an
 	// unbound recipient can later claim the deal.
+	//
+	// The creator's deposit is pulled via ICRC-2 inside this call. If it
+	// fails the deal is stored as `Cancelled` and the call returns an error:
+	// `DisputeReserveRequired` for a bound deal, the ledger's own
+	// `TransferFailed` / `LedgerError` for a tip (which has no reserve).
 	create_deal : (CreateDealArgs) -> (AcceptDealResult);
 	// Self-deregisters the caller's arbitrator profile. Opt-out is a
 	// fundamental right that doesn't require admin intervention. The

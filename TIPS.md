@@ -4,7 +4,7 @@
 
 The tip flow is a simple **YES/YES escrow flow** under the canister's commit-at-first-action principle: the payer's `create_deal` ALSO funds the deal in one shot (no separate `fund_deal` step). The shape:
 
-- the payer pre-approves the canister for `amount + DC/2 + LF`, then calls `create_deal({ recipient: None, amount, expires_at_ns })` — the canister pulls the funds and the deal goes straight to `Funded`
+- the payer pre-approves the canister for `amount + LF`, then calls `create_deal({ recipient: None, amount, expires_at_ns })` — the canister pulls the funds and the deal goes straight to `Funded`
 - the recipient receives a QR code or link containing the `deal_id` and `claim_code`
 - if the recipient signs up, provides the correct claim code, and accepts before expiry, the funds are released
 - if the recipient never claims the tip, the funds are refunded after the deadline
@@ -57,11 +57,11 @@ sequenceDiagram
     participant R as Recipient (User B)
 
     %% --- CREATE DEAL (commit-at-first-action — pulls funds atomically) ---
-    P->>L: approve(E, amount + DC/2 + LF)
+    P->>L: approve(E, amount + LF)
     P->>F: Start tip flow
     F->>E: create_deal(amount, expiry, recipient = None)
     E->>E: generate claim_code via raw_rand
-    E->>L: transfer_from(P -> escrow_subaccount, amount + DC/2)
+    E->>L: transfer_from(P -> escrow_subaccount, amount)
     E-->>F: deal_id + escrow_subaccount + claim_code, status = FUNDED
 
     %% --- SHARE ---
