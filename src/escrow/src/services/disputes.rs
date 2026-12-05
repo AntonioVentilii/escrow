@@ -772,7 +772,8 @@ async fn finalize_locked(
     // its half of whatever reserve the panel did not take, minus the
     // ledger fees of the panel transfers and of its own transfer.
     let total_arbitrator_outflow = (non_abstain_count as u128).saturating_mul(fee_per_arbitrator);
-    let total_ledger_fees = if pays_arbitrators {
+    // Panel transfers only go out when each voter's slice is non-zero.
+    let total_ledger_fees = if pays_arbitrators && fee_per_arbitrator > 0 {
         (non_abstain_count as u128).saturating_mul(ledger_fee)
     } else {
         0
@@ -963,6 +964,18 @@ pub async fn withdraw(
         });
     }
 
+    // A previous attempt already recorded an agreement but its
+    // payouts failed. Retry exactly that agreement: the proposals can
+    // no longer change who prevails, or a retry could refund one side
+    // as the losing party and then pay it again as the winner.
+    if let Some(DisputeOutcome::Withdrawn { agreed }) = dispute.outcome.clone() {
+        let deal_id = deal.id;
+        try_acquire_lock(deal_id)?;
+        let result = withdraw_finalize_locked(deal, dispute, agreed, now_ns).await;
+        release_lock(deal_id);
+        return result;
+    }
+
     // Update the proposal record. Idempotent (same value twice = no-op).
     let proposal_for_storage = proposal.clone();
     let snapshot = with_dispute(dispute_id, move |d| {
@@ -995,9 +1008,9 @@ pub async fn withdraw(
         // `withdraw_finalize_locked` and pollute the resolved dispute
         // with new evidence or votes.
         //
-        // Use `get_or_insert` so a retry that re-enters this branch
-        // (e.g. the previous attempt's ledger calls failed) doesn't
-        // overwrite the already-set outcome with a fresh clone.
+        // Retries of a failed payout take the early return above, so
+        // this records the first agreement; `get_or_insert` keeps it
+        // that way defensively.
         let outcome_for_storage = DisputeOutcome::Withdrawn {
             agreed: agreed_outcome.clone(),
         };

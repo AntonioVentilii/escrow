@@ -13,7 +13,10 @@ use std::sync::Arc;
 use candid::Principal;
 use escrow::{
     api::{
-        admin::{params::AdminRegisterArbitratorArgs, results::AdminRegisterArbitratorResult},
+        admin::{
+            params::AdminRegisterArbitratorArgs,
+            results::{AdminRegisterArbitratorResult, UpdateConfigResult},
+        },
         deals::{
             params::{ConsentDealArgs, CreateDealArgs, FundDealArgs},
             results::{
@@ -29,6 +32,7 @@ use escrow::{
         asset::Asset,
         deal::DealStatus,
         dispute::{DisputeId, Vote},
+        state::Config,
     },
 };
 use pocket_ic::PocketIc;
@@ -349,4 +353,86 @@ fn finalize_twice_moves_no_more_funds() {
     assert_eq!(env.balance(payer()), payer_after);
     assert_eq!(env.balance(recipient()), recipient_after);
     assert_eq!(env.subaccount_balance(&deal), subaccount_after);
+}
+
+#[test]
+fn withdraw_retry_after_ledger_failure_keeps_the_recorded_agreement() {
+    let env = Env::new();
+    let lf = env.ledger.fee;
+    let ledger_controller = Principal::from_slice(&[10, 0, 1]);
+    let deal = env.funded_deal();
+    let reserve = deal.fees.dispute_reserve_per_party;
+    let dispute_id = env.open_dispute(deal.id);
+    let recipient_before = env.balance(recipient());
+
+    // Both parties agree the deal concluded correctly, but the ledger
+    // is down: the agreement is recorded and the payouts fail.
+    env.propose_withdraw(payer(), dispute_id, Vote::ConcludedCorrectly);
+    env.pic
+        .stop_canister(env.ledger.principal(), Some(ledger_controller))
+        .expect("stop ledger");
+    let failed: WithdrawDisputeResult = env
+        .escrow
+        .update(
+            recipient(),
+            "withdraw_dispute",
+            (WithdrawDisputeArgs {
+                dispute_id,
+                proposal: Some(Vote::ConcludedCorrectly),
+            },),
+        )
+        .expect("withdraw_dispute call");
+    assert!(matches!(failed, WithdrawDisputeResult::Err(_)));
+
+    // Both then try to flip the agreement before the retry.
+    env.pic
+        .start_canister(env.ledger.principal(), Some(ledger_controller))
+        .expect("start ledger");
+    env.propose_withdraw(payer(), dispute_id, Vote::IncorrectlyConcluded);
+
+    let pool = 2 * reserve * u128::from(deal.fees.withdraw_fee_pct) / 100;
+    let fee_per_arbitrator = pool / 3;
+    let unused = 2 * reserve - 3 * fee_per_arbitrator;
+    let prevailing_share = unused - unused / 2;
+
+    assert_eq!(
+        env.deal(deal.id).status,
+        DealStatus::ArbitratedSettled,
+        "the retry settles the recorded agreement, not the changed proposal"
+    );
+    assert_eq!(
+        env.balance(recipient()) - recipient_before,
+        AMOUNT + prevailing_share - 3 * lf - lf
+    );
+    assert_eq!(env.subaccount_balance(&deal), 0);
+}
+
+#[test]
+fn finalize_with_a_free_panel_charges_no_panel_ledger_fees() {
+    let env = Env::new();
+    let lf = env.ledger.fee;
+    let mut config = Config::default();
+    config.dispute_config.arbitration_fee_bps = 0;
+    config.dispute_config.arbitration_min_fee = 0;
+    let updated: UpdateConfigResult = env
+        .escrow
+        .update(admin(), "update_config", (config,))
+        .expect("update_config call");
+    assert!(matches!(updated, UpdateConfigResult::Ok), "{updated:?}");
+
+    let deal = env.funded_deal();
+    assert_eq!(deal.fees.dispute_reserve_per_party, 0);
+    let dispute_id = env.open_dispute(deal.id);
+    let recipient_before = env.balance(recipient());
+
+    env.advance(PAST_EVIDENCE);
+    for arbitrator in arbitrators() {
+        env.vote(arbitrator, dispute_id, Vote::ConcludedCorrectly);
+    }
+    env.advance(PAST_VOTING);
+    env.finalize(dispute_id);
+
+    assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedSettled);
+    assert_eq!(env.balance(recipient()) - recipient_before, AMOUNT - lf);
+    assert_eq!(env.subaccount_balance(&deal), 0);
 }
