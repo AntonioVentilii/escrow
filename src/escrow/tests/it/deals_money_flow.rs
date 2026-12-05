@@ -423,6 +423,46 @@ fn create_deal_3b_receiver_creator_deposits_reserve_atomically() {
 }
 
 #[test]
+fn create_deal_3b_naming_only_the_payer_pays_the_creation_fee() {
+    // A recipient-creator usually names only the payer and lets
+    // `resolve_parties` bind itself as recipient. The deal is bound,
+    // so it pays the creation fee like any other bound deal.
+    let (pic, escrow, ledger) = setup();
+    let amount: u128 = 1_000_000_000;
+    let lf = ledger.fee;
+    ledger.approve(
+        recipient(),
+        escrow.canister_id(),
+        recipient_create_approval(amount, lf),
+    );
+    let recipient_pre = ledger.balance_of_owner(recipient());
+    let args = CreateDealArgs {
+        amount,
+        asset: Asset::Icrc(ledger.principal()),
+        expires_at_ns: far_future(&pic),
+        payer: Some(payer()),
+        recipient: None,
+        title: None,
+        note: None,
+        panel_size: None,
+    };
+
+    let result: CreateDealResult = escrow
+        .update(recipient(), "create_deal", (args,))
+        .expect("create_deal call");
+
+    let CreateDealResult::Ok(deal) = result else {
+        panic!("create_deal: {result:?}");
+    };
+    assert_eq!(deal.recipient, Some(recipient()));
+    assert_eq!(deal.fees.creation_fee, CREATION_FEE);
+    assert_eq!(
+        recipient_pre - ledger.balance_of_owner(recipient()),
+        deal.fees.dispute_reserve_per_party + CREATION_FEE + 2 * lf,
+    );
+}
+
+#[test]
 fn create_deal_3b_returns_dispute_reserve_required_without_approval() {
     let (pic, escrow, ledger) = setup();
     // Recipient does NOT approve. create_deal should fail and the

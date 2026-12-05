@@ -129,6 +129,11 @@ pub struct Dispute {
     pub payer_withdraw_proposal: Option<Vote>,
     /// Recipient's out-of-band withdrawal proposal.
     pub recipient_withdraw_proposal: Option<Vote>,
+    /// Ledger block of the transfer that returned the non-prevailing
+    /// party's share of the reserve the panel did not consume. Set
+    /// before the prevailing payout so a retried resolution never
+    /// sends that share twice.
+    pub unused_reserve_refund_tx: Option<u128>,
 }
 
 /// Admin-tunable dispute configuration. Lives nested in [`crate::types::state::Config`].
@@ -315,6 +320,7 @@ mod tests {
             outcome: None,
             payer_withdraw_proposal: None,
             recipient_withdraw_proposal: None,
+            unused_reserve_refund_tx: None,
         };
         let bytes = Encode!(&dispute).expect("encode");
         let decoded: Dispute = Decode!(&bytes, Dispute).expect("decode");
