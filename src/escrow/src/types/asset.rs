@@ -12,7 +12,7 @@
 //! The shape mirrors patterns from sister projects we want this engine
 //! to be able to talk to in the future:
 //!
-//! - <https://github.com/RetroPandaClub/icdc-core> (`shared::types::asset::Asset`).
+//! - <https://github.com/AntonioVentilii/icdc-core> (`shared::types::asset::Asset`).
 //! - The Oisy wallet's `shared::types::token` / `network` layout.
 //!
 //! Service / api / validation code that needs the underlying ICRC
