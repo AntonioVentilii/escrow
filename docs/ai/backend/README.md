@@ -45,7 +45,7 @@ Read it once per session.
 - **Tests:** unit tests inline in modules; integration tests under
   `src/escrow/tests/` driven by `pocket-ic`. The integration suite is
   required to be green on every PR.
-- **Frontend:** [`../pandame/`](../../../../pandame/) consumes the
+- **Frontend:** [`../pandame/`](https://github.com/RetroPandaClub/pandame) consumes the
   Candid interface. Coordinate breaking changes — see
   [`../pr-and-ci.md#9-cross-repo-coordination-pandame`](../pr-and-ci.md#9-cross-repo-coordination-pandame).
 
