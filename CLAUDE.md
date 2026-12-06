@@ -18,7 +18,7 @@ Claude-specific runtime layer. Anything not contradicted here defers to
   discovery).
 - **Canister ID:** `umxj5-niaaa-aaaae-af2sq-cai` (staging, mainnet
   subnet). Version: `Cargo.toml` and the latest git tag.
-- **Frontend:** [`../pandame/`](../pandame/) — separate repo. Do not
+- **Frontend:** [`../pandame/`](https://github.com/RetroPandaClub/pandame) — separate repo. Do not
   modify it from here.
 - **Essential commands:**
   - `npm run build` — `cargo build --release` + dfx build wrapper.

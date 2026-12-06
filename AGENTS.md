@@ -109,8 +109,8 @@ new tag and adapts the call sites.
 
 | You're about to…                                     | Read                                                                           |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------ |
-| Understand how PandaMe talks to this canister        | [`../pandame/AGENTS.md`](../pandame/AGENTS.md)                                 |
-| See which endpoints PandaMe currently uses           | [`../pandame/src/lib/api/escrow.api.ts`](../pandame/src/lib/api/escrow.api.ts) |
+| Understand how PandaMe talks to this canister        | [`../pandame/AGENTS.md`](https://github.com/RetroPandaClub/pandame/blob/main/AGENTS.md)                                 |
+| See which endpoints PandaMe currently uses           | [`../pandame/src/lib/api/escrow.api.ts`](https://github.com/RetroPandaClub/pandame/blob/main/src/lib/api/escrow.api.ts) |
 | Check the PandaMe Figma reference for product intent | Ask the user — Figma URLs aren't checked in.                                   |
 
 ---
