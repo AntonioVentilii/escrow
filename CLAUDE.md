@@ -31,7 +31,10 @@ Claude-specific runtime layer. Anything not contradicted here defers to
     `#[candid_method]` / `#[ic_cdk::*]` annotation.
   - `npm run deploy` — local dfx deploy. `:staging` / `:prod` for
     network overrides.
-  - `npm run release` — version bump + tag + GH release helper.
+  - Releases: release-please keeps a `chore(release): vX.Y.Z` PR open.
+    Merging it (maintainer only) tags the version and publishes the
+    GitHub Release with the wasm and the candid. See
+    [`docs/ai/pr-and-ci.md#releases`](./docs/ai/pr-and-ci.md#releases).
 - **State machine source of truth:**
   [`src/escrow/src/validation.rs`](./src/escrow/src/validation.rs).
   Every `DealStatus` transition goes through a `validate_can_*`

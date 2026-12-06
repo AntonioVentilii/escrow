@@ -63,21 +63,15 @@ Wraps `dfx deploy --ic --upgrade-unchanged`.
 
 ## Cutting a release
 
-```bash
-npm run release
-```
+Releases come from release-please, never from a local command. Every merge
+to `main` updates a `chore(release): vX.Y.Z` PR; a maintainer merges it,
+release-please tags the version and publishes the GitHub Release, and
+[`.github/workflows/release.yml`](../../.github/workflows/release.yml)
+attaches the canister WASM and the did. See
+[`docs/ai/pr-and-ci.md#releases`](../../docs/ai/pr-and-ci.md#releases).
 
-Wraps `scripts/release.sh`, which:
-
-1. Verifies a clean working tree on `main`.
-2. Bumps `package.json` version + `Cargo.toml` package version + lock
-   files.
-3. Tags the commit `v<NEW_VERSION>`.
-4. Pushes the tag, which triggers
-   [`.github/workflows/release.yml`](../../.github/workflows/release.yml).
-
-The release workflow builds the canister WASM + did and publishes a
-GitHub Release with the artifact attached.
+> [!IMPORTANT]
+> Agents never merge the release PR. Surface it to the user.
 
 ## Coordinating with PandaMe
 

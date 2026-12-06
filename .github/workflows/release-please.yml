@@ -1,0 +1,72 @@
+name: Release Please
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: release-please-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  release-please:
+    name: Release Please
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      # A GitHub App token, not GITHUB_TOKEN: a release created with
+      # GITHUB_TOKEN would not trigger release.yml.
+      - name: Generate bot token
+        id: app-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.RELEASE_BOT_APP_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+
+      - name: Run release-please
+        id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          # Pinned so a manual run from another branch still releases main.
+          target-branch: main
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+      # The `simple` strategy bumps the versions in Cargo.toml/package.json via
+      # extra-file updaters but does not refresh the lockfiles. Re-lock both on
+      # the release PR and commit them so `cargo build --locked` succeeds and
+      # package-lock.json stays in sync with package.json.
+      - name: Checkout release PR branch
+        if: ${{ steps.release.outputs.pr }}
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
+          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: false
+
+      - name: Prepare
+        if: ${{ steps.release.outputs.pr }}
+        uses: ./.github/actions/prepare
+        with:
+          lint-tools: 'false'
+
+      - name: Re-lock
+        if: ${{ steps.release.outputs.pr }}
+        run: |
+          cargo update --workspace
+          npm install
+
+      - name: Commit lockfiles
+        if: ${{ steps.release.outputs.pr }}
+        uses: ./.github/actions/add-and-commit
+        with:
+          add: |
+            Cargo.lock
+            package-lock.json
+          message: 'chore: sync lockfiles with release version'
+          token: ${{ steps.app-token.outputs.token }}

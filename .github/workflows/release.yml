@@ -1,9 +1,8 @@
 name: Release
 
+# release-please creates the tag and the GitHub Release with the bot's App
+# token; this workflow then attaches the wasm and the candid to that release.
 on:
-  push:
-    tags:
-      - v*
   release:
     types: [released]
   workflow_dispatch:
