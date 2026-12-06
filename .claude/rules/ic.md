@@ -104,6 +104,6 @@ Rust types via `ic-cdk`'s `export_candid!` macro at the bottom of
 - Emulator port: dfx default (`4943`) — see `dfx.json` networks.
 
 > [!IMPORTANT]
-> Do **NOT** run `npm run deploy:staging` or `npm run deploy:prod` or
-> `npm run release` without an explicit user prompt — they touch real
+> Do **NOT** run `npm run deploy:staging` or `npm run deploy:prod`, or
+> merge the release PR, without an explicit user prompt: they touch real
 > canisters and cut public releases.

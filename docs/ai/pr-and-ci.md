@@ -128,15 +128,16 @@ configured); always run `npm run format` locally first.
 
 ## 5. CI jobs you must keep green
 
-| Workflow      | Job(s)        | What it runs                                                |
-| ------------- | ------------- | ----------------------------------------------------------- |
-| `checks.yml`  | `format`      | `npm run format`. Fails if formatting changes are needed.   |
-| `checks.yml`  | `lint`        | `npm run lint` (prettier `--check` + clippy + did/sh/yaml). |
-| `checks.yml`  | `checks-pass` | Aggregator — must be green to merge.                        |
-| `tests.yml`   | `unit`        | `npm run test:unit`.                                        |
-| `tests.yml`   | `integration` | `npm run test:integration` (`pocket-ic`).                   |
-| `tests.yml`   | `tests-pass`  | Aggregator — must be green to merge.                        |
-| `release.yml` | release       | Triggered on tag push from `npm run release`.               |
+| Workflow             | Job(s)                | What it runs                                                |
+| -------------------- | --------------------- | ----------------------------------------------------------- |
+| `checks.yml`         | `format`              | `npm run format`. Fails if formatting changes are needed.   |
+| `checks.yml`         | `lint`                | `npm run lint` (prettier `--check` + clippy + did/sh/yaml). |
+| `checks.yml`         | `checks-pass`         | Aggregator — must be green to merge.                        |
+| `tests.yml`          | `unit`                | `npm run test:unit`.                                        |
+| `tests.yml`          | `integration`         | `npm run test:integration` (`pocket-ic`).                   |
+| `tests.yml`          | `tests-pass`          | Aggregator — must be green to merge.                        |
+| `release-please.yml` | release-please        | On every push to `main`: keeps the release PR up to date.   |
+| `release.yml`        | wasm, candid, release | When a GitHub Release is published: attaches wasm + candid. |
 
 If your change is doc-only, the `format` and `lint` jobs still run
 because they cover the whole repo. The `tests` workflow runs too,
@@ -147,6 +148,26 @@ Two rules keep the jobs from hanging on setup:
 
 - Every job sets `timeout-minutes`, so a stuck step fails instead of running until GitHub cancels it.
 - Jobs that only build and test (including the release wasm build) call `./.github/actions/prepare` with `lint-tools: 'false'`: they skip shfmt, cargo-binstall, cargo-sort, zizmor and yq. Steps that run `cargo-binstall` get `GITHUB_TOKEN`, because without it the tool hits GitHub's anonymous API limit and retries with no upper bound.
+
+### Releases
+
+Releases follow release-please, as in the maintainer's other canister repos:
+
+1. Every merge to `main` runs `release-please.yml`, which opens or updates a
+   `chore(release): vX.Y.Z` PR. It bumps `Cargo.toml`, `package.json` and
+   `.release-please-manifest.json`, writes `CHANGELOG.md` from the PR titles,
+   and commits the refreshed `Cargo.lock` and `package-lock.json`.
+2. A maintainer merges that PR when the version should ship. Agents never
+   merge it.
+3. release-please then tags `vX.Y.Z` and publishes the GitHub Release.
+   That fires `release.yml`, which builds `escrow.wasm.gz` and attaches it
+   with `escrow.did` to the release.
+
+Pre-1.0, `feat` bumps the patch and a breaking change bumps the minor.
+release-please runs with a GitHub App token (`vars.RELEASE_BOT_APP_ID`,
+`secrets.RELEASE_BOT_PRIVATE_KEY`): a release made with `GITHUB_TOKEN`
+would not trigger `release.yml`. A release does not deploy: staging and
+production deploys stay manual.
 
 ## 6. After CI fails
 

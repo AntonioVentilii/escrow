@@ -23,15 +23,15 @@ The frontend lives in a separate repository
 checked out at `../pandame/`). It pulls this canister's `escrow.did`
 via `npm run did` and never modifies anything in this repo.
 
-| Stack       | Path                                     | Language                   | Status                                  |
-| ----------- | ---------------------------------------- | -------------------------- | --------------------------------------- |
-| Canister    | `src/escrow/src/`                        | Rust (`ic-cdk` + `candid`) | **AI-active**                           |
-| Candid IDL  | `src/escrow/escrow.did`                  | Candid                     | **AI-active** (regen via `npm run did`) |
-| Tests       | `src/escrow/tests/`                      | Rust (`pocket-ic`)         | **AI-active**                           |
-| Build / ops | `scripts/`                               | Bash + `dfx`               | AI-assisted                             |
-| dfx wiring  | `dfx.json`, `canister_ids.json`          | JSON                       | Restricted boundary                     |
-| CI / infra  | `.github/workflows/`, `.github/actions/` | YAML                       | Restricted                              |
-| Release     | `package.json`, `Cargo.toml`             | npm + cargo                | Restricted (use `npm run release`)      |
+| Stack       | Path                                                          | Language                   | Status                                  |
+| ----------- | ------------------------------------------------------------- | -------------------------- | --------------------------------------- |
+| Canister    | `src/escrow/src/`                                             | Rust (`ic-cdk` + `candid`) | **AI-active**                           |
+| Candid IDL  | `src/escrow/escrow.did`                                       | Candid                     | **AI-active** (regen via `npm run did`) |
+| Tests       | `src/escrow/tests/`                                           | Rust (`pocket-ic`)         | **AI-active**                           |
+| Build / ops | `scripts/`                                                    | Bash + `dfx`               | AI-assisted                             |
+| dfx wiring  | `dfx.json`, `canister_ids.json`                               | JSON                       | Restricted boundary                     |
+| CI / infra  | `.github/workflows/`, `.github/actions/`                      | YAML                       | Restricted                              |
+| Release     | `package.json`, `Cargo.toml`, `.release-please-manifest.json` | release-please             | Restricted (bumped by the release PR)   |
 
 The staging canister is `umxj5-niaaa-aaaae-af2sq-cai`. The current version
 is the `version` in `Cargo.toml` and the latest git tag.
@@ -84,18 +84,18 @@ is the `version` in `Cargo.toml` and the latest git tag.
 
 ## 3. Where to look (canister)
 
-| You're about to…                           | Read first                                                                                         |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| Open any PR                                | [`docs/ai/pr-and-ci.md`](./docs/ai/pr-and-ci.md)                                                   |
-| Touch any backend file                     | [`docs/ai/backend/README.md`](./docs/ai/backend/README.md)                                         |
-| Add or move a file                         | [`docs/ai/backend/structure.md`](./docs/ai/backend/structure.md)                                   |
-| Write a new endpoint / service / validator | [`docs/ai/backend/patterns.md`](./docs/ai/backend/patterns.md)                                     |
-| Add an ICRC ledger call                    | [`docs/ai/backend/patterns.md#icrc-ledger-calls`](./docs/ai/backend/patterns.md#icrc-ledger-calls) |
-| Add a new `EscrowError` variant            | [`docs/ai/backend/patterns.md#errors`](./docs/ai/backend/patterns.md#errors)                       |
-| Add an integration test                    | [`docs/ai/backend/patterns.md#integration-tests`](./docs/ai/backend/patterns.md#integration-tests) |
-| Regen Candid bindings                      | After every `.did` change: `npm run did`                                                           |
-| Deploy locally / staging                   | [`.agents/workflows/deploy.md`](./.agents/workflows/deploy.md)                                     |
-| Cut a release                              | `npm run release` — see `scripts/release.sh`                                                       |
+| You're about to…                           | Read first                                                                                           |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| Open any PR                                | [`docs/ai/pr-and-ci.md`](./docs/ai/pr-and-ci.md)                                                     |
+| Touch any backend file                     | [`docs/ai/backend/README.md`](./docs/ai/backend/README.md)                                           |
+| Add or move a file                         | [`docs/ai/backend/structure.md`](./docs/ai/backend/structure.md)                                     |
+| Write a new endpoint / service / validator | [`docs/ai/backend/patterns.md`](./docs/ai/backend/patterns.md)                                       |
+| Add an ICRC ledger call                    | [`docs/ai/backend/patterns.md#icrc-ledger-calls`](./docs/ai/backend/patterns.md#icrc-ledger-calls)   |
+| Add a new `EscrowError` variant            | [`docs/ai/backend/patterns.md#errors`](./docs/ai/backend/patterns.md#errors)                         |
+| Add an integration test                    | [`docs/ai/backend/patterns.md#integration-tests`](./docs/ai/backend/patterns.md#integration-tests)   |
+| Regen Candid bindings                      | After every `.did` change: `npm run did`                                                             |
+| Deploy locally / staging                   | [`.agents/workflows/deploy.md`](./.agents/workflows/deploy.md)                                       |
+| Cut a release                              | Maintainer merges the release PR: [`docs/ai/pr-and-ci.md#releases`](./docs/ai/pr-and-ci.md#releases) |
 
 ---
 

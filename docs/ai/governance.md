@@ -67,18 +67,19 @@ Before opening / merging, self-review against:
 These paths are **protected**. Agents may read them, but must not
 modify them without an explicit ask in the user prompt.
 
-| Path                                                 | Reason                                                                         | Owner            |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------ | ---------------- |
-| `.github/workflows/**`                               | CI integrity. Only `ci(...)` PRs touch these.                                  | repo maintainers |
-| `.github/CODEOWNERS`, `.github/actions/**`           | Review routing & action policy.                                                | repo maintainers |
-| `.github/dependabot.yml`                             | Dependency update policy.                                                      | repo maintainers |
-| `Cargo.toml`, `Cargo.lock`                           | Workspace dependency set. Bumps require explicit approval (or via dependabot). | repo maintainers |
-| `package.json`, `package-lock.json`                  | npm helpers + version. The version field drives `npm run release`.             | repo maintainers |
-| `dfx.json`, `canister_ids.json`                      | Canister wiring. Schema drift breaks deploys.                                  | repo maintainers |
-| `src/escrow/escrow.did`                              | **Generated** by `npm run did` from the Rust types. Don't hand-edit.           | —                |
-| `clippy.toml`, `rustfmt.toml`, `rust-toolchain.toml` | Lint / format / toolchain policy.                                              | repo maintainers |
-| `target/`, `.dfx/`, `node_modules/`                  | Build output. Never commit.                                                    | —                |
-| `../pandame/**`                                      | External repo. Open it as a separate workspace; obey its `AGENTS.md`.          | pandame team     |
+| Path                                                          | Reason                                                                         | Owner            |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------ | ---------------- |
+| `.github/workflows/**`                                        | CI integrity. Only `ci(...)` PRs touch these.                                  | repo maintainers |
+| `.github/CODEOWNERS`, `.github/actions/**`                    | Review routing & action policy.                                                | repo maintainers |
+| `.github/dependabot.yml`                                      | Dependency update policy.                                                      | repo maintainers |
+| `Cargo.toml`, `Cargo.lock`                                    | Workspace dependency set. Bumps require explicit approval (or via dependabot). | repo maintainers |
+| `package.json`, `package-lock.json`                           | npm helpers + version. Only the release PR bumps the version.                  | repo maintainers |
+| `release-please-config.json`, `.release-please-manifest.json` | Release versioning. Only the release PR changes the manifest.                  | repo maintainers |
+| `dfx.json`, `canister_ids.json`                               | Canister wiring. Schema drift breaks deploys.                                  | repo maintainers |
+| `src/escrow/escrow.did`                                       | **Generated** by `npm run did` from the Rust types. Don't hand-edit.           | —                |
+| `clippy.toml`, `rustfmt.toml`, `rust-toolchain.toml`          | Lint / format / toolchain policy.                                              | repo maintainers |
+| `target/`, `.dfx/`, `node_modules/`                           | Build output. Never commit.                                                    | —                |
+| `../pandame/**`                                               | External repo. Open it as a separate workspace; obey its `AGENTS.md`.          | pandame team     |
 
 If a change must touch a protected path, call it out explicitly in the
 PR description.
@@ -110,8 +111,8 @@ PR description.
   `unwrap()` / `expect()` outside test code.
 - Mutate `Deal.status` outside a `validate_can_*` function.
 - Skip / `#[ignore]` an existing test on `main`.
-- Run `npm run deploy:staging` / `npm run deploy:prod` /
-  `npm run release` — these touch real canisters.
+- Run `npm run deploy:staging` / `npm run deploy:prod`, or merge the
+  release PR: they touch real canisters or cut a public release.
 - `git push --force`, amend a pushed commit, rebase to "tidy
   history", or rewrite shared history. "Explicit prompt" means the
   user names the operation directly — any unambiguous phrasing works
