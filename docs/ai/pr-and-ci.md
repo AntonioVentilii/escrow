@@ -169,6 +169,10 @@ release-please runs with a GitHub App token (`vars.RELEASE_BOT_APP_ID`,
 would not trigger `release.yml`. A release does not deploy: staging and
 production deploys stay manual.
 
+`CHANGELOG.md` is in `.prettierignore`: release-please writes it in its own
+markdown style (`*` bullets, no blank line after headings) and rewrites the
+release branch on every run, so a formatted copy would not survive.
+
 ## 6. After CI fails
 
 - **`format` failed** → run `npm run format` locally and push the
