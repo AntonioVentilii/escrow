@@ -1,6 +1,6 @@
 {
 	"name": "valut-core",
-	"version": "0.0.7",
+	"version": "0.0.8",
 	"scripts": {
 		"build": "./scripts/build.sh",
 		"test:unit": "scripts/test.unit.sh",
