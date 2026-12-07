@@ -12,4 +12,7 @@ yarn.lock
 
 /target
 
+# Written by release-please in its own style; reformatting it would be undone on the next release PR.
+CHANGELOG.md
+
 .dfx
