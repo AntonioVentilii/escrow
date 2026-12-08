@@ -232,4 +232,11 @@ fn tip_without_approval_reports_the_ledger_error() {
         CreateDealResult::Err(EscrowError::TransferFailed(_)) => {}
         other => panic!("expected TransferFailed, got {other:?}"),
     }
+    let stored: GetDealResult = escrow
+        .query(payer(), "get_deal", (1_u64,))
+        .expect("get_deal call");
+    assert!(
+        matches!(stored, GetDealResult::Err(EscrowError::NotFound)),
+        "a failed tip must leave no deal: {stored:?}"
+    );
 }
