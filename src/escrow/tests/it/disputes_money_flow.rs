@@ -29,6 +29,7 @@ use escrow::{
         },
     },
     types::{
+        arbitrator::ArbitratorProfile,
         asset::Asset,
         deal::DealStatus,
         dispute::{DisputeId, Vote},
@@ -228,6 +229,14 @@ impl Env {
         }
     }
 
+    fn arbitrator(&self, principal: Principal) -> ArbitratorProfile {
+        let profile: Option<ArbitratorProfile> = self
+            .escrow
+            .query(admin(), "get_arbitrator", (principal,))
+            .expect("get_arbitrator call");
+        profile.expect("registered arbitrator")
+    }
+
     fn balance(&self, owner: Principal) -> u128 {
         self.ledger.balance_of_owner(owner)
     }
@@ -353,6 +362,31 @@ fn finalize_twice_moves_no_more_funds() {
     assert_eq!(env.balance(payer()), payer_after);
     assert_eq!(env.balance(recipient()), recipient_after);
     assert_eq!(env.subaccount_balance(&deal), subaccount_after);
+}
+
+#[test]
+fn finalize_scores_each_arbitrator_once() {
+    let env = Env::new();
+    let deal = env.funded_deal();
+    let dispute_id = env.open_dispute(deal.id);
+    let [first, second, dissenter] = arbitrators();
+
+    env.advance(PAST_EVIDENCE);
+    env.vote(first, dispute_id, Vote::ConcludedCorrectly);
+    env.vote(second, dispute_id, Vote::ConcludedCorrectly);
+    env.vote(dissenter, dispute_id, Vote::IncorrectlyConcluded);
+    env.advance(PAST_VOTING);
+    env.finalize(dispute_id);
+    env.finalize(dispute_id);
+
+    for (arbitrator, with_majority) in [(first, 1), (second, 1), (dissenter, 0)] {
+        let profile = env.arbitrator(arbitrator);
+        assert_eq!(profile.disputes_voted, 1, "{arbitrator}");
+        assert_eq!(
+            profile.disputes_with_majority, with_majority,
+            "{arbitrator}"
+        );
+    }
 }
 
 #[test]
