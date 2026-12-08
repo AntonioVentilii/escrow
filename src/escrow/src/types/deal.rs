@@ -181,4 +181,21 @@ pub struct Deal {
     /// Recipient's settlement signature. Mirrors
     /// [`Self::payer_signature`].
     pub recipient_signature: Signature,
+    /// A settlement or refund whose first transfer landed but whose
+    /// second did not. While it is set, the deal can only finish that
+    /// same payout: a retry skips the transfer already made, and
+    /// signing or opening a dispute is refused. `None` otherwise.
+    pub pending_payout: Option<PendingPayout>,
+}
+
+/// The first half of a two-transfer payout, recorded before the
+/// second transfer so a retry can finish it without paying twice.
+#[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PendingPayout {
+    /// The status the payout ends in: `Settled`, `Refunded` or
+    /// `Aborted`.
+    pub target_status: DealStatus,
+    /// Ledger block index of the first transfer: the recipient's
+    /// payout for a settlement, the payer's refund otherwise.
+    pub first_tx: u128,
 }
