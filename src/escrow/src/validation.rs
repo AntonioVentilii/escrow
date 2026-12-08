@@ -666,6 +666,7 @@ pub fn validate_can_open_dispute(
     if deal.dispute.is_some() {
         return Err(EscrowError::DisputeAlreadyExists);
     }
+    validate_no_pending_payout(deal)?;
 
     // Expiry-at-open check: direct callers can't open a dispute
     // after expiry — the auto-YES tally rule (run by the expiry
@@ -735,8 +736,22 @@ pub fn validate_can_sign(deal: &Deal, caller: Principal, now_ns: u64) -> Result<
     if deal.expires_at_ns <= now_ns {
         return Err(EscrowError::Expired);
     }
+    validate_no_pending_payout(deal)?;
 
     resolve_caller_role(deal, caller)
+}
+
+/// Refuses an action that could change the outcome of a deal whose
+/// payout already made its first transfer. Such a deal can only finish
+/// that payout (`services::deals::finish_pending_payout`).
+pub fn validate_no_pending_payout(deal: &Deal) -> Result<(), EscrowError> {
+    match &deal.pending_payout {
+        None => Ok(()),
+        Some(pending) => Err(EscrowError::InvalidState {
+            expected: "no payout in progress".to_owned(),
+            actual: format!("payout to {:?} in progress", pending.target_status),
+        }),
+    }
 }
 
 /// Outcome of tallying a deal's `(payer_signature, recipient_signature)` pair.
@@ -807,7 +822,7 @@ mod tests {
         subaccounts::derive_deal_subaccount,
         types::{
             asset::Asset,
-            deal::{Consent, Deal, DealMetadata, DealStatus, Signature},
+            deal::{Consent, Deal, DealMetadata, DealStatus, PendingPayout, Signature},
         },
     };
 
@@ -859,6 +874,7 @@ mod tests {
             fees: DealFees::default(),
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
+            pending_payout: None,
         }
     }
 
@@ -1293,6 +1309,7 @@ mod tests {
             fees: DealFees::default(),
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
+            pending_payout: None,
         });
     }
 
@@ -1791,6 +1808,21 @@ mod tests {
     }
 
     #[test]
+    fn open_dispute_rejects_a_deal_with_a_payout_in_progress() {
+        let payer = test_principal(1);
+        let recip = test_principal(2);
+        let mut deal = make_deal(DealStatus::Funded, Some(payer), Some(recip));
+        deal.pending_payout = Some(PendingPayout {
+            target_status: DealStatus::Settled,
+            first_tx: 1,
+        });
+        assert!(matches!(
+            validate_can_open_dispute(&deal, payer, 150, false),
+            Err(EscrowError::InvalidState { .. })
+        ));
+    }
+
+    #[test]
     fn open_dispute_rejects_expired_deal_for_direct_caller() {
         // Direct callers (allow_expired=false) cannot open a dispute
         // after expiry — the auto-YES tally rule (run by the expiry
@@ -1848,6 +1880,21 @@ mod tests {
         // expires_at_ns = 200 in make_deal; 150 is within the window.
         assert_eq!(validate_can_sign(&deal, payer, 150), Ok(true));
         assert_eq!(validate_can_sign(&deal, recip, 150), Ok(false));
+    }
+
+    #[test]
+    fn sign_rejects_a_deal_with_a_payout_in_progress() {
+        let payer = test_principal(1);
+        let recip = test_principal(2);
+        let mut deal = make_deal(DealStatus::Funded, Some(payer), Some(recip));
+        deal.pending_payout = Some(PendingPayout {
+            target_status: DealStatus::Aborted,
+            first_tx: 1,
+        });
+        assert!(matches!(
+            validate_can_sign(&deal, recip, 150),
+            Err(EscrowError::InvalidState { .. })
+        ));
     }
 
     #[test]

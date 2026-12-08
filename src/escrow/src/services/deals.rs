@@ -17,7 +17,9 @@ use crate::{
     },
     subaccounts::{derive_deal_subaccount, treasury_subaccount},
     types::{
-        deal::{Consent, Deal, DealFees, DealId, DealMetadata, DealStatus, Signature},
+        deal::{
+            Consent, Deal, DealFees, DealId, DealMetadata, DealStatus, PendingPayout, Signature,
+        },
         dispute::DisputeConfig,
         ledger_types::Account,
     },
@@ -202,6 +204,7 @@ pub async fn create(
         fees,
         payer_signature: Signature::Empty,
         recipient_signature: Signature::Empty,
+        pending_payout: None,
     });
 
     // Commit-at-first-action: the creator deposits everything
@@ -386,6 +389,11 @@ pub async fn accept(
     claim_code: Option<String>,
 ) -> Result<DealView, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
+    if is_party(&deal, caller) {
+        if let Some(finished) = finish_pending_payout(deal_id, caller, now).await {
+            return finished;
+        }
+    }
 
     let already_done = validation::validate_can_accept(&deal, caller, now, claim_code.as_deref())?;
     if already_done {
@@ -418,6 +426,11 @@ pub async fn reclaim(
     now: u64,
 ) -> Result<DealView, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
+    if is_party(&deal, caller) {
+        if let Some(finished) = finish_pending_payout(deal_id, caller, now).await {
+            return finished;
+        }
+    }
 
     let already_done = validation::validate_can_reclaim(&deal, caller, now)?;
     if already_done {
@@ -764,6 +777,78 @@ async fn execute_counterparty_consent(
         .ok_or(EscrowError::NotFound)
 }
 
+/// Finishes a payout that stopped after its first transfer, or returns
+/// `None` when the deal has none.
+///
+/// The outcome is already decided and half paid, so anyone may push it
+/// to the end: `accept_deal`, `reclaim_deal` and the expiry sweep call
+/// this before their own checks. The recorded first transfer is not
+/// repeated.
+pub(crate) async fn finish_pending_payout(
+    deal_id: DealId,
+    caller: Principal,
+    now: u64,
+) -> Option<Result<DealView, EscrowError>> {
+    let deal = load_deal(deal_id)?;
+    let pending = deal.pending_payout.clone()?;
+    let _lock = match lock_deal(deal_id) {
+        Ok(lock) => lock,
+        Err(err) => return Some(Err(err)),
+    };
+    Some(match pending.target_status {
+        DealStatus::Settled => match deal.recipient {
+            Some(recipient) => execute_accept(deal_id, &deal, recipient).await,
+            None => Err(EscrowError::NeitherPartySet),
+        },
+        target => execute_refund(deal_id, &deal, caller, now, target).await,
+    })
+}
+
+/// Whether `caller` is the payer or the recipient of `deal`. Only they
+/// may push a half-paid deal to the end from a public endpoint, since
+/// the answer is the full `DealView`.
+fn is_party(deal: &Deal, caller: Principal) -> bool {
+    deal.payer == Some(caller) || deal.recipient == Some(caller)
+}
+
+/// Returns the block index of the first transfer of a two-transfer
+/// payout towards `target`: the one recorded by an earlier attempt, or
+/// `None` if no attempt got that far. Errors when an earlier attempt
+/// recorded a payout towards a different outcome.
+fn recorded_first_transfer(
+    deal_id: DealId,
+    target: &DealStatus,
+) -> Result<Option<u128>, EscrowError> {
+    let pending = with_deal(deal_id, |d| d.pending_payout.clone()).flatten();
+    match pending {
+        None => Ok(None),
+        Some(p) if &p.target_status == target => Ok(Some(p.first_tx)),
+        Some(p) => Err(EscrowError::InvalidState {
+            expected: format!("payout to {:?}", p.target_status),
+            actual: format!("payout to {target:?}"),
+        }),
+    }
+}
+
+/// Records the first transfer of a two-transfer payout, so that a
+/// retry after a failed second transfer does not repeat it.
+fn record_first_transfer(
+    deal_id: DealId,
+    target: DealStatus,
+    first_tx: u128,
+    actor: Principal,
+    now: u64,
+) {
+    with_deal(deal_id, |d| {
+        d.pending_payout = Some(PendingPayout {
+            target_status: target,
+            first_tx,
+        });
+        d.updated_at_ns = Some(now);
+        d.updated_by = Some(actor);
+    });
+}
+
 pub(crate) async fn execute_accept(
     deal_id: DealId,
     deal: &Deal,
@@ -817,16 +902,25 @@ pub(crate) async fn execute_accept(
         .saturating_sub(ledger_fee);
     let payer_reserve_refund = reserve.saturating_sub(ledger_fee);
 
-    let payout_tx = ledger::transfer(
-        token_ledger,
-        Some(deal.escrow_subaccount.clone()),
-        Account {
-            owner: recipient,
-            subaccount: None,
-        },
-        recipient_payout,
-    )
-    .await?;
+    // The two transfers are not atomic. The first is recorded on the
+    // deal before the second runs, so a retry after a failed second
+    // transfer skips it instead of paying the recipient twice.
+    let payout_tx = if let Some(tx) = recorded_first_transfer(deal_id, &DealStatus::Settled)? {
+        tx
+    } else {
+        let tx = ledger::transfer(
+            token_ledger,
+            Some(deal.escrow_subaccount.clone()),
+            Account {
+                owner: recipient,
+                subaccount: None,
+            },
+            recipient_payout,
+        )
+        .await?;
+        record_first_transfer(deal_id, DealStatus::Settled, tx, recipient, time());
+        tx
+    };
 
     if payer_reserve_refund > 0 {
         if let Some(payer) = deal.payer {
@@ -849,6 +943,7 @@ pub(crate) async fn execute_accept(
             d.status = DealStatus::Settled;
             d.settled_at_ns = Some(settled_at);
             d.payout_tx = Some(payout_tx);
+            d.pending_payout = None;
             d.updated_at_ns = Some(settled_at);
             d.updated_by = Some(recipient);
         }
@@ -917,16 +1012,23 @@ pub(crate) async fn execute_refund(
         .saturating_sub(ledger_fee);
     let recipient_reserve_refund = reserve.saturating_sub(ledger_fee);
 
-    let refund_tx = ledger::transfer(
-        token_ledger,
-        Some(deal.escrow_subaccount.clone()),
-        Account {
-            owner: payer,
-            subaccount: None,
-        },
-        payer_refund,
-    )
-    .await?;
+    // Same two-step record as `execute_accept`.
+    let refund_tx = if let Some(tx) = recorded_first_transfer(deal_id, &target_status)? {
+        tx
+    } else {
+        let tx = ledger::transfer(
+            token_ledger,
+            Some(deal.escrow_subaccount.clone()),
+            Account {
+                owner: payer,
+                subaccount: None,
+            },
+            payer_refund,
+        )
+        .await?;
+        record_first_transfer(deal_id, target_status.clone(), tx, caller, now_ns);
+        tx
+    };
 
     if recipient_reserve_refund > 0 {
         if let Some(recipient) = deal.recipient {
@@ -948,6 +1050,7 @@ pub(crate) async fn execute_refund(
             d.status = target_status;
             d.refunded_at_ns = Some(now_ns);
             d.refund_tx = Some(refund_tx);
+            d.pending_payout = None;
             d.updated_at_ns = Some(now_ns);
             d.updated_by = Some(caller);
         }
@@ -1156,6 +1259,7 @@ mod tests {
             fees: DealFees::default(),
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
+            pending_payout: None,
         })
     }
 
