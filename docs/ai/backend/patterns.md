@@ -93,14 +93,14 @@ that inlines this shape for Candid).
 `memory.rs` is the single legal owner of the `BTreeMap<DealId, Deal>`.
 Every read/write goes through one of these:
 
-| Function                       | Use                                                                                |
-| ------------------------------ | ---------------------------------------------------------------------------------- |
-| `insert_new_deal(build)`       | Allocate a new ID and insert. **Only** way to create a deal.                       |
-| `get_deal(id) -> Option<Deal>` | Cheap clone-out for reads.                                                         |
-| `with_deal(id, f)`             | Run `f(&mut Deal)` in-place. Returns `Option<R>` (None if the deal doesn't exist). |
-| `with_deals(f)`                | Read-only iteration over all deals.                                                |
-| `with_deals_mut(f)`            | Mutable iteration (rare; expiry-sweep uses it).                                    |
-| `remove_deal(id)`              | Only for `create` undoing its own insert when the first deposit fails.             |
+| Function                       | Use                                                                                 |
+| ------------------------------ | ----------------------------------------------------------------------------------- |
+| `insert_new_deal(build)`       | Allocate a new ID and insert. **Only** way to create a deal.                        |
+| `get_deal(id) -> Option<Deal>` | Cheap clone-out for reads.                                                          |
+| `with_deal(id, f)`             | Run `f(&mut Deal)` in-place. Returns `Option<R>` (None if the deal doesn't exist).  |
+| `with_deals(f)`                | Read-only iteration over all deals.                                                 |
+| `with_deals_mut(f)`            | Mutable iteration (rare; expiry-sweep uses it).                                     |
+| `remove_deal(id)`              | Only for `create` undoing its own insert when the ledger refuses the first deposit. |
 
 **Always update `updated_at_ns` and `updated_by` when mutating a
 deal**, otherwise the audit metadata drifts. Idiom:

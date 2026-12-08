@@ -220,8 +220,8 @@ pub async fn create(
     //   the deal subaccount + `creation_fee` to the treasury subaccount. Status stays `Created`
     //   until the payer consents.
     //
-    // If the first deposit fails no money has moved and the deal is
-    // removed, so failed calls cannot grow the state. If a later
+    // If the ledger refuses the first deposit no money has moved and
+    // the deal is removed, so failed calls cannot grow the state. If a later
     // deposit fails the deal is rolled forward to `Cancelled`, with
     // whatever was already in the subaccount refunded to the creator
     // (so a partial-approval failure doesn't strand funds).
@@ -242,9 +242,9 @@ pub async fn create(
 /// status to `Funded`. Called exclusively from `create` under the
 /// per-deal lock.
 ///
-/// If the big deposit fails, no money has moved and the deal is
-/// removed from the store. The `creation_fee` transfer is the LAST
-/// step; if it fails after the big deposit succeeded, the big
+/// If the ledger refuses the big deposit, no money has moved and the
+/// deal is removed from the store (see [`discard_failed_create`]). The `creation_fee` transfer is
+/// the LAST step; if it fails after the big deposit succeeded, the big
 /// deposit is refunded back and the deal is rolled forward to
 /// `Cancelled`, keeping the record of the money that moved.
 async fn execute_create_time_creator_deposit(
@@ -283,7 +283,7 @@ async fn execute_create_time_creator_deposit(
 
     // Step 1 — pull the big amount to the deal subaccount. If this
     // fails (likely cause: under-approval), no money has moved, so
-    // the deal is removed.
+    // the deal is removed unless the outcome is uncertain.
     if big_pull > 0 {
         let pull_result = ledger::transfer_from(
             token_ledger,
@@ -293,7 +293,7 @@ async fn execute_create_time_creator_deposit(
         )
         .await;
         if let Err(pull_error) = pull_result {
-            remove_deal(deal_id);
+            discard_failed_create(deal_id, &pull_error, caller, now);
             // A tip deposits no reserve, so the reserve-specific
             // variant would misdirect the caller: surface the ledger's
             // own error instead.
@@ -320,7 +320,7 @@ async fn execute_create_time_creator_deposit(
             creation_fee,
         )
         .await;
-        if fee_pull.is_err() {
+        if let Err(fee_error) = fee_pull {
             // Best-effort refund of the big deposit back to the
             // creator. If THIS transfer fails too, the deal stays
             // Cancelled with funds stuck in the subaccount — the
@@ -341,13 +341,9 @@ async fn execute_create_time_creator_deposit(
                 }
             }
             if big_pull > 0 {
-                with_deal(deal_id, |d| {
-                    d.status = DealStatus::Cancelled;
-                    d.updated_at_ns = Some(now);
-                    d.updated_by = Some(caller);
-                });
+                cancel_failed_create(deal_id, caller, now);
             } else {
-                remove_deal(deal_id);
+                discard_failed_create(deal_id, &fee_error, caller, now);
             }
             return Err(EscrowError::CreationFeeRequired);
         }
@@ -366,6 +362,26 @@ async fn execute_create_time_creator_deposit(
         }
     });
     Ok(())
+}
+
+/// Undoes a create whose first deposit failed. Only a `TransferFailed`
+/// is a definitive "the ledger moved nothing"; any other error (a
+/// rejected call, an undecodable reply) leaves open that the transfer
+/// went through, so the deal is kept as `Cancelled` to keep its
+/// subaccount on record.
+fn discard_failed_create(deal_id: DealId, error: &EscrowError, caller: Principal, now: u64) {
+    match error {
+        EscrowError::TransferFailed(_) => remove_deal(deal_id),
+        _ => cancel_failed_create(deal_id, caller, now),
+    }
+}
+
+fn cancel_failed_create(deal_id: DealId, caller: Principal, now: u64) {
+    with_deal(deal_id, |d| {
+        d.status = DealStatus::Cancelled;
+        d.updated_at_ns = Some(now);
+        d.updated_by = Some(caller);
+    });
 }
 
 pub async fn accept(

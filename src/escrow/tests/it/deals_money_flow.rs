@@ -497,6 +497,36 @@ fn create_deal_3a_returns_dispute_reserve_required_without_approval() {
 }
 
 #[test]
+fn create_deal_refunds_the_reserve_and_keeps_the_deal_when_the_creation_fee_fails() {
+    let (pic, escrow, ledger) = setup();
+    let lf = ledger.fee;
+    let amount: u128 = 1_000_000_000;
+    // Under the default 5% arbitration fee the reserve is `amount / 40`.
+    // Approving only the reserve pull leaves nothing for the creation fee.
+    let reserve = amount / 40;
+    ledger.approve(recipient(), escrow.canister_id(), reserve + lf);
+    let recipient_before = ledger.balance_of_owner(recipient());
+
+    let result = try_create_bound_deal_as(&escrow, recipient(), &ledger, amount, far_future(&pic));
+
+    match result {
+        CreateDealResult::Err(EscrowError::CreationFeeRequired) => {}
+        other => panic!("expected CreationFeeRequired, got {other:?}"),
+    }
+    let deal = use_get_deal(&escrow, recipient(), 1);
+    assert_eq!(deal.status, DealStatus::Cancelled);
+    assert_eq!(
+        recipient_before - ledger.balance_of_owner(recipient()),
+        2 * lf,
+        "the reserve comes back minus the pull and refund ledger fees"
+    );
+    assert_eq!(
+        ledger.balance_of_subaccount(escrow.canister_id(), deal.escrow_subaccount.clone()),
+        0
+    );
+}
+
+#[test]
 fn failed_creates_do_not_grow_the_state() {
     let (pic, escrow, ledger) = setup();
     for _ in 0..3 {
