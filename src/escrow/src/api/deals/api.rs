@@ -33,7 +33,7 @@ use crate::{
 /// unbound recipient can later claim the deal.
 ///
 /// The creator's deposit is pulled via ICRC-2 inside this call. If it
-/// fails the deal is stored as `Cancelled` and the call returns an error:
+/// fails no deal is stored and the call returns an error:
 /// `DisputeReserveRequired` for a bound deal, the ledger's own
 /// `TransferFailed` / `LedgerError` for a tip (which has no reserve).
 #[update(guard = "caller_is_not_anonymous")]
@@ -170,9 +170,12 @@ pub async fn sign_no(FundDealArgs { deal_id }: FundDealArgs) -> SignDealResult {
 
 /// Batch-processes expired `Funded` deals, as the expiry sweep does.
 ///
-/// Scans up to `limit` of them: tips are refunded to the payer, bound deals go
-/// through the default-YES tally described on [`reclaim_deal`]. Returns the IDs
-/// of the deals that were processed.
+/// Scans up to `limit` of them, capped by `MAX_EXPIRED_BATCH` in the expiry
+/// service: tips are refunded to the
+/// payer, bound deals go through the default-YES tally described on
+/// [`reclaim_deal`]. Each call starts after the last deal of the previous one,
+/// so deals that keep failing do not hold back the rest. Returns the IDs of
+/// the deals that were processed.
 #[update(guard = "caller_is_not_anonymous")]
 pub async fn process_expired_deals(limit: u32) -> ProcessExpiredDealsResult {
     services::expiry::process_expired(limit).await.into()

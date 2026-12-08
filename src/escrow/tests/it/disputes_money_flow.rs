@@ -18,22 +18,27 @@ use escrow::{
             results::{AdminRegisterArbitratorResult, UpdateConfigResult},
         },
         deals::{
+            errors::EscrowError,
             params::{ConsentDealArgs, CreateDealArgs, FundDealArgs},
             results::{
                 ConsentDealResult, CreateDealResult, DealView, GetDealResult, SignDealResult,
             },
         },
         disputes::{
-            params::{CastVoteArgs, FinalizeDisputeArgs, WithdrawDisputeArgs},
-            results::{CastVoteResult, FinalizeDisputeResult, WithdrawDisputeResult},
+            params::{CastVoteArgs, FinalizeDisputeArgs, SubmitEvidenceArgs, WithdrawDisputeArgs},
+            results::{
+                CastVoteResult, FinalizeDisputeResult, SubmitEvidenceResult, WithdrawDisputeResult,
+            },
         },
     },
     types::{
+        arbitrator::ArbitratorProfile,
         asset::Asset,
         deal::DealStatus,
         dispute::{DisputeId, Vote},
         state::Config,
     },
+    validation::MAX_EVIDENCE_PER_SUBMITTER,
 };
 use pocket_ic::PocketIc;
 
@@ -229,6 +234,29 @@ impl Env {
         }
     }
 
+    fn submit_evidence(&self, caller: Principal, dispute_id: DisputeId) -> SubmitEvidenceResult {
+        self.escrow
+            .update(
+                caller,
+                "submit_evidence",
+                (SubmitEvidenceArgs {
+                    dispute_id,
+                    note: Some("receipt".to_owned()),
+                    artefact_url: None,
+                    artefact_sha256: None,
+                },),
+            )
+            .expect("submit_evidence call")
+    }
+
+    fn arbitrator(&self, principal: Principal) -> ArbitratorProfile {
+        let profile: Option<ArbitratorProfile> = self
+            .escrow
+            .query(admin(), "get_arbitrator", (principal,))
+            .expect("get_arbitrator call");
+        profile.expect("registered arbitrator")
+    }
+
     fn balance(&self, owner: Principal) -> u128 {
         self.ledger.balance_of_owner(owner)
     }
@@ -354,6 +382,61 @@ fn finalize_twice_moves_no_more_funds() {
     assert_eq!(env.balance(payer()), payer_after);
     assert_eq!(env.balance(recipient()), recipient_after);
     assert_eq!(env.subaccount_balance(&deal), subaccount_after);
+}
+
+#[test]
+fn evidence_is_capped_per_submitter() {
+    let env = Env::new();
+    let deal = env.funded_deal();
+    let dispute_id = env.open_dispute(deal.id);
+
+    for _ in 0..MAX_EVIDENCE_PER_SUBMITTER {
+        let result = env.submit_evidence(payer(), dispute_id);
+        assert!(
+            matches!(result, SubmitEvidenceResult::Ok(_)),
+            "submit_evidence: {result:?}"
+        );
+    }
+    let refused = env.submit_evidence(payer(), dispute_id);
+    assert!(
+        matches!(
+            refused,
+            SubmitEvidenceResult::Err(EscrowError::TooMuchEvidence { max })
+                if max == MAX_EVIDENCE_PER_SUBMITTER
+        ),
+        "submit_evidence: {refused:?}"
+    );
+
+    let other_party = env.submit_evidence(recipient(), dispute_id);
+    assert!(
+        matches!(other_party, SubmitEvidenceResult::Ok(_)),
+        "the cap of one party leaves the other's room untouched: {other_party:?}"
+    );
+}
+
+#[test]
+fn finalize_scores_each_arbitrator_once() {
+    let env = Env::new();
+    let deal = env.funded_deal();
+    let dispute_id = env.open_dispute(deal.id);
+    let [first, second, dissenter] = arbitrators();
+
+    env.advance(PAST_EVIDENCE);
+    env.vote(first, dispute_id, Vote::ConcludedCorrectly);
+    env.vote(second, dispute_id, Vote::ConcludedCorrectly);
+    env.vote(dissenter, dispute_id, Vote::IncorrectlyConcluded);
+    env.advance(PAST_VOTING);
+    env.finalize(dispute_id);
+    env.finalize(dispute_id);
+
+    for (arbitrator, with_majority) in [(first, 1), (second, 1), (dissenter, 0)] {
+        let profile = env.arbitrator(arbitrator);
+        assert_eq!(profile.disputes_voted, 1, "{arbitrator}");
+        assert_eq!(
+            profile.disputes_with_majority, with_majority,
+            "{arbitrator}"
+        );
+    }
 }
 
 #[test]
