@@ -1273,6 +1273,7 @@ pub fn submit_evidence(
             actual: "Resolution in progress".to_owned(),
         });
     }
+    validation::validate_evidence_count(&dispute, caller)?;
 
     let entry = Evidence {
         submitter: caller,

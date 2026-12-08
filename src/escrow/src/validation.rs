@@ -5,7 +5,7 @@ use crate::{
     memory,
     types::{
         deal::{Consent, Deal, DealFees, DealStatus, Signature},
-        dispute::DisputeConfig,
+        dispute::{Dispute, DisputeConfig},
         state::Config,
     },
 };
@@ -109,6 +109,8 @@ fn reject_at_or_below_floor(amount: u128, floor: u128) -> Result<(), EscrowError
 pub const MAX_EVIDENCE_NOTE_LEN: u32 = 4096;
 /// Max byte length of an evidence artefact URL.
 pub const MAX_EVIDENCE_URL_LEN: u32 = 2048;
+/// Max pieces of evidence one principal may submit on one dispute.
+pub const MAX_EVIDENCE_PER_SUBMITTER: u32 = 10;
 /// SHA-256 length in bytes — invariant for evidence artefact hashes.
 pub const SHA256_LEN: usize = 32;
 
@@ -504,6 +506,22 @@ pub fn validate_can_reject(deal: &Deal, caller: Principal) -> Result<bool, Escro
     }
 
     resolve_caller_role(deal, caller)
+}
+
+/// Refuses a new piece of evidence from `caller` once they have
+/// submitted [`MAX_EVIDENCE_PER_SUBMITTER`] on this dispute.
+pub fn validate_evidence_count(dispute: &Dispute, caller: Principal) -> Result<(), EscrowError> {
+    let submitted = dispute
+        .evidence
+        .iter()
+        .filter(|e| e.submitter == caller)
+        .count();
+    if submitted >= MAX_EVIDENCE_PER_SUBMITTER as usize {
+        return Err(EscrowError::TooMuchEvidence {
+            max: MAX_EVIDENCE_PER_SUBMITTER,
+        });
+    }
+    Ok(())
 }
 
 /// Validates a single evidence submission at the canister boundary:
@@ -1936,5 +1954,74 @@ mod tests {
             assert_eq!(p, p_out, "payer {p_in:?},{r_in:?}");
             assert_eq!(r, r_out, "recipient {p_in:?},{r_in:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod evidence_count_tests {
+    use candid::Principal;
+
+    use super::{validate_evidence_count, MAX_EVIDENCE_PER_SUBMITTER};
+    use crate::{
+        api::deals::errors::EscrowError,
+        types::dispute::{Dispute, DisputePhase, Evidence},
+    };
+
+    fn party(id: u8) -> Principal {
+        Principal::from_slice(&[id])
+    }
+
+    fn dispute_with(submitters: &[Principal]) -> Dispute {
+        Dispute {
+            id: 1,
+            deal_id: 1,
+            opened_by: party(1),
+            opened_at_ns: 0,
+            phase: DisputePhase::Evidence,
+            evidence_deadline_ns: 1,
+            voting_deadline_ns: 2,
+            panel: vec![],
+            evidence: submitters
+                .iter()
+                .map(|s| Evidence {
+                    submitter: *s,
+                    submitted_at_ns: 0,
+                    note: Some("note".to_owned()),
+                    artefact_url: None,
+                    artefact_sha256: None,
+                })
+                .collect(),
+            arbitration_fee: 0,
+            outcome: None,
+            payer_withdraw_proposal: None,
+            recipient_withdraw_proposal: None,
+            unused_reserve_refund_tx: None,
+        }
+    }
+
+    #[test]
+    fn accepts_evidence_below_the_cap() {
+        let max = MAX_EVIDENCE_PER_SUBMITTER as usize;
+        let dispute = dispute_with(&vec![party(1); max - 1]);
+        assert!(validate_evidence_count(&dispute, party(1)).is_ok());
+    }
+
+    #[test]
+    fn refuses_evidence_at_the_cap() {
+        let max = MAX_EVIDENCE_PER_SUBMITTER as usize;
+        let dispute = dispute_with(&vec![party(1); max]);
+        assert_eq!(
+            validate_evidence_count(&dispute, party(1)),
+            Err(EscrowError::TooMuchEvidence {
+                max: MAX_EVIDENCE_PER_SUBMITTER
+            })
+        );
+    }
+
+    #[test]
+    fn counts_each_submitter_apart() {
+        let max = MAX_EVIDENCE_PER_SUBMITTER as usize;
+        let dispute = dispute_with(&vec![party(1); max]);
+        assert!(validate_evidence_count(&dispute, party(2)).is_ok());
     }
 }

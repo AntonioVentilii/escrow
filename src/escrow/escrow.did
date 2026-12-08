@@ -567,6 +567,13 @@ type EscrowError = variant {
 	// is the creator (3b). The deal stays `Created` so the caller
 	// can retry after approving.
 	DisputeReserveRequired;
+	// `submit_evidence` was called by a principal that has already
+	// submitted `max` pieces of evidence on this dispute
+	// (`MAX_EVIDENCE_PER_SUBMITTER`). The cap is per submitter, so one
+	// party cannot use up the room of the other, and it keeps the
+	// dispute record well under the 2 MB reply limit even with the
+	// largest panel.
+	TooMuchEvidence : record { max : nat32 };
 	// The expiry timestamp is too far in the future.
 	ExpiryTooFar;
 	// The caller's reliability score is below the minimum threshold.

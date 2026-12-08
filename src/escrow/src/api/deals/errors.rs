@@ -90,6 +90,13 @@ pub enum EscrowError {
     /// `artefact_sha256` use `ValidationError` instead — those are
     /// shape checks ("must be exactly 32 bytes"), not size checks.
     EvidenceTooLarge { max: u32 },
+    /// `submit_evidence` was called by a principal that has already
+    /// submitted `max` pieces of evidence on this dispute
+    /// (`MAX_EVIDENCE_PER_SUBMITTER`). The cap is per submitter, so one
+    /// party cannot use up the room of the other, and it keeps the
+    /// dispute record well under the 2 MB reply limit even with the
+    /// largest panel.
+    TooMuchEvidence { max: u32 },
     /// `open_dispute` was called on a deal whose `amount` cannot cover
     /// the configured arbitration fee plus the per-arbitrator ICRC-1
     /// ledger fees. Tiny deals are not disputable.
