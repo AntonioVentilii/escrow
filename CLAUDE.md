@@ -41,7 +41,7 @@ Claude-specific runtime layer. Anything not contradicted here defers to
   function before any storage mutation.
 - **Storage accessor:**
   [`src/escrow/src/memory.rs`](./src/escrow/src/memory.rs). Use
-  `with_deal` / `with_deals` / `with_deals_mut`. Never reach into
+  `with_deal` / `with_deals`. Never reach into
   `STATE` directly from a service.
 - **Identity / auth:** every public endpoint uses
   `caller_is_not_anonymous` from
@@ -112,7 +112,7 @@ These are on top of the [core rules](./AGENTS.md#2-core-rules-read-before-every-
 - **No `unwrap()` / `expect()` outside tests.** Every fallible operation
   in service / api / validation code returns `Result<T, EscrowError>`.
 - **No silent state mutations.** If you mutate `Deal.status`, you must
-  go through a validator + a `with_deals_mut` accessor + an `updated_at_ns`
+  go through a validator + a `with_deal` accessor + an `updated_at_ns`
   / `updated_by` update.
 - **Idempotency is a hard contract.** Settlement, refund, and accept
   flows must be replay-safe. The expiry sweep depends on this. If

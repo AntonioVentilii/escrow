@@ -14,7 +14,7 @@ Read it once per session.
       [`structure.md`](./structure.md).
 - [ ] My code follows [`patterns.md`](./patterns.md): `Result<T, EscrowError>` returns,
       `caller_is_not_anonymous` guards on every public endpoint, state mutations only via a
-      `validate_can_*` function + a `with_deals_mut` accessor, idempotent flows.
+      `validate_can_*` function + a `with_deal` accessor, idempotent flows.
 - [ ] If I added a new public endpoint or changed a Candid-bearing
       type, I ran `npm run did` and committed the regenerated
       `escrow.did`.
@@ -37,8 +37,8 @@ Read it once per session.
   Toolchain pinned via `rust-toolchain.toml`.
 - **Storage:** `BTreeMap<DealId, Deal>` in a thread-local `RefCell`,
   serialised to stable memory on `pre_upgrade` / `post_upgrade`. The
-  `memory.rs` accessor API (`with_deal`, `with_deals`,
-  `with_deals_mut`) is the single legal way to touch storage.
+  `memory.rs` accessor API (`with_deal`, `with_deals`) is the single
+  legal way to touch storage.
 - **Standards compliance:** ICRC-1 / ICRC-2 (token transfers via the
   ledger), ICRC-7 (every deal is an NFT), ICRC-10 (supported-standards
   discovery). See [`src/escrow/README.md`](../../../src/escrow/README.md).
