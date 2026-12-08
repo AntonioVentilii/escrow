@@ -402,7 +402,7 @@ type DealView = record {
 // standard ICRC bps convention (`10_000` = 100%).
 type DisputeConfig = record {
 	// Upper bound on the panel sizes a deal creator may request.
-	// Must be odd and `>= min_panel_size`. Bounds the cost (each
+	// Must be odd, `>= min_panel_size` and `<= PANEL_SIZE_CEILING`. Bounds the cost (each
 	// extra arbitrator adds an ICRC-1 ledger fee at finalize) and
 	// the latency to fill the panel from the eligible pool.
 	max_panel_size : nat32;
@@ -569,6 +569,13 @@ type EscrowError = variant {
 	// can retry after approving; after `create_deal` no deal is
 	// stored, since no money moved.
 	DisputeReserveRequired;
+	// `submit_evidence` was called by a principal that has already
+	// submitted `max` pieces of evidence on this dispute
+	// (`MAX_EVIDENCE_PER_SUBMITTER`). The cap is per submitter, so one
+	// party cannot use up the room of the other, and it keeps the
+	// dispute record well under the 2 MB reply limit even with the
+	// largest panel.
+	TooMuchEvidence : record { max : nat32 };
 	// The expiry timestamp is too far in the future.
 	ExpiryTooFar;
 	// The caller's reliability score is below the minimum threshold.

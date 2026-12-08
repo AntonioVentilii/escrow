@@ -308,6 +308,10 @@ in the service itself):
 | `withdraw` (matching CC)     | `Evidence`             | `Resolved`          | `ArbitratedSettled` (Q12)  |
 | `withdraw` (matching IC)     | `Evidence`             | `Resolved`          | `ArbitratedRefunded` (Q12) |
 
+`submit_evidence` also caps each principal at `validation::MAX_EVIDENCE_PER_SUBMITTER`
+pieces per dispute (`validate_evidence_count`, `TooMuchEvidence`), so the dispute
+record stays well under the reply size limit and one party cannot use up the other's room.
+
 **Adding a new transition** requires an [RFC](../governance.md#rfc-workflow).
 The accepted RFC dictates the transition table; the implementation PR
 adds it.
