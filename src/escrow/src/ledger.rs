@@ -160,7 +160,9 @@ pub fn parse_token_metadata(
         _ => Err(EscrowError::LedgerError(format!("{key} is not text"))),
     };
     let nat = |key: &str| match find(key)? {
-        MetadataValue::Nat(value) => nat_to_u128(value),
+        MetadataValue::Nat(value) => {
+            nat_to_u128(value).map_err(|_| EscrowError::LedgerError(format!("{key} exceeds u128")))
+        }
         _ => Err(EscrowError::LedgerError(format!("{key} is not a nat"))),
     };
 
@@ -188,8 +190,7 @@ pub async fn raw_rand() -> Result<(Vec<u8>,), EscrowError> {
 }
 
 fn nat_to_u128(nat: &Nat) -> Result<u128, EscrowError> {
-    let s = nat.0.to_string();
-    s.parse::<u128>()
+    u128::try_from(&nat.0)
         .map_err(|_| EscrowError::LedgerError("Block index exceeds u128".to_owned()))
 }
 
@@ -197,7 +198,7 @@ fn nat_to_u128(nat: &Nat) -> Result<u128, EscrowError> {
 mod tests {
     use candid::Nat;
 
-    use super::{parse_token_metadata, TokenMetadata};
+    use super::{nat_to_u128, parse_token_metadata, TokenMetadata};
     use crate::{
         api::deals::errors::EscrowError,
         types::{deal::TokenSnapshot, ledger_types::MetadataValue},
@@ -262,5 +263,24 @@ mod tests {
         let mut wrong = entries();
         wrong[0].1 = MetadataValue::Nat(Nat::from(1_u32));
         assert!(parse_token_metadata(&wrong).is_err());
+    }
+
+    #[test]
+    fn refuses_a_number_too_large_with_its_key() {
+        let mut huge = entries();
+        huge[3].1 = MetadataValue::Nat(Nat::from(u128::MAX) + 1_u128);
+        assert_eq!(
+            parse_token_metadata(&huge),
+            Err(EscrowError::LedgerError(
+                "icrc1:fee exceeds u128".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn nat_to_u128_takes_every_u128_and_nothing_above() {
+        assert_eq!(nat_to_u128(&Nat::from(0_u128)).ok(), Some(0));
+        assert_eq!(nat_to_u128(&Nat::from(u128::MAX)).ok(), Some(u128::MAX));
+        assert!(nat_to_u128(&(Nat::from(u128::MAX) + 1_u128)).is_err());
     }
 }

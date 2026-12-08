@@ -268,7 +268,11 @@ mod tests {
             payer: Some(test_principal(1)),
             recipient: Some(test_principal(2)),
             asset: Asset::Icrc(test_principal(99)),
-            token: TokenSnapshot::default(),
+            token: TokenSnapshot {
+                symbol: "ckUSDC".to_owned(),
+                name: "ckUSDC".to_owned(),
+                decimals: 6,
+            },
             amount: 500,
             created_at_ns: 100,
             created_by: test_principal(1),
@@ -297,5 +301,6 @@ mod tests {
         let view = ClaimableDealView::from(&deal);
         assert!(view.is_recipient_bound);
         assert_eq!(view.amount, 500);
+        assert_eq!(view.token, deal.token);
     }
 }

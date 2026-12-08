@@ -265,19 +265,7 @@ pub fn supported_standards() -> Vec<SupportedStandard> {
 // ---------------------------------------------------------------------------
 
 fn nat_to_deal_id(nat: &Nat) -> Option<DealId> {
-    let bits = nat.0.bits();
-    if bits == 0 {
-        return Some(0);
-    }
-    if bits > 64 {
-        return None;
-    }
-    let digits = nat.0.to_u64_digits();
-    match digits.len() {
-        0 => Some(0),
-        1 => Some(digits[0]),
-        _ => None,
-    }
+    DealId::try_from(&nat.0).ok()
 }
 
 fn effective_take(take: Option<&Nat>) -> usize {
@@ -306,8 +294,8 @@ mod tests {
     use candid::{Nat, Principal};
 
     use super::{
-        balance_of, collection_metadata, name, owner_of, supported_standards, symbol,
-        token_metadata, tokens, tokens_of, total_supply, transfer,
+        balance_of, collection_metadata, name, nat_to_deal_id, owner_of, supported_standards,
+        symbol, token_metadata, tokens, tokens_of, total_supply, transfer,
     };
     use crate::{
         memory::insert_new_deal,
@@ -619,5 +607,13 @@ mod tests {
     fn standards_include_icrc10() {
         let stds = supported_standards();
         assert!(stds.iter().any(|s| s.name == "ICRC-10"));
+    }
+
+    #[test]
+    fn nat_to_deal_id_takes_every_u64_and_nothing_above() {
+        assert_eq!(nat_to_deal_id(&Nat::from(0_u64)), Some(0));
+        assert_eq!(nat_to_deal_id(&Nat::from(42_u64)), Some(42));
+        assert_eq!(nat_to_deal_id(&Nat::from(u64::MAX)), Some(u64::MAX));
+        assert_eq!(nat_to_deal_id(&(Nat::from(u64::MAX) + 1_u64)), None);
     }
 }

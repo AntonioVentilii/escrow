@@ -312,8 +312,7 @@ async fn open_inner(
     // snapshot to `Disputed`. Locking first serialises the entire
     // open-dispute flow against other deal mutations.
     let _lock = lock_deal(deal_id)?;
-    let result = open_with_lock(deal_id, caller, now_ns, cfg, fee, needed, allow_expired).await;
-    result
+    open_with_lock(deal_id, caller, now_ns, cfg, fee, needed, allow_expired).await
 }
 
 async fn open_with_lock(
@@ -675,10 +674,8 @@ pub async fn finalize(dispute_id: DisputeId, now_ns: u64) -> Result<DisputeView,
     }
 
     // Per-deal lock — finalize is async + multiple-step ledger calls.
-    let deal_id = deal.id;
-    let _lock = lock_deal(deal_id)?;
-    let result = finalize_locked(dispute, deal, now_ns).await;
-    result
+    let _lock = lock_deal(deal.id)?;
+    finalize_locked(dispute, deal, now_ns).await
 }
 
 #[expect(clippy::too_many_lines)]
@@ -970,10 +967,8 @@ pub async fn withdraw(
     // no longer change who prevails, or a retry could refund one side
     // as the losing party and then pay it again as the winner.
     if let Some(DisputeOutcome::Withdrawn { agreed }) = dispute.outcome.clone() {
-        let deal_id = deal.id;
-        let _lock = lock_deal(deal_id)?;
-        let result = withdraw_finalize_locked(deal, dispute, agreed, now_ns).await;
-        return result;
+        let _lock = lock_deal(deal.id)?;
+        return withdraw_finalize_locked(deal, dispute, agreed, now_ns).await;
     }
 
     // Update the proposal record. Idempotent (same value twice = no-op).
@@ -998,8 +993,6 @@ pub async fn withdraw(
     };
 
     if let Some(agreed_outcome) = agreed {
-        let deal_id = deal.id;
-
         // Mark the resolution intent SYNC, before any await. Sets
         // `outcome = Some(Withdrawn { agreed })` on the dispute so
         // concurrent `submit_evidence` / `cast_vote` calls (both
@@ -1020,9 +1013,8 @@ pub async fn withdraw(
         })
         .ok_or(EscrowError::DisputeNotFound)?;
 
-        let _lock = lock_deal(deal_id)?;
-        let result = withdraw_finalize_locked(deal, snapshot, agreed_outcome, now_ns).await;
-        return result;
+        let _lock = lock_deal(deal.id)?;
+        return withdraw_finalize_locked(deal, snapshot, agreed_outcome, now_ns).await;
     }
 
     Ok(DisputeView::from(&snapshot))
