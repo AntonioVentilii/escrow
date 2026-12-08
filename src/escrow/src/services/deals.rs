@@ -388,10 +388,12 @@ pub async fn accept(
     now: u64,
     claim_code: Option<String>,
 ) -> Result<DealView, EscrowError> {
-    if let Some(finished) = finish_pending_payout(deal_id, caller, now).await {
-        return finished;
-    }
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
+    if is_party(&deal, caller) {
+        if let Some(finished) = finish_pending_payout(deal_id, caller, now).await {
+            return finished;
+        }
+    }
 
     let already_done = validation::validate_can_accept(&deal, caller, now, claim_code.as_deref())?;
     if already_done {
@@ -424,10 +426,12 @@ pub async fn reclaim(
     deal_id: DealId,
     now: u64,
 ) -> Result<DealView, EscrowError> {
-    if let Some(finished) = finish_pending_payout(deal_id, caller, now).await {
-        return finished;
-    }
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
+    if is_party(&deal, caller) {
+        if let Some(finished) = finish_pending_payout(deal_id, caller, now).await {
+            return finished;
+        }
+    }
 
     let already_done = validation::validate_can_reclaim(&deal, caller, now)?;
     if already_done {
@@ -807,6 +811,13 @@ pub(crate) async fn finish_pending_payout(
     })
 }
 
+/// Whether `caller` is the payer or the recipient of `deal`. Only they
+/// may push a half-paid deal to the end from a public endpoint, since
+/// the answer is the full `DealView`.
+fn is_party(deal: &Deal, caller: Principal) -> bool {
+    deal.payer == Some(caller) || deal.recipient == Some(caller)
+}
+
 /// Returns the block index of the first transfer of a two-transfer
 /// payout towards `target`: the one recorded by an earlier attempt, or
 /// `None` if no attempt got that far. Errors when an earlier attempt
@@ -828,12 +839,20 @@ fn recorded_first_transfer(
 
 /// Records the first transfer of a two-transfer payout, so that a
 /// retry after a failed second transfer does not repeat it.
-fn record_first_transfer(deal_id: DealId, target: DealStatus, first_tx: u128) {
+fn record_first_transfer(
+    deal_id: DealId,
+    target: DealStatus,
+    first_tx: u128,
+    actor: Principal,
+    now: u64,
+) {
     with_deal(deal_id, |d| {
         d.pending_payout = Some(PendingPayout {
             target_status: target,
             first_tx,
         });
+        d.updated_at_ns = Some(now);
+        d.updated_by = Some(actor);
     });
 }
 
@@ -906,7 +925,7 @@ pub(crate) async fn execute_accept(
             recipient_payout,
         )
         .await?;
-        record_first_transfer(deal_id, DealStatus::Settled, tx);
+        record_first_transfer(deal_id, DealStatus::Settled, tx, recipient, time());
         tx
     };
 
@@ -1014,7 +1033,7 @@ pub(crate) async fn execute_refund(
             payer_refund,
         )
         .await?;
-        record_first_transfer(deal_id, target_status.clone(), tx);
+        record_first_transfer(deal_id, target_status.clone(), tx, caller, now_ns);
         tx
     };
 
