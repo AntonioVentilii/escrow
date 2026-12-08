@@ -43,6 +43,18 @@ pub fn insert_new_deal(build: impl FnOnce(DealId) -> Deal) -> Deal {
     deal
 }
 
+/// Removes a deal from the store.
+///
+/// Only `services::deals::create` calls this, to undo its own insert when
+/// the creator's first deposit fails: no money has moved, so a record would
+/// only let anyone grow the state for free with calls that are bound to
+/// fail. Every other deal keeps its record for the audit trail.
+pub fn remove_deal(deal_id: DealId) {
+    DEALS.with(|d| {
+        d.borrow_mut().remove(&deal_id);
+    });
+}
+
 #[must_use]
 pub fn get_deal(deal_id: DealId) -> Option<Deal> {
     DEALS.with(|d| d.borrow().get(&deal_id).cloned())

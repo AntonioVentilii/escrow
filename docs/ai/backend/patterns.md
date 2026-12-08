@@ -100,6 +100,7 @@ Every read/write goes through one of these:
 | `with_deal(id, f)`             | Run `f(&mut Deal)` in-place. Returns `Option<R>` (None if the deal doesn't exist). |
 | `with_deals(f)`                | Read-only iteration over all deals.                                                |
 | `with_deals_mut(f)`            | Mutable iteration (rare; expiry-sweep uses it).                                    |
+| `remove_deal(id)`              | Only for `create` undoing its own insert when the first deposit fails.             |
 
 **Always update `updated_at_ns` and `updated_by` when mutating a
 deal**, otherwise the audit metadata drifts. Idiom:

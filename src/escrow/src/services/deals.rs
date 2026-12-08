@@ -12,8 +12,8 @@ use crate::{
     },
     ledger,
     memory::{
-        get_deal as load_deal, insert_new_deal, release_lock, try_acquire_lock, with_deal,
-        with_deals, CONFIG,
+        get_deal as load_deal, insert_new_deal, release_lock, remove_deal, try_acquire_lock,
+        with_deal, with_deals, CONFIG,
     },
     subaccounts::{derive_deal_subaccount, treasury_subaccount},
     types::{
@@ -220,10 +220,11 @@ pub async fn create(
     //   the deal subaccount + `creation_fee` to the treasury subaccount. Status stays `Created`
     //   until the payer consents.
     //
-    // On any deposit failure the deal is rolled forward to
-    // `Cancelled`, with whatever was already in the subaccount
-    // refunded to the creator (so a partial-approval failure doesn't
-    // strand funds).
+    // If the first deposit fails no money has moved and the deal is
+    // removed, so failed calls cannot grow the state. If a later
+    // deposit fails the deal is rolled forward to `Cancelled`, with
+    // whatever was already in the subaccount refunded to the creator
+    // (so a partial-approval failure doesn't strand funds).
     if try_acquire_lock(deal.id).is_ok() {
         let result =
             execute_create_time_creator_deposit(deal.id, &deal, caller, token_ledger, now).await;
@@ -241,12 +242,11 @@ pub async fn create(
 /// status to `Funded`. Called exclusively from `create` under the
 /// per-deal lock.
 ///
-/// On failure the deal is rolled forward to `Cancelled`, with any
-/// already-deposited funds refunded to the creator. The
-/// `creation_fee` transfer is the LAST step; if it fails after the
-/// big deposit succeeded, the big deposit is refunded back. If the
-/// big deposit itself fails, no money has moved and the rollback
-/// is a pure status flip.
+/// If the big deposit fails, no money has moved and the deal is
+/// removed from the store. The `creation_fee` transfer is the LAST
+/// step; if it fails after the big deposit succeeded, the big
+/// deposit is refunded back and the deal is rolled forward to
+/// `Cancelled`, keeping the record of the money that moved.
 async fn execute_create_time_creator_deposit(
     deal_id: DealId,
     deal: &Deal,
@@ -283,7 +283,7 @@ async fn execute_create_time_creator_deposit(
 
     // Step 1 — pull the big amount to the deal subaccount. If this
     // fails (likely cause: under-approval), no money has moved, so
-    // rollback is just a status flip.
+    // the deal is removed.
     if big_pull > 0 {
         let pull_result = ledger::transfer_from(
             token_ledger,
@@ -293,11 +293,7 @@ async fn execute_create_time_creator_deposit(
         )
         .await;
         if let Err(pull_error) = pull_result {
-            with_deal(deal_id, |d| {
-                d.status = DealStatus::Cancelled;
-                d.updated_at_ns = Some(now);
-                d.updated_by = Some(caller);
-            });
+            remove_deal(deal_id);
             // A tip deposits no reserve, so the reserve-specific
             // variant would misdirect the caller: surface the ledger's
             // own error instead.
@@ -314,7 +310,8 @@ async fn execute_create_time_creator_deposit(
 
     // Step 2 — pull creation_fee to the treasury subaccount. Only
     // applies to bound deals (recipient bound). On failure, refund
-    // the big deposit and roll to Cancelled.
+    // the big deposit and roll to Cancelled, or remove the deal if
+    // there was no big deposit.
     if !is_tip && creation_fee > 0 {
         let fee_pull = ledger::transfer_from(
             token_ledger,
@@ -343,11 +340,15 @@ async fn execute_create_time_creator_deposit(
                     .await;
                 }
             }
-            with_deal(deal_id, |d| {
-                d.status = DealStatus::Cancelled;
-                d.updated_at_ns = Some(now);
-                d.updated_by = Some(caller);
-            });
+            if big_pull > 0 {
+                with_deal(deal_id, |d| {
+                    d.status = DealStatus::Cancelled;
+                    d.updated_at_ns = Some(now);
+                    d.updated_by = Some(caller);
+                });
+            } else {
+                remove_deal(deal_id);
+            }
             return Err(EscrowError::CreationFeeRequired);
         }
     }
