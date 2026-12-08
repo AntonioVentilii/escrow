@@ -794,18 +794,17 @@ pub(crate) async fn finish_pending_payout(
 ) -> Option<Result<DealView, EscrowError>> {
     let deal = load_deal(deal_id)?;
     let pending = deal.pending_payout.clone()?;
-    if let Err(err) = try_acquire_lock(deal_id) {
-        return Some(Err(err));
-    }
-    let result = match pending.target_status {
+    let _lock = match lock_deal(deal_id) {
+        Ok(lock) => lock,
+        Err(err) => return Some(Err(err)),
+    };
+    Some(match pending.target_status {
         DealStatus::Settled => match deal.recipient {
             Some(recipient) => execute_accept(deal_id, &deal, recipient).await,
             None => Err(EscrowError::NeitherPartySet),
         },
         target => execute_refund(deal_id, &deal, caller, now, target).await,
-    };
-    release_lock(deal_id);
-    Some(result)
+    })
 }
 
 /// Returns the block index of the first transfer of a two-transfer
