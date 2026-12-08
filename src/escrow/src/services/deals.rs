@@ -417,8 +417,7 @@ pub async fn accept(
     }
 
     let _lock = lock_deal(deal_id)?;
-    let result = execute_accept(deal_id, &deal, caller).await;
-    result
+    execute_accept(deal_id, &deal, caller).await
 }
 
 pub async fn reclaim(
@@ -465,8 +464,7 @@ pub async fn reclaim(
     }
 
     let _lock = lock_deal(deal_id)?;
-    let result = execute_reclaim(deal_id, &deal, caller).await;
-    result
+    execute_reclaim(deal_id, &deal, caller).await
 }
 
 pub async fn cancel(caller: Principal, deal_id: DealId, now: u64) -> Result<DealView, EscrowError> {
@@ -478,8 +476,7 @@ pub async fn cancel(caller: Principal, deal_id: DealId, now: u64) -> Result<Deal
     }
 
     let _lock = lock_deal(deal_id)?;
-    let result = execute_terminate(deal_id, &deal, caller, now, DealStatus::Cancelled).await;
-    result
+    execute_terminate(deal_id, &deal, caller, now, DealStatus::Cancelled).await
 }
 
 pub async fn consent(
@@ -519,8 +516,7 @@ pub async fn consent(
     // `Created` to `Funded`, putting the deal in the two-signature
     // tally state.
     let _lock = lock_deal(deal_id)?;
-    let result = execute_counterparty_consent(deal_id, &deal, caller, is_payer, now).await;
-    result
+    execute_counterparty_consent(deal_id, &deal, caller, is_payer, now).await
 }
 
 pub async fn reject(caller: Principal, deal_id: DealId, now: u64) -> Result<DealView, EscrowError> {
@@ -529,8 +525,7 @@ pub async fn reject(caller: Principal, deal_id: DealId, now: u64) -> Result<Deal
     let is_payer = validation::validate_can_reject(&deal, caller)?;
 
     let _lock = lock_deal(deal_id)?;
-    let result = execute_terminate_with_reject(deal_id, &deal, caller, now, is_payer).await;
-    result
+    execute_terminate_with_reject(deal_id, &deal, caller, now, is_payer).await
 }
 
 /// Records the caller's settlement signature on a `Funded` bound
@@ -618,13 +613,11 @@ async fn record_signature_and_dispatch(
         validation::SignatureTally::BothYes => {
             let recipient = updated.recipient.ok_or(EscrowError::NeitherPartySet)?;
             let _lock = lock_deal(deal_id)?;
-            let result = execute_accept(deal_id, &updated, recipient).await;
-            result
+            execute_accept(deal_id, &updated, recipient).await
         }
         validation::SignatureTally::BothNo => {
             let _lock = lock_deal(deal_id)?;
-            let result = execute_refund(deal_id, &updated, caller, now, DealStatus::Aborted).await;
-            result
+            execute_refund(deal_id, &updated, caller, now, DealStatus::Aborted).await
         }
         validation::SignatureTally::Mixed => {
             // Auto-open a dispute. `disputes::open` acquires its own
