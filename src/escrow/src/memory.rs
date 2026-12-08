@@ -311,7 +311,34 @@ pub fn arbitrator_count() -> u64 {
 
 // --- Processing lock ---
 
-pub fn try_acquire_lock(deal_id: DealId) -> Result<(), EscrowError> {
+/// The per-deal processing lock, released when dropped.
+///
+/// Dropping is what makes the lock safe across `await`: when a call
+/// traps after an inter-canister call, the executor cancels the
+/// pending future and its locals are dropped, so the lock taken before
+/// the first `await` is released even though the code after it never
+/// runs. Explicit release calls would be skipped on that path and leave
+/// the deal blocked until the next upgrade.
+#[must_use = "the lock is released as soon as the guard is dropped"]
+pub struct DealLock {
+    deal_id: DealId,
+}
+
+impl Drop for DealLock {
+    fn drop(&mut self) {
+        release_lock(self.deal_id);
+    }
+}
+
+/// Takes the processing lock of `deal_id`, or fails if another call
+/// holds it. Keep the returned guard alive for as long as the lock is
+/// needed.
+pub fn lock_deal(deal_id: DealId) -> Result<DealLock, EscrowError> {
+    try_acquire_lock(deal_id)?;
+    Ok(DealLock { deal_id })
+}
+
+fn try_acquire_lock(deal_id: DealId) -> Result<(), EscrowError> {
     PROCESSING.with(|p| {
         if p.borrow().contains(&deal_id) {
             Err(EscrowError::ValidationError(
@@ -324,7 +351,7 @@ pub fn try_acquire_lock(deal_id: DealId) -> Result<(), EscrowError> {
     })
 }
 
-pub fn release_lock(deal_id: DealId) {
+fn release_lock(deal_id: DealId) {
     PROCESSING.with(|p| {
         p.borrow_mut().remove(&deal_id);
     });
@@ -394,11 +421,14 @@ pub fn restore_state() {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        panic::catch_unwind,
+    };
 
     use candid::Principal;
 
-    use super::{get_deal, insert_new_deal, release_lock, try_acquire_lock, with_deal, with_deals};
+    use super::{get_deal, insert_new_deal, lock_deal, with_deal, with_deals};
     use crate::types::{
         asset::Asset,
         deal::{Consent, Deal, DealFees, DealStatus, Signature},
@@ -538,11 +568,22 @@ mod tests {
     #[test]
     fn lock_prevents_double_processing() {
         let id = 9_999_999;
-        assert!(try_acquire_lock(id).is_ok());
-        assert!(try_acquire_lock(id).is_err());
-        release_lock(id);
-        assert!(try_acquire_lock(id).is_ok());
-        release_lock(id);
+        let lock = lock_deal(id).expect("first lock");
+        assert!(lock_deal(id).is_err());
+        drop(lock);
+        let again = lock_deal(id).expect("lock after release");
+        drop(again);
+    }
+
+    #[test]
+    fn lock_is_released_when_the_guard_unwinds() {
+        let id = 9_999_998;
+        let result = catch_unwind(|| {
+            let _lock = lock_deal(id).expect("lock");
+            panic!("trap while holding the lock");
+        });
+        assert!(result.is_err());
+        assert!(lock_deal(id).is_ok());
     }
 
     // --- Dispute storage ---

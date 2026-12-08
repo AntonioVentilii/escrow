@@ -57,9 +57,9 @@ Rust types via `ic-cdk`'s `export_candid!` macro at the bottom of
   It uses a thread-local `SWEEP_RUNNING: Cell<bool>` flag + RAII
   `SweepGuard` so concurrent sweeps don't double-refund.
 - The per-deal lock `PROCESSING: BTreeSet<DealId>` in `memory.rs`
-  (`try_acquire_lock` / `release_lock`) is a different mechanism —
-  it serialises concurrent async flows on the **same deal**. Use it
-  in deal services, not in timers.
+  (`lock_deal`, which returns a `DealLock` guard released on drop) is
+  a different mechanism: it serialises concurrent async flows on the
+  **same deal**. Use it in deal services, not in timers.
 
 ## Randomness
 

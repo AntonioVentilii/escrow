@@ -400,8 +400,11 @@ extend them rather than duplicating setup boilerplate.
   `SweepGuard` that resets the flag on drop — follow that pattern.
   (Note: the per-deal lock `PROCESSING: BTreeSet<DealId>` in
   `memory.rs` is a different mechanism — it serialises concurrent
-  async flows on the **same deal** via `try_acquire_lock` /
-  `release_lock`, used by the deal services, not by the sweep.)
+  async flows on the **same deal** via `memory::lock_deal`, used by
+  the deal services, not by the sweep. Hold the returned `DealLock`
+  guard (`let _lock = lock_deal(id)?;`) for as long as the lock is
+  needed: it releases on drop, so a trap after an `await` cannot leave
+  the deal locked. Never pair a manual acquire with a manual release.)
 - A sweep that always takes the first N due items. A batch that keeps
   failing would then come back first forever and starve the rest. Take
   batches with `memory::next_deal_batch` / `memory::next_dispute_batch`,
