@@ -68,7 +68,7 @@ mod tests {
         subaccounts::derive_deal_subaccount,
         types::{
             asset::Asset,
-            deal::{Consent, Deal, DealFees, DealStatus, Signature},
+            deal::{Consent, Deal, DealFees, DealStatus, Signature, TokenSnapshot},
         },
     };
 
@@ -82,6 +82,7 @@ mod tests {
             payer: Some(creator),
             recipient: Some(test_principal(250)),
             asset: Asset::Icrc(test_principal(99)),
+            token: TokenSnapshot::default(),
             amount: 1000,
             created_at_ns: 100,
             created_by: creator,
@@ -105,6 +106,7 @@ mod tests {
             fees: DealFees::default(),
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
+            pending_payout: None,
         });
     }
 

@@ -431,7 +431,7 @@ mod tests {
     use super::{get_deal, insert_new_deal, lock_deal, with_deal, with_deals};
     use crate::types::{
         asset::Asset,
-        deal::{Consent, Deal, DealFees, DealStatus, Signature},
+        deal::{Consent, Deal, DealFees, DealStatus, Signature, TokenSnapshot},
     };
 
     fn test_principal(id: u8) -> Principal {
@@ -444,6 +444,7 @@ mod tests {
             payer: Some(test_principal(1)),
             recipient: None,
             asset: Asset::Icrc(test_principal(99)),
+            token: TokenSnapshot::default(),
             amount: 1000,
             created_at_ns: 100,
             created_by: test_principal(1),
@@ -467,6 +468,7 @@ mod tests {
             fees: DealFees::default(),
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
+            pending_payout: None,
         })
     }
 
@@ -506,6 +508,7 @@ mod tests {
             payer: Some(test_principal(1)),
             recipient: None,
             asset: Asset::Icrc(test_principal(99)),
+            token: TokenSnapshot::default(),
             amount: 1000,
             created_at_ns: 100,
             created_by: test_principal(1),
@@ -529,6 +532,7 @@ mod tests {
             fees: DealFees::default(),
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
+            pending_payout: None,
         });
         assert_ne!(deal.id, 999_999_999);
         assert!(get_deal(deal.id).is_some());

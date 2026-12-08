@@ -394,6 +394,7 @@ pub struct IcrcLedgerBuilder {
     minter: Principal,
     initial_balances: Vec<(Principal, u128)>,
     controllers: Vec<Principal>,
+    subnet: Option<Principal>,
 }
 
 impl IcrcLedgerBuilder {
@@ -406,7 +407,16 @@ impl IcrcLedgerBuilder {
             minter: Principal::from_slice(&[10, 0, 0]),
             initial_balances: Vec::new(),
             controllers: vec![Principal::from_slice(&[10, 0, 1])],
+            subnet: None,
         }
+    }
+
+    /// Installs the ledger on `subnet` instead of the default one. On
+    /// another subnet than the escrow every ledger call takes a few
+    /// rounds, which lets a test act between two transfers.
+    pub fn on_subnet(mut self, subnet: Principal) -> Self {
+        self.subnet = Some(subnet);
+        self
     }
 
     /// Pre-funds `owner`'s default subaccount with `amount` tokens
@@ -414,6 +424,13 @@ impl IcrcLedgerBuilder {
     /// balances atomically during init — no `mint` calls needed.
     pub fn with_initial_balance(mut self, owner: Principal, amount: u128) -> Self {
         self.initial_balances.push((owner, amount));
+        self
+    }
+
+    /// Sets the ledger's decimals, to stand in for tokens whose units
+    /// differ from ICP's.
+    pub fn with_decimals(mut self, decimals: u8) -> Self {
+        self.decimals = decimals;
         self
     }
 
@@ -425,7 +442,10 @@ impl IcrcLedgerBuilder {
     }
 
     pub fn deploy_to(self, pic: &Arc<PocketIc>) -> IcrcLedger {
-        let canister_id = pic.create_canister();
+        let canister_id = match self.subnet {
+            Some(subnet) => pic.create_canister_on_subnet(None, None, subnet),
+            None => pic.create_canister(),
+        };
         pic.add_cycles(canister_id, 2_000_000_000_000);
 
         let init = InitArgs {

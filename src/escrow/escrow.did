@@ -169,6 +169,9 @@ type ClaimableDealView = record {
 	status : DealStatus;
 	// Optional short title.
 	title : opt text;
+	// The token as its ledger described it when the deal was created;
+	// amounts are in its base units.
+	token : TokenSnapshot;
 	// Settlement asset for this deal. Today always
 	// [`Asset::Icrc`].
 	asset : Asset;
@@ -299,8 +302,10 @@ type DealFees = record {
 	// actual transfer re-queries the live fee via
 	// `ledger::fee`. Snapshotted so the audit trail can answer
 	// "what was the user shown at create time?" even if the
-	// ledger later changes its fee. Operator absorbs any drift
-	// between create-time and runtime fees out of `escrow_fee`.
+	// ledger later changes its fee. If it does, each transfer
+	// takes the live fee out of the amount it sends, so the party
+	// receiving it absorbs the difference; `escrow_fee` is
+	// unaffected.
 	ledger_fee_at_create : nat
 };
 type DealStatus = variant {
@@ -346,10 +351,18 @@ type DealView = record {
 	funded_at_ns : opt nat64;
 	// Principal who last updated the deal.
 	updated_by : opt principal;
+	// The token as its ledger described it when the deal was created;
+	// amounts are in its base units.
+	token : TokenSnapshot;
 	// Settlement asset for this deal. Today always
 	// [`Asset::Icrc`]; the enum exists so future settlement
 	// domains can be added without renaming this field.
 	asset : Asset;
+	// A payout stopped after its first transfer; see
+	// [`Deal::pending_payout`]. A client shows it as "payout in
+	// progress": any retry of `accept_deal`, `reclaim_deal` or the
+	// expiry sweep finishes it.
+	pending_payout : opt PendingPayout;
 	// Per-deal arbitrator panel size override chosen by the creator
 	// at `create_deal` time. `Some(n)` locks `n` arbitrators for
 	// any dispute on this deal; `None` means "use whatever
@@ -805,6 +818,16 @@ type PanelMember = record {
 	// successfully transferred via the ICRC-1 ledger at finalize.
 	paid_at_ns : opt nat64
 };
+// The first half of a two-transfer payout, recorded before the
+// second transfer so a retry can finish it without paying twice.
+type PendingPayout = record {
+	// The status the payout ends in: `Settled`, `Refunded` or
+	// `Aborted`.
+	target_status : DealStatus;
+	// Ledger block index of the first transfer: the recipient's
+	// payout for a settlement, the payer's refund otherwise.
+	first_tx : nat
+};
 type ProcessExpiredDealsResult = variant { Ok : vec nat64; Err : EscrowError };
 // Reduced public view for status pages.
 //
@@ -873,6 +896,13 @@ type SubmitEvidenceArgs = record {
 };
 // ICRC-10 supported standard descriptor.
 type SupportedStandard = record { url : text; name : text };
+// The deal token as its ledger described it when the deal was
+// created. A ledger can change its symbol, name, decimals and fee over
+// its life; the snapshot keeps what the parties saw when they agreed.
+// Amounts on the deal are always in the ledger's base units, which
+// stay what the ledger moves whatever these values become. The
+// create-time fee is in `DealFees::ledger_fee_at_create`.
+type TokenSnapshot = record { decimals : nat8; name : text; symbol : text };
 // Outcome of `update_config`. `Ok` on successful validation +
 // persistence; `Err` carries the validation failure.
 type UpdateConfigResult = variant { Ok; Err : EscrowError };

@@ -3,7 +3,7 @@ use candid::{CandidType, Deserialize, Principal};
 use super::errors::EscrowError;
 use crate::types::{
     asset::Asset,
-    deal::{Consent, Deal, DealFees, DealId, DealStatus, Signature},
+    deal::{Consent, Deal, DealFees, DealId, DealStatus, PendingPayout, Signature, TokenSnapshot},
     dispute::DisputeId,
     ledger_types::Account,
 };
@@ -54,6 +54,9 @@ pub struct DealView {
     /// [`Asset::Icrc`]; the enum exists so future settlement
     /// domains can be added without renaming this field.
     pub asset: Asset,
+    /// The token as its ledger described it when the deal was created;
+    /// amounts are in its base units.
+    pub token: TokenSnapshot,
     /// Current lifecycle status of the deal.
     pub status: DealStatus,
     /// Nanosecond UTC timestamp when the deal was created.
@@ -112,6 +115,11 @@ pub struct DealView {
     /// Recipient's settlement signature; mirrors
     /// [`Self::payer_signature`].
     pub recipient_signature: Signature,
+    /// A payout stopped after its first transfer; see
+    /// [`Deal::pending_payout`]. A client shows it as "payout in
+    /// progress": any retry of `accept_deal`, `reclaim_deal` or the
+    /// expiry sweep finishes it.
+    pub pending_payout: Option<PendingPayout>,
 }
 
 impl From<&Deal> for DealView {
@@ -122,6 +130,7 @@ impl From<&Deal> for DealView {
             recipient: deal.recipient,
             amount: deal.amount,
             asset: deal.asset.clone(),
+            token: deal.token.clone(),
             status: deal.status.clone(),
             created_at_ns: deal.created_at_ns,
             created_by: deal.created_by,
@@ -142,6 +151,7 @@ impl From<&Deal> for DealView {
             fees: deal.fees.clone(),
             payer_signature: deal.payer_signature.clone(),
             recipient_signature: deal.recipient_signature.clone(),
+            pending_payout: deal.pending_payout.clone(),
         }
     }
 }
@@ -157,6 +167,9 @@ pub struct ClaimableDealView {
     /// Settlement asset for this deal. Today always
     /// [`Asset::Icrc`].
     pub asset: Asset,
+    /// The token as its ledger described it when the deal was created;
+    /// amounts are in its base units.
+    pub token: TokenSnapshot,
     /// Current lifecycle status of the deal.
     pub status: DealStatus,
     /// Whether a recipient principal has already been bound to this deal.
@@ -175,6 +188,7 @@ impl From<&Deal> for ClaimableDealView {
             id: deal.id,
             amount: deal.amount,
             asset: deal.asset.clone(),
+            token: deal.token.clone(),
             status: deal.status.clone(),
             is_recipient_bound: deal.recipient.is_some(),
             expires_at_ns: deal.expires_at_ns,
@@ -191,7 +205,7 @@ mod tests {
     use super::{ClaimableDealView, DealView};
     use crate::types::{
         asset::Asset,
-        deal::{Consent, Deal, DealFees, DealMetadata, DealStatus, Signature},
+        deal::{Consent, Deal, DealFees, DealMetadata, DealStatus, Signature, TokenSnapshot},
     };
 
     fn test_principal(id: u8) -> Principal {
@@ -205,6 +219,7 @@ mod tests {
             payer: Some(test_principal(1)),
             recipient: None,
             asset: Asset::Icrc(test_principal(99)),
+            token: TokenSnapshot::default(),
             amount: 1_000_000,
             created_at_ns: 100,
             created_by: test_principal(1),
@@ -231,6 +246,7 @@ mod tests {
             fees: DealFees::default(),
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
+            pending_payout: None,
         };
         let view = DealView::from(&deal);
         assert_eq!(view.title.as_deref(), Some("Test tip"));
@@ -252,6 +268,11 @@ mod tests {
             payer: Some(test_principal(1)),
             recipient: Some(test_principal(2)),
             asset: Asset::Icrc(test_principal(99)),
+            token: TokenSnapshot {
+                symbol: "ckUSDC".to_owned(),
+                name: "ckUSDC".to_owned(),
+                decimals: 6,
+            },
             amount: 500,
             created_at_ns: 100,
             created_by: test_principal(1),
@@ -275,9 +296,11 @@ mod tests {
             fees: DealFees::default(),
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
+            pending_payout: None,
         };
         let view = ClaimableDealView::from(&deal);
         assert!(view.is_recipient_bound);
         assert_eq!(view.amount, 500);
+        assert_eq!(view.token, deal.token);
     }
 }

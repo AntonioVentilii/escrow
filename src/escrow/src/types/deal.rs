@@ -71,6 +71,19 @@ pub struct DealMetadata {
     pub note: Option<String>,
 }
 
+/// The deal token as its ledger described it when the deal was
+/// created. A ledger can change its symbol, name, decimals and fee over
+/// its life; the snapshot keeps what the parties saw when they agreed.
+/// Amounts on the deal are always in the ledger's base units, which
+/// stay what the ledger moves whatever these values become. The
+/// create-time fee is in `DealFees::ledger_fee_at_create`.
+#[derive(CandidType, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct TokenSnapshot {
+    pub symbol: String,
+    pub name: String,
+    pub decimals: u8,
+}
+
 /// Per-deal fee snapshot taken at `create_deal` time.
 ///
 /// Every fee the canister will charge against this deal over its
@@ -110,8 +123,10 @@ pub struct DealFees {
     /// actual transfer re-queries the live fee via
     /// `ledger::fee`. Snapshotted so the audit trail can answer
     /// "what was the user shown at create time?" even if the
-    /// ledger later changes its fee. Operator absorbs any drift
-    /// between create-time and runtime fees out of `escrow_fee`.
+    /// ledger later changes its fee. If it does, each transfer
+    /// takes the live fee out of the amount it sends, so the party
+    /// receiving it absorbs the difference; `escrow_fee` is
+    /// unaffected.
     pub ledger_fee_at_create: u128,
 
     /// Anti-spam creation fee in the deal's token. Pulled from the
@@ -137,6 +152,8 @@ pub struct Deal {
     /// settlement domain without forcing a Candid-breaking field
     /// rename.
     pub asset: Asset,
+    /// The token as its ledger described it at `create_deal` time.
+    pub token: TokenSnapshot,
     pub amount: u128,
     pub created_at_ns: u64,
     pub created_by: Principal,
@@ -181,4 +198,21 @@ pub struct Deal {
     /// Recipient's settlement signature. Mirrors
     /// [`Self::payer_signature`].
     pub recipient_signature: Signature,
+    /// A settlement or refund whose first transfer landed but whose
+    /// second did not. While it is set, the deal can only finish that
+    /// same payout: a retry skips the transfer already made, and
+    /// signing or opening a dispute is refused. `None` otherwise.
+    pub pending_payout: Option<PendingPayout>,
+}
+
+/// The first half of a two-transfer payout, recorded before the
+/// second transfer so a retry can finish it without paying twice.
+#[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PendingPayout {
+    /// The status the payout ends in: `Settled`, `Refunded` or
+    /// `Aborted`.
+    pub target_status: DealStatus,
+    /// Ledger block index of the first transfer: the recipient's
+    /// payout for a settlement, the payer's refund otherwise.
+    pub first_tx: u128,
 }
