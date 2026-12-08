@@ -20,7 +20,6 @@ use crate::{
         deal::{Consent, Deal, DealFees, DealId, DealMetadata, DealStatus, Signature},
         dispute::DisputeConfig,
         ledger_types::Account,
-        state::LedgerFees,
     },
     validation,
 };
@@ -29,15 +28,18 @@ use crate::{
 // Fee snapshot + accessors
 // ---------------------------------------------------------------------------
 
-/// Returns the fees a deal on `ledger` pays, defaults and per-ledger
-/// overrides resolved. Refuses a ledger that is not in
-/// `Config.allowed_ledgers` with `UnsupportedAsset`, before the canister
-/// ever calls it. Called once per `create_deal` to build the per-deal
-/// [`DealFees`] snapshot.
-pub fn load_ledger_fees(ledger: Principal) -> Result<LedgerFees, EscrowError> {
-    CONFIG
-        .with(|c| c.borrow().ledger_fees(ledger))
-        .ok_or(EscrowError::UnsupportedAsset)
+/// Returns the ICRC ledgers a deal may settle in.
+#[must_use]
+pub fn load_allowed_ledgers() -> Vec<Principal> {
+    CONFIG.with(|c| c.borrow().allowed_ledgers.clone())
+}
+
+/// Returns `(escrow_fee, creation_fee)` in tokens for a ledger whose
+/// live transfer fee is `ledger_fee`. Called once per `create_deal` to
+/// build the per-deal [`DealFees`] snapshot.
+#[must_use]
+pub fn load_fees_for(ledger_fee: u128) -> (u128, u128) {
+    CONFIG.with(|c| c.borrow().fees_for(ledger_fee))
 }
 
 /// Computes the per-deal fee snapshot from the current configs +
@@ -127,12 +129,13 @@ pub async fn create(
     // `args.asset` ICRC variant must therefore wrap a real ICRC-1
     // canister principal.
     let token_ledger = args.asset.as_icrc()?;
-    let ledger_fees = load_ledger_fees(token_ledger)?;
+    validation::validate_allowed_ledger(&load_allowed_ledgers(), token_ledger)?;
     let ledger_fee = ledger::fee(token_ledger).await?;
+    let (escrow_fee, creation_fee) = load_fees_for(ledger_fee);
     let bound_fees = compute_deal_fees(
         args.amount,
-        ledger_fees.escrow_fee,
-        ledger_fees.creation_fee,
+        escrow_fee,
+        creation_fee,
         &dispute_cfg,
         ledger_fee,
     );
@@ -1267,40 +1270,26 @@ mod tests {
 
     // --- fee snapshot + payout math ---
 
-    use super::{compute_deal_fees, load_ledger_fees, payout_after_fees};
+    use super::{compute_deal_fees, load_fees_for, payout_after_fees};
     use crate::{
         memory::CONFIG,
-        types::{
-            dispute::DisputeConfig,
-            state::{Config, ICP_LEDGER},
-        },
+        types::{dispute::DisputeConfig, state::Config},
     };
 
     #[test]
-    fn load_ledger_fees_reads_the_configured_default() {
+    fn load_fees_for_scales_the_ledger_fee() {
         CONFIG.with(|c| {
             *c.borrow_mut() = Config {
-                dispute_config: DisputeConfig::default(),
-                escrow_fee: 123_456,
+                escrow_fee_multiplier: 3,
+                creation_fee_multiplier: 5,
                 ..Config::default()
             };
         });
-        assert_eq!(
-            load_ledger_fees(ICP_LEDGER).map(|f| f.escrow_fee),
-            Ok(123_456)
-        );
+        assert_eq!(load_fees_for(10), (30, 50));
         // Reset to default to avoid cross-test pollution.
         CONFIG.with(|c| {
             *c.borrow_mut() = Config::default();
         });
-    }
-
-    #[test]
-    fn load_ledger_fees_refuses_an_unlisted_ledger() {
-        assert_eq!(
-            load_ledger_fees(test_principal(99)),
-            Err(EscrowError::UnsupportedAsset)
-        );
     }
 
     #[test]

@@ -67,3 +67,10 @@ pub struct AdminTreasuryWithdrawArgs {
     /// `> ledger_fee` (the ledger burns one fee per transfer).
     pub amount: u128,
 }
+
+/// Arguments for `admin_add_allowed_ledger` and
+/// `admin_remove_allowed_ledger`: the ICRC ledger's canister id.
+#[derive(CandidType, Deserialize, Clone, Debug)]
+pub struct AdminAllowedLedgerArgs {
+    pub ledger: Principal,
+}

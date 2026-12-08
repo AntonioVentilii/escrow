@@ -29,10 +29,7 @@ use escrow::{
         deals::{errors::EscrowError, params::CreateDealArgs, results::CreateDealResult},
         disputes::{params::OpenDisputeArgs, results::OpenDisputeResult},
     },
-    types::{
-        asset::Asset,
-        state::{AllowedLedger, Config},
-    },
+    types::{asset::Asset, state::Config},
 };
 use pocket_ic::PocketIc;
 
@@ -148,9 +145,7 @@ fn create_deal_hard_fails_when_ledger_unreachable() {
         .with_controllers(vec![admin])
         .deploy_to(&pic);
     let mut config: Config = escrow.query(admin, "config", ()).expect("config query");
-    config
-        .allowed_ledgers
-        .push(AllowedLedger::with_default_fees(ledger()));
+    config.allowed_ledgers.push(ledger());
     let updated: UpdateConfigResult = escrow
         .update(admin, "update_config", (config,))
         .expect("update_config call");

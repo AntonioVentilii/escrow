@@ -24,10 +24,7 @@ use candid::{
     decode_one, encode_args, encode_one, utils::ArgumentEncoder, CandidType, Deserialize, Int, Nat,
     Principal,
 };
-use escrow::{
-    api::admin::results::UpdateConfigResult,
-    types::state::{AllowedLedger, Config},
-};
+use escrow::api::admin::{params::AdminAllowedLedgerArgs, results::UpdateConfigResult};
 use pocket_ic::PocketIc;
 
 use super::pic_canister::{PicCanister, PicCanisterTrait};
@@ -298,35 +295,22 @@ impl IcrcLedger {
         self.canister_id
     }
 
-    /// Adds this ledger to the escrow's `allowed_ledgers` with the
-    /// default fees, as the controller would for a real ledger:
-    /// `create_deal` refuses any ledger that is not listed.
+    /// Adds this ledger to the escrow's accepted ledgers through the
+    /// controller endpoint: `create_deal` refuses any ledger that is
+    /// not listed.
     pub fn allow_in(&self, escrow: &PicCanister, controller: Principal) {
-        self.allow_in_with_fees(escrow, controller, None);
-    }
-
-    /// Adds this ledger to the escrow's `allowed_ledgers`; with
-    /// `Some(fee)` the ledger has its own escrow and creation fee.
-    pub fn allow_in_with_fees(
-        &self,
-        escrow: &PicCanister,
-        controller: Principal,
-        fee: Option<u128>,
-    ) {
-        let entry = match fee {
-            Some(fee) => AllowedLedger::with_fees(self.canister_id, fee),
-            None => AllowedLedger::with_default_fees(self.canister_id),
-        };
-        let mut config: Config = escrow
-            .query(controller, "config", ())
-            .expect("config query");
-        config.allowed_ledgers.push(entry);
         let result: UpdateConfigResult = escrow
-            .update(controller, "update_config", (config,))
-            .expect("update_config call");
+            .update(
+                controller,
+                "admin_add_allowed_ledger",
+                (AdminAllowedLedgerArgs {
+                    ledger: self.canister_id,
+                },),
+            )
+            .expect("admin_add_allowed_ledger call");
         assert!(
             matches!(result, UpdateConfigResult::Ok),
-            "update_config: {result:?}"
+            "admin_add_allowed_ledger: {result:?}"
         );
     }
 
@@ -430,6 +414,13 @@ impl IcrcLedgerBuilder {
     /// balances atomically during init — no `mint` calls needed.
     pub fn with_initial_balance(mut self, owner: Principal, amount: u128) -> Self {
         self.initial_balances.push((owner, amount));
+        self
+    }
+
+    /// Sets the ledger's transfer fee, to stand in for tokens whose
+    /// units differ from ICP's.
+    pub fn with_transfer_fee(mut self, fee: u128) -> Self {
+        self.transfer_fee = fee;
         self
     }
 

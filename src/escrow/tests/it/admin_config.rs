@@ -6,12 +6,15 @@ use std::sync::Arc;
 use candid::Principal;
 use escrow::{
     api::{
-        admin::results::{FeesView, UpdateConfigResult},
+        admin::{
+            params::AdminAllowedLedgerArgs,
+            results::{FeesView, UpdateConfigResult},
+        },
         deals::errors::EscrowError,
     },
     types::{
         dispute::{DisputeConfig, PANEL_SIZE_CEILING},
-        state::{AllowedLedger, Config, CKBTC_LEDGER, TESTICP_LEDGER},
+        state::{Config, DEFAULT_LEDGERS},
     },
 };
 use pocket_ic::PocketIc;
@@ -251,8 +254,14 @@ fn get_fees_returns_default_schedule_for_any_caller() {
     let default_cfg = Config::default();
     let stranger = Principal::from_slice(&[99]);
     let fees = read_fees(&escrow, stranger);
-    assert_eq!(fees.escrow_fee, default_cfg.escrow_fee);
-    assert_eq!(fees.creation_fee, default_cfg.creation_fee);
+    assert_eq!(
+        fees.escrow_fee_multiplier,
+        default_cfg.escrow_fee_multiplier
+    );
+    assert_eq!(
+        fees.creation_fee_multiplier,
+        default_cfg.creation_fee_multiplier
+    );
     assert_eq!(
         fees.arbitration_fee_bps,
         default_cfg.dispute_config.arbitration_fee_bps
@@ -272,16 +281,22 @@ fn get_fees_is_callable_by_anonymous() {
     let (_pic, escrow) = setup();
     let fees = read_fees(&escrow, Principal::anonymous());
     let default_cfg = Config::default();
-    assert_eq!(fees.escrow_fee, default_cfg.escrow_fee);
-    assert_eq!(fees.creation_fee, default_cfg.creation_fee);
+    assert_eq!(
+        fees.escrow_fee_multiplier,
+        default_cfg.escrow_fee_multiplier
+    );
+    assert_eq!(
+        fees.creation_fee_multiplier,
+        default_cfg.creation_fee_multiplier
+    );
 }
 
 #[test]
 fn get_fees_reflects_update_config_changes() {
     let (_pic, escrow) = setup();
     let new_cfg = Config {
-        escrow_fee: 12_345,
-        creation_fee: 67_890,
+        escrow_fee_multiplier: 3,
+        creation_fee_multiplier: 5,
         dispute_config: DisputeConfig {
             arbitration_fee_bps: 750,
             arbitration_min_fee: 111_222,
@@ -295,8 +310,11 @@ fn get_fees_reflects_update_config_changes() {
         UpdateConfigResult::Err(e) => panic!("expected Ok, got {e:?}"),
     }
     let fees = read_fees(&escrow, admin());
-    assert_eq!(fees.escrow_fee, new_cfg.escrow_fee);
-    assert_eq!(fees.creation_fee, new_cfg.creation_fee);
+    assert_eq!(fees.escrow_fee_multiplier, new_cfg.escrow_fee_multiplier);
+    assert_eq!(
+        fees.creation_fee_multiplier,
+        new_cfg.creation_fee_multiplier
+    );
     assert_eq!(
         fees.arbitration_fee_bps,
         new_cfg.dispute_config.arbitration_fee_bps
@@ -311,35 +329,90 @@ fn get_fees_reflects_update_config_changes() {
     );
 }
 
-fn read_ledger_fees(escrow: &PicCanister, ledger: Principal) -> Option<FeesView> {
+fn list_allowed_ledgers(escrow: &PicCanister) -> Vec<Principal> {
     escrow
-        .query(Principal::anonymous(), "get_ledger_fees", (ledger,))
-        .expect("get_ledger_fees query failed")
+        .query(Principal::anonymous(), "list_allowed_ledgers", ())
+        .expect("list_allowed_ledgers query failed")
+}
+
+fn change_ledger(
+    escrow: &PicCanister,
+    caller: Principal,
+    method: &str,
+    ledger: Principal,
+) -> UpdateConfigResult {
+    escrow
+        .update(caller, method, (AdminAllowedLedgerArgs { ledger },))
+        .expect("allowed ledger call failed")
 }
 
 #[test]
-fn get_ledger_fees_quotes_each_ledger_in_its_own_units() {
+fn list_allowed_ledgers_returns_the_default_ledgers_to_anyone() {
     let (_pic, escrow) = setup();
-    let defaults = read_fees(&escrow, Principal::anonymous());
+    let ids: Vec<Principal> = DEFAULT_LEDGERS
+        .iter()
+        .map(|known| Principal::from_text(known.canister_id).expect("valid id"))
+        .collect();
+    assert_eq!(list_allowed_ledgers(&escrow), ids);
+}
 
-    let testicp = read_ledger_fees(&escrow, TESTICP_LEDGER).expect("TESTICP is accepted");
-    assert_eq!(testicp.escrow_fee, defaults.escrow_fee);
-    assert_eq!(testicp.creation_fee, defaults.creation_fee);
+#[test]
+fn controller_adds_and_removes_a_ledger_idempotently() {
+    let (_pic, escrow) = setup();
+    let ledger = Principal::from_slice(&[77]);
 
-    let ckbtc = read_ledger_fees(&escrow, CKBTC_LEDGER).expect("ckBTC is accepted");
-    assert_eq!(ckbtc.escrow_fee, 20);
-    assert_eq!(ckbtc.creation_fee, 20);
-    assert_eq!(ckbtc.arbitration_fee_bps, defaults.arbitration_fee_bps);
+    for _ in 0..2 {
+        let added = change_ledger(&escrow, admin(), "admin_add_allowed_ledger", ledger);
+        assert!(matches!(added, UpdateConfigResult::Ok), "{added:?}");
+    }
+    let listed = list_allowed_ledgers(&escrow);
+    assert_eq!(listed.iter().filter(|l| **l == ledger).count(), 1);
 
-    assert!(read_ledger_fees(&escrow, Principal::from_slice(&[99])).is_none());
+    for _ in 0..2 {
+        let removed = change_ledger(&escrow, admin(), "admin_remove_allowed_ledger", ledger);
+        assert!(matches!(removed, UpdateConfigResult::Ok), "{removed:?}");
+    }
+    assert!(!list_allowed_ledgers(&escrow).contains(&ledger));
+}
+
+#[test]
+fn only_a_controller_changes_the_allowed_ledgers() {
+    let (_pic, escrow) = setup();
+    let stranger = Principal::from_slice(&[99]);
+    let result: Result<UpdateConfigResult, _> = escrow.update(
+        stranger,
+        "admin_add_allowed_ledger",
+        (AdminAllowedLedgerArgs {
+            ledger: Principal::from_slice(&[77]),
+        },),
+    );
+    assert!(result.is_err(), "the guard must reject: {result:?}");
+}
+
+#[test]
+fn add_allowed_ledger_refuses_the_anonymous_principal() {
+    let (_pic, escrow) = setup();
+    let result = change_ledger(
+        &escrow,
+        admin(),
+        "admin_add_allowed_ledger",
+        Principal::anonymous(),
+    );
+    assert!(
+        matches!(
+            result,
+            UpdateConfigResult::Err(EscrowError::ValidationError(_))
+        ),
+        "{result:?}"
+    );
 }
 
 #[test]
 fn update_config_rejects_a_ledger_listed_twice() {
     let (_pic, escrow) = setup();
     let mut cfg = Config::default();
-    cfg.allowed_ledgers
-        .push(AllowedLedger::with_fees(CKBTC_LEDGER, 1));
+    let first = cfg.allowed_ledgers[0];
+    cfg.allowed_ledgers.push(first);
     match try_update_config(&escrow, cfg) {
         UpdateConfigResult::Err(EscrowError::ValidationError(msg)) => {
             assert!(msg.contains("listed twice"), "msg: {msg}");

@@ -11,12 +11,15 @@ use std::sync::Arc;
 
 use candid::Principal;
 use escrow::{
-    api::deals::{
-        errors::EscrowError,
-        params::{AcceptDealArgs, CreateDealArgs, ReclaimDealArgs},
-        results::{
-            AcceptDealResult, CreateDealResult, DealView, GetDealResult, ProcessExpiredDealsResult,
-            ReclaimDealResult,
+    api::{
+        admin::results::FeesView,
+        deals::{
+            errors::EscrowError,
+            params::{AcceptDealArgs, CreateDealArgs, ReclaimDealArgs},
+            results::{
+                AcceptDealResult, CreateDealResult, DealView, GetDealResult,
+                ProcessExpiredDealsResult, ReclaimDealResult,
+            },
         },
     },
     types::{asset::Asset, deal::DealStatus},
@@ -330,19 +333,30 @@ fn create_deal_refuses_a_ledger_that_is_not_allowed() {
 }
 
 #[test]
-fn a_tip_pays_the_fees_of_its_own_ledger() {
+fn a_tip_pays_fees_in_the_units_of_its_own_ledger() {
+    // A ckETH-like token: 18 decimals and a transfer fee of
+    // 2_000_000_000_000 base units. Nothing about it is configured: the
+    // fees follow from the fee the ledger itself reports.
+    let ledger_fee: u128 = 2_000_000_000_000;
+    let amount: u128 = 1_000_000_000_000_000_000;
     let pic = Arc::new(PocketIc::new());
     let escrow = PicCanisterBuilder::new("escrow")
         .with_controllers(vec![admin()])
         .deploy_to(&pic);
     let ledger = IcrcLedgerBuilder::new()
-        .with_initial_balance(payer(), 1_000_000_000_000)
+        .with_transfer_fee(ledger_fee)
+        .with_initial_balance(payer(), 10 * amount)
         .deploy_to(&pic);
-    let own_fee = 7_000;
-    ledger.allow_in_with_fees(&escrow, admin(), Some(own_fee));
+    ledger.allow_in(&escrow, admin());
 
-    let tip = create_tip(&pic, &escrow, &ledger);
-    assert_eq!(tip.fees.escrow_fee, own_fee);
+    let tip = create_tip_of(&pic, &escrow, &ledger, amount);
+    let fees: FeesView = escrow
+        .query(payer(), "get_fees", ())
+        .expect("get_fees call");
+    assert_eq!(
+        tip.fees.escrow_fee,
+        ledger_fee * u128::from(fees.escrow_fee_multiplier)
+    );
 
     let result = claim(&escrow, &tip);
     assert!(
@@ -351,6 +365,6 @@ fn a_tip_pays_the_fees_of_its_own_ledger() {
     );
     assert_eq!(
         ledger.balance_of_owner(claimer()),
-        AMOUNT - own_fee - ledger.fee
+        amount - tip.fees.escrow_fee - ledger_fee
     );
 }

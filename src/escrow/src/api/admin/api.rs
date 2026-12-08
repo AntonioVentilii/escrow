@@ -4,8 +4,8 @@ use ic_cdk_macros::{query, update};
 
 use super::{
     params::{
-        AdminRegisterArbitratorArgs, AdminSetArbitratorStatusArgs, AdminTreasuryBalanceArgs,
-        AdminTreasuryWithdrawArgs,
+        AdminAllowedLedgerArgs, AdminRegisterArbitratorArgs, AdminSetArbitratorStatusArgs,
+        AdminTreasuryBalanceArgs, AdminTreasuryWithdrawArgs,
     },
     results::{
         AdminRegisterArbitratorResult, AdminSetArbitratorStatusResult, AdminTreasuryBalanceResult,
@@ -38,22 +38,22 @@ pub fn config() -> Config {
 /// `services::deals::compute_deal_fees` — because `update_config`
 /// never retroactively alters in-flight deals.
 ///
-/// These are the default fees. A ledger with fees of its own (for
-/// example ckBTC, whose base unit is a satoshi) is quoted by
-/// [`get_ledger_fees`].
+/// The escrow and creation fees are multiples of the deal ledger's own
+/// transfer fee: a client reads `icrc1_fee` from the ledger and
+/// multiplies, so the quote is right in every token's units.
 #[query]
 #[must_use]
 pub fn get_fees() -> FeesView {
     CONFIG.with(|c| FeesView::from(&*c.borrow()))
 }
 
-/// Returns the fees a deal on `ledger` pays, with that ledger's own
-/// fees where it has them, or `None` if `create_deal` does not accept
-/// the ledger. Public, like [`get_fees`].
+/// Returns the ICRC ledgers `create_deal` accepts, as canister ids.
+/// Public, like [`get_fees`]: a client reads each token's symbol,
+/// decimals and fee from the ledger itself.
 #[query]
 #[must_use]
-pub fn get_ledger_fees(ledger: Principal) -> Option<FeesView> {
-    CONFIG.with(|c| FeesView::for_ledger(&c.borrow(), ledger))
+pub fn list_allowed_ledgers() -> Vec<Principal> {
+    services::deals::load_allowed_ledgers()
 }
 
 /// Updates the global configuration for the Escrow canister.
@@ -74,6 +74,30 @@ pub fn update_config(config: Config) -> UpdateConfigResult {
     CONFIG.with(|c| {
         *c.borrow_mut() = config;
     });
+    UpdateConfigResult::Ok
+}
+
+/// Adds an ICRC ledger to the ones `create_deal` accepts. Idempotent.
+///
+/// This method is gated to canister controllers.
+#[update(guard = "caller_is_controller")]
+#[must_use]
+pub fn admin_add_allowed_ledger(
+    AdminAllowedLedgerArgs { ledger }: AdminAllowedLedgerArgs,
+) -> UpdateConfigResult {
+    services::admin::add_allowed_ledger(ledger).into()
+}
+
+/// Removes an ICRC ledger from the ones `create_deal` accepts.
+/// Idempotent; deals already on that ledger are unaffected.
+///
+/// This method is gated to canister controllers.
+#[update(guard = "caller_is_controller")]
+#[must_use]
+pub fn admin_remove_allowed_ledger(
+    AdminAllowedLedgerArgs { ledger }: AdminAllowedLedgerArgs,
+) -> UpdateConfigResult {
+    services::admin::remove_allowed_ledger(ledger);
     UpdateConfigResult::Ok
 }
 

@@ -7,14 +7,43 @@
 //! never auto-drains it. Only the controller — via
 //! `admin_treasury_withdraw` — can move funds out.
 
+use candid::Principal;
 use ic_cdk::api::canister_self;
 
 use crate::{
     api::deals::errors::EscrowError,
     ledger,
+    memory::CONFIG,
     subaccounts::treasury_subaccount,
     types::{asset::Asset, ledger_types::Account},
 };
+
+/// Adds `ledger` to the ICRC ledgers a deal may settle in. Idempotent.
+///
+/// Only the canister id is stored: the token's symbol, decimals and
+/// fee are read from the ledger when needed, so a new token needs no
+/// release. Refuses the anonymous principal, which no ledger can be.
+pub fn add_allowed_ledger(ledger: Principal) -> Result<(), EscrowError> {
+    if ledger == Principal::anonymous() {
+        return Err(EscrowError::ValidationError(
+            "the anonymous principal is not a ledger".to_owned(),
+        ));
+    }
+    CONFIG.with(|c| {
+        let mut config = c.borrow_mut();
+        if !config.allowed_ledgers.contains(&ledger) {
+            config.allowed_ledgers.push(ledger);
+        }
+    });
+    Ok(())
+}
+
+/// Removes `ledger` from the ICRC ledgers a deal may settle in.
+/// Idempotent. Deals already on that ledger are unaffected: they settle
+/// and refund on the ledger they were created on.
+pub fn remove_allowed_ledger(ledger: Principal) {
+    CONFIG.with(|c| c.borrow_mut().allowed_ledgers.retain(|l| *l != ledger));
+}
 
 /// Returns the canister-owned treasury subaccount as an
 /// [`Account`]. Same shape every caller needs (`balance_of` /
