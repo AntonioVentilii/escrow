@@ -139,6 +139,24 @@ When you write a new state-changing flow, add an integration test
 that calls it **twice** and asserts the second call is a no-op (same
 status, same `_at_ns` fields).
 
+### Payouts made of several transfers
+
+Ledger transfers are not atomic with each other. A payout that needs
+more than one transfer records each one on the record as soon as it
+lands, and a retry skips what is already recorded:
+
+- Deal settlement and refund (`execute_accept` / `execute_refund`)
+  store the first transfer in `Deal.pending_payout` before the second
+  one runs. While it is set the deal can only finish that payout:
+  `finish_pending_payout` runs first in `accept_deal`, `reclaim_deal`
+  and the expiry sweep, and `validate_no_pending_payout` refuses
+  signing and opening a dispute.
+- Dispute payouts mark each panel member with `paid_at_ns`.
+
+Test the stop between two transfers with the ledger on a second
+subnet (`IcrcLedgerBuilder::on_subnet`): on one subnet both transfers
+finish in the same round and the ledger cannot be stopped in between.
+
 ## Settlement asset abstraction (`types/asset.rs`)
 
 Every deal records its settlement currency as an `Asset` enum, **not**
