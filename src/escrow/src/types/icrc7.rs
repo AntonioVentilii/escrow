@@ -275,7 +275,7 @@ mod tests {
     };
     use crate::types::{
         asset::Asset,
-        deal::{Consent, Deal, DealFees, DealMetadata, DealStatus, Signature},
+        deal::{Consent, Deal, DealFees, DealMetadata, DealStatus, Signature, TokenSnapshot},
         ledger_types::Account,
     };
 
@@ -293,6 +293,7 @@ mod tests {
             payer,
             recipient,
             asset: Asset::Icrc(test_principal(99)),
+            token: TokenSnapshot::default(),
             amount: 1000,
             created_at_ns: 100,
             created_by: payer.unwrap_or(test_principal(1)),

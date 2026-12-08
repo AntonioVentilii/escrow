@@ -1377,7 +1377,7 @@ mod tests {
         types::{
             arbitrator::{ArbitratorProfile, ArbitratorStatus},
             asset::Asset,
-            deal::{Consent, Deal, DealFees, DealStatus, Signature},
+            deal::{Consent, Deal, DealFees, DealStatus, Signature, TokenSnapshot},
             dispute::{Dispute, DisputeConfig, DisputePhase, PanelMember},
         },
     };
@@ -1407,6 +1407,7 @@ mod tests {
             payer: Some(payer),
             recipient: Some(recipient),
             asset: Asset::Icrc(principal(99)),
+            token: TokenSnapshot::default(),
             amount: 1_000_000,
             created_at_ns: 100,
             created_by: payer,
