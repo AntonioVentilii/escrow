@@ -402,7 +402,7 @@ type DealView = record {
 // standard ICRC bps convention (`10_000` = 100%).
 type DisputeConfig = record {
 	// Upper bound on the panel sizes a deal creator may request.
-	// Must be odd and `>= min_panel_size`. Bounds the cost (each
+	// Must be odd, `>= min_panel_size` and `<= PANEL_SIZE_CEILING`. Bounds the cost (each
 	// extra arbitrator adds an ICRC-1 ledger fee at finalize) and
 	// the latency to fill the panel from the eligible pool.
 	max_panel_size : nat32;

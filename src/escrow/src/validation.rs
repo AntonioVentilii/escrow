@@ -5,7 +5,7 @@ use crate::{
     memory,
     types::{
         deal::{Consent, Deal, DealFees, DealStatus, Signature},
-        dispute::{Dispute, DisputeConfig},
+        dispute::{Dispute, DisputeConfig, PANEL_SIZE_CEILING},
         state::Config,
     },
 };
@@ -109,7 +109,9 @@ fn reject_at_or_below_floor(amount: u128, floor: u128) -> Result<(), EscrowError
 pub const MAX_EVIDENCE_NOTE_LEN: u32 = 4096;
 /// Max byte length of an evidence artefact URL.
 pub const MAX_EVIDENCE_URL_LEN: u32 = 2048;
-/// Max pieces of evidence one principal may submit on one dispute.
+/// Max pieces of evidence one principal may submit on one dispute. With
+/// at most `PANEL_SIZE_CEILING` arbitrators plus the two parties, each
+/// piece at its size limits, a dispute's evidence stays near 1 MB.
 pub const MAX_EVIDENCE_PER_SUBMITTER: u32 = 10;
 /// SHA-256 length in bytes — invariant for evidence artefact hashes.
 pub const SHA256_LEN: usize = 32;
@@ -168,6 +170,12 @@ pub fn validate_dispute_config(cfg: &DisputeConfig) -> Result<(), EscrowError> {
     if cfg.max_panel_size.is_multiple_of(2) {
         return Err(EscrowError::ValidationError(format!(
             "max_panel_size must be odd, got {}",
+            cfg.max_panel_size,
+        )));
+    }
+    if cfg.max_panel_size > PANEL_SIZE_CEILING {
+        return Err(EscrowError::ValidationError(format!(
+            "max_panel_size must be <= {PANEL_SIZE_CEILING}, got {}",
             cfg.max_panel_size,
         )));
     }
@@ -1301,7 +1309,7 @@ mod tests {
     // --- validate_dispute_config ---
 
     use super::{validate_dispute_config, MAX_DISPUTE_WINDOW_NS};
-    use crate::types::dispute::DisputeConfig;
+    use crate::types::dispute::{DisputeConfig, PANEL_SIZE_CEILING};
 
     fn validation_err_msg(cfg: &DisputeConfig) -> String {
         match validate_dispute_config(cfg).unwrap_err() {
@@ -1346,7 +1354,7 @@ mod tests {
         // For each test value, bump max_panel_size so the
         // panel_size <= max_panel_size invariant doesn't reject the
         // higher cases. The Q6 revisit added the bounds-check.
-        for size in [3_u32, 5, 7, 9, 99] {
+        for size in [3_u32, 5, 7, 9, PANEL_SIZE_CEILING] {
             let cfg = DisputeConfig {
                 panel_size: size,
                 min_panel_size: 3,
@@ -1474,6 +1482,19 @@ mod tests {
         assert!(
             msg.contains("max_panel_size") && msg.contains("min_panel_size"),
             "msg={msg}",
+        );
+    }
+
+    #[test]
+    fn dispute_config_rejects_max_panel_size_above_the_ceiling() {
+        let cfg = DisputeConfig {
+            max_panel_size: PANEL_SIZE_CEILING + 2,
+            ..DisputeConfig::default()
+        };
+        let msg = validation_err_msg(&cfg);
+        assert!(
+            msg.contains("max_panel_size") && msg.contains(&PANEL_SIZE_CEILING.to_string()),
+            "msg={msg}"
         );
     }
 
