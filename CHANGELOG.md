@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.0.9](https://github.com/AntonioVentilii/escrow/compare/v0.0.8...v0.0.9) (2026-12-08)
+
+
+### Features
+
+* **deals:** fees per accepted ledger, with ckBTC, ckETH and ckUSDC ([#82](https://github.com/AntonioVentilii/escrow/issues/82)) ([8ca3538](https://github.com/AntonioVentilii/escrow/commit/8ca3538ebb1c6ed4a1c92ce9390886fd7e7d26ac))
+* **deals:** snapshot the token's symbol, name and decimals on each deal ([#103](https://github.com/AntonioVentilii/escrow/issues/103)) ([412c3ab](https://github.com/AntonioVentilii/escrow/commit/412c3ab182dd4b3e722ec02009d580a9999bf604))
+* **disputes:** cap evidence per submitter with TooMuchEvidence ([#79](https://github.com/AntonioVentilii/escrow/issues/79)) ([84e7875](https://github.com/AntonioVentilii/escrow/commit/84e7875662e5c70554cad6ff8dcaf6de7fecb7bc))
+
+
+### Bug Fixes
+
+* **deals:** accept deals only on listed ledgers ([#80](https://github.com/AntonioVentilii/escrow/issues/80)) ([ca9f0e1](https://github.com/AntonioVentilii/escrow/commit/ca9f0e14c245970e70c01a8fbc9fed9b21bbf265))
+* **deals:** finish a payout that stopped between its two transfers ([#95](https://github.com/AntonioVentilii/escrow/issues/95)) ([7427324](https://github.com/AntonioVentilii/escrow/commit/7427324390fec75d6d57ed338bb6959f961fa50f))
+* **deals:** release the per-deal lock on drop, so a trap cannot leave it held ([#94](https://github.com/AntonioVentilii/escrow/issues/94)) ([de5d57c](https://github.com/AntonioVentilii/escrow/commit/de5d57cb6341951debbb4f7412180cecb419e900))
+* **deals:** store no deal when the creator's deposit fails ([#76](https://github.com/AntonioVentilii/escrow/issues/76)) ([0ec013c](https://github.com/AntonioVentilii/escrow/commit/0ec013cbc63e947d009e3869a7d0f8ad3929bb65))
+* **disputes:** score arbitrators only once the dispute is paid out ([#78](https://github.com/AntonioVentilii/escrow/issues/78)) ([5fa0734](https://github.com/AntonioVentilii/escrow/commit/5fa0734e0dfceafc7489781e7eccb0685e42b825))
+* **housekeeping:** take sweep batches in turn and cap process_expired_deals ([#77](https://github.com/AntonioVentilii/escrow/issues/77)) ([2675d84](https://github.com/AntonioVentilii/escrow/commit/2675d848125a796f5b4255077c7f95c221d7de06))
+
+
+### Code Refactoring
+
+* **deals:** return the locked call directly, with no result variable ([#96](https://github.com/AntonioVentilii/escrow/issues/96)) ([26ac747](https://github.com/AntonioVentilii/escrow/commit/26ac747f2e480c6c53c520ca290407227ccb0454))
+* **ledger:** convert candid Nat with try_from instead of hand-rolled parsing ([#97](https://github.com/AntonioVentilii/escrow/issues/97)) ([7dee6b6](https://github.com/AntonioVentilii/escrow/commit/7dee6b6c64056d77f895c93782508cb0a0038a21))
+
+
+### Documentation
+
+* name with_deal as the storage accessor, with_deals_mut does not exist ([#98](https://github.com/AntonioVentilii/escrow/issues/98)) ([94bcd00](https://github.com/AntonioVentilii/escrow/commit/94bcd00f3fdf3545eb0e8228b91ce2ead39ccf0c))
+
+
+### Tests
+
+* integration` (89 passed) green locally. ([5fa0734](https://github.com/AntonioVentilii/escrow/commit/5fa0734e0dfceafc7489781e7eccb0685e42b825))
+* integration` (90 passed) green locally. ([84e7875](https://github.com/AntonioVentilii/escrow/commit/84e7875662e5c70554cad6ff8dcaf6de7fecb7bc))
+* integration` (90 passed) green locally. ([0ec013c](https://github.com/AntonioVentilii/escrow/commit/0ec013cbc63e947d009e3869a7d0f8ad3929bb65))
+* integration` (93 passed) and `scripts/demo.sh` green locally. ([8ca3538](https://github.com/AntonioVentilii/escrow/commit/8ca3538ebb1c6ed4a1c92ce9390886fd7e7d26ac))
+
 ## [0.0.8](https://github.com/AntonioVentilii/escrow/compare/v0.0.7...v0.0.8) (2026-12-07)
 
 

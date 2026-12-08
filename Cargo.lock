@@ -354,7 +354,7 @@ dependencies = [
 
 [[package]]
 name = "escrow"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "candid",
  "ic-cdk",
