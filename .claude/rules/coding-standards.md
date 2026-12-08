@@ -93,7 +93,7 @@ asserts the second call is a no-op.
 
 - Never reach into `STATE` directly from a service / api / validation
   function. Use `memory::get_deal`, `memory::with_deal`,
-  `memory::with_deals`, `memory::with_deals_mut`.
+  `memory::with_deals`.
 - The atomic ID allocator is `memory::insert_new_deal(build)` — the
   **only** public way to create a deal.
 

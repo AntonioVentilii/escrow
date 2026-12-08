@@ -90,7 +90,7 @@ rest are on you.
 
 | Thing                | Style             | Example                                 |
 | -------------------- | ----------------- | --------------------------------------- |
-| Public function      | `snake_case`      | `validate_can_accept`, `with_deals_mut` |
+| Public function      | `snake_case`      | `validate_can_accept`, `with_deal`      |
 | Type / enum / struct | `PascalCase`      | `Deal`, `DealStatus`, `EscrowError`     |
 | Enum variant         | `PascalCase`      | `Funded`, `RecipientMismatch`           |
 | Module               | `snake_case`      | `deals`, `subaccounts`                  |

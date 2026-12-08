@@ -25,7 +25,7 @@ pub async fn accept_deal(
     let deal = memory::get_deal(args.deal_id).ok_or(EscrowError::NotFound)?;
     validation::validate_can_accept(&deal, caller, &args.claim_code)?;
 
-    // …mutate via memory::with_deals_mut, then issue the ledger call.
+    // …mutate via memory::with_deal, then issue the ledger call.
 }
 
 // 3. validation.rs — gates the state-machine transition.
@@ -54,7 +54,7 @@ pub async fn transfer(/* … */) -> Result<u128, EscrowError> { … }
   unit-testable.
 - Validators are **pure** (no I/O, no `ic_cdk::api::*`). They take
   borrowed input and return `Result<bool, EscrowError>`.
-- Storage mutations only via `memory::with_deals_mut`. Never reach
+- Storage mutations only via `memory::with_deal`. Never reach
   into the thread-local `STATE` from anywhere else.
 
 ## Errors
@@ -99,7 +99,6 @@ Every read/write goes through one of these:
 | `get_deal(id) -> Option<Deal>` | Cheap clone-out for reads.                                                          |
 | `with_deal(id, f)`             | Run `f(&mut Deal)` in-place. Returns `Option<R>` (None if the deal doesn't exist).  |
 | `with_deals(f)`                | Read-only iteration over all deals.                                                 |
-| `with_deals_mut(f)`            | Mutable iteration (rare; expiry-sweep uses it).                                     |
 | `remove_deal(id)`              | Only for `create` undoing its own insert when the ledger refuses the first deposit. |
 
 **Always update `updated_at_ns` and `updated_by` when mutating a
