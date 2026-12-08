@@ -90,6 +90,13 @@ pub enum EscrowError {
     /// `artefact_sha256` use `ValidationError` instead — those are
     /// shape checks ("must be exactly 32 bytes"), not size checks.
     EvidenceTooLarge { max: u32 },
+    /// `submit_evidence` was called by a principal that has already
+    /// submitted `max` pieces of evidence on this dispute
+    /// (`MAX_EVIDENCE_PER_SUBMITTER`). The cap is per submitter, so one
+    /// party cannot use up the room of the other, and it keeps the
+    /// dispute record well under the 2 MB reply limit even with the
+    /// largest panel.
+    TooMuchEvidence { max: u32 },
     /// `open_dispute` was called on a deal whose `amount` cannot cover
     /// the configured arbitration fee plus the per-arbitrator ICRC-1
     /// ledger fees. Tiny deals are not disputable.
@@ -106,16 +113,18 @@ pub enum EscrowError {
     /// their `DC/2` dispute reserve, OR the ledger
     /// `icrc2_transfer_from` failed (insufficient funds /
     /// insufficient allowance). Returned by `consent_deal` for a
-    /// bound-receiver deal and by `create_deal` when the receiver
-    /// is the creator (3b). The deal stays `Created` so the caller
-    /// can retry after approving.
+    /// bound-receiver deal and by `create_deal` for a bound deal.
+    /// After `consent_deal` the deal stays `Created` so the caller
+    /// can retry after approving; after `create_deal` no deal is
+    /// stored, since no money moved.
     DisputeReserveRequired,
     /// The creator has not approved the escrow canister to pull
     /// the per-deal `creation_fee`, OR the ledger
     /// `icrc2_transfer_from` failed at create time. Returned by
     /// `create_deal` for any bound deal (recipient is `Some`). The
-    /// half-formed deal is rolled forward to `Cancelled` so it
-    /// doesn't sit as a stuck `Created` record. Tip flows
+    /// deposit already pulled is refunded and the half-formed deal is
+    /// rolled forward to `Cancelled` so it doesn't sit as a stuck
+    /// `Created` record (or removed, if nothing was pulled). Tip flows
     /// (`recipient = None`) skip the `creation_fee` entirely and
     /// never emit this variant.
     CreationFeeRequired,

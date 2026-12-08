@@ -10,7 +10,7 @@ use escrow::{
         deals::errors::EscrowError,
     },
     types::{
-        dispute::DisputeConfig,
+        dispute::{DisputeConfig, PANEL_SIZE_CEILING},
         state::{AllowedLedger, Config, CKBTC_LEDGER, TESTICP_LEDGER},
     },
 };
@@ -166,6 +166,24 @@ fn update_config_does_not_persist_invalid_config() {
     // Baseline must still be there.
     let after = read_config(&escrow);
     assert_eq!(after.dispute_config.panel_size, 3);
+}
+
+#[test]
+fn update_config_rejects_max_panel_above_the_ceiling() {
+    let (_pic, escrow) = setup();
+    let cfg = Config {
+        dispute_config: DisputeConfig {
+            max_panel_size: PANEL_SIZE_CEILING + 2,
+            ..DisputeConfig::default()
+        },
+        ..Config::default()
+    };
+    match try_update_config(&escrow, cfg) {
+        UpdateConfigResult::Err(EscrowError::ValidationError(msg)) => {
+            assert!(msg.contains("max_panel_size"), "msg: {msg}");
+        }
+        other => panic!("wrong response: {other:?}"),
+    }
 }
 
 #[test]

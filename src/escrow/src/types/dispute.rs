@@ -136,6 +136,12 @@ pub struct Dispute {
     pub unused_reserve_refund_tx: Option<u128>,
 }
 
+/// Largest `max_panel_size` the controller may configure. The evidence
+/// cap per submitter (`validation::MAX_EVIDENCE_PER_SUBMITTER`) keeps a
+/// dispute record under the reply size limit only while the number of
+/// possible submitters (the panel plus the two parties) stays bounded.
+pub const PANEL_SIZE_CEILING: u32 = 11;
+
 /// Admin-tunable dispute configuration. Lives nested in [`crate::types::state::Config`].
 ///
 /// All windows are nanoseconds (canister convention); fee bps follows the
@@ -154,7 +160,7 @@ pub struct DisputeConfig {
     /// abstention; the `>= 3` floor is the smallest meaningful jury).
     pub min_panel_size: u32,
     /// Upper bound on the panel sizes a deal creator may request.
-    /// Must be odd and `>= min_panel_size`. Bounds the cost (each
+    /// Must be odd, `>= min_panel_size` and `<= PANEL_SIZE_CEILING`. Bounds the cost (each
     /// extra arbitrator adds an ICRC-1 ledger fee at finalize) and
     /// the latency to fill the panel from the eligible pool.
     pub max_panel_size: u32,
@@ -199,7 +205,7 @@ impl DisputeConfig {
             // Figma 3 / 7 / 11 picker triplet work without admin
             // intervention. Earlier draft used 9 which rejected the
             // "Slow" Figma option.
-            max_panel_size: 11,
+            max_panel_size: PANEL_SIZE_CEILING,
             evidence_window_ns: 3 * NANOS_PER_DAY,
             voting_window_ns: 2 * NANOS_PER_DAY,
             arbitration_fee_bps: 500,

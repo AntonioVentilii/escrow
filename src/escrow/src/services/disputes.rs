@@ -19,9 +19,9 @@ use crate::{
     },
     ledger,
     memory::{
-        get_arbitrator, get_deal, get_dispute as load_dispute, insert_new_dispute, release_lock,
-        try_acquire_lock, with_arbitrator, with_arbitrators, with_deal, with_dispute,
-        with_disputes, CONFIG,
+        get_arbitrator, get_deal, get_dispute as load_dispute, insert_new_dispute,
+        next_dispute_batch, release_lock, try_acquire_lock, with_arbitrator, with_arbitrators,
+        with_deal, with_dispute, with_disputes, CONFIG,
     },
     types::{
         arbitrator::{ArbitratorProfile, ArbitratorStatus},
@@ -649,16 +649,16 @@ fn outcome_to_deal_status(outcome: &DisputeOutcome) -> DealStatus {
 /// 4. Per-arbitrator fan-out: for each non-abstain voter that hasn't been paid yet, transfer
 ///    `fee_per_arbitrator` from the escrow subaccount; record `paid_at_ns` + `payout_tx`.
 ///    `NoQuorum` pays no arbitrator fees.
-/// 5. Update arbitrator score counters: bump `disputes_voted` for non-abstain voters; bump
-///    `disputes_with_majority` for those whose vote matched the outcome. `NoQuorum` / `Withdrawn`
-///    outcomes only updated `disputes_assigned` (already bumped at `open_dispute` time); they don't
-///    touch `voted` / `with_majority`.
-/// 6. Reserve and prevailing party transfers: the reserve the panel was not paid is split between
+/// 5. Reserve and prevailing party transfers: the reserve the panel was not paid is split between
 ///    the parties ([`split_unused_reserve`]); the other party's half goes out first and is recorded
 ///    on the dispute, then `prevailing_payout` (full amount plus its half, minus ledger fees) goes
 ///    to recipient (`Settled`) or payer (`Refunded` / `NoQuorum`).
-/// 7. Mark deal as `ArbitratedSettled` / `ArbitratedRefunded`.
-/// 8. Mark dispute as `Resolved` with the outcome.
+/// 6. Mark deal as `ArbitratedSettled` / `ArbitratedRefunded`.
+/// 7. Mark dispute as `Resolved` with the outcome.
+/// 8. Update arbitrator score counters, only now that every payout succeeded: bump `disputes_voted`
+///    for non-abstain voters; bump `disputes_with_majority` for those whose vote matched the
+///    outcome. `NoQuorum` / `Withdrawn` outcomes only updated `disputes_assigned` (already bumped
+///    at `open_dispute` time); they don't touch `voted` / `with_majority`.
 pub async fn finalize(dispute_id: DisputeId, now_ns: u64) -> Result<DisputeView, EscrowError> {
     let dispute = load_dispute(dispute_id).ok_or(EscrowError::DisputeNotFound)?;
     let deal = get_deal(dispute.deal_id).ok_or(EscrowError::NotFound)?;
@@ -723,7 +723,7 @@ async fn finalize_locked(
     let token_ledger = deal.asset.as_icrc()?;
     let ledger_fee = ledger::fee(token_ledger).await?;
 
-    // 4 + 5: per-arbitrator fan-out + score update.
+    // 4: per-arbitrator fan-out.
     if pays_arbitrators && fee_per_arbitrator > 0 {
         let escrow_account = deal.escrow_subaccount.clone();
         let dispute_id = dispute.id;
@@ -764,10 +764,7 @@ async fn finalize_locked(
         }
     }
 
-    // Update arbitrator reliability counters.
-    apply_score_updates(&dispute.panel, majority.as_ref());
-
-    // 6: prevailing party payout. The panel is paid out of the
+    // 5: prevailing party payout. The panel is paid out of the
     // reserves, so the prevailing party gets the full amount plus
     // its half of whatever reserve the panel did not take, minus the
     // ledger fees of the panel transfers and of its own transfer.
@@ -830,7 +827,7 @@ async fn finalize_locked(
     )
     .await?;
 
-    // 7 + 8: status flip on deal + dispute. Done in a single
+    // 6 + 7: status flip on deal + dispute. Done in a single
     // with_dispute / with_deal pair to keep storage consistent.
     let canister = canister_self();
     let new_deal_status = outcome_to_deal_status(&outcome);
@@ -856,6 +853,12 @@ async fn finalize_locked(
         d.clone()
     })
     .ok_or(EscrowError::DisputeNotFound)?;
+
+    // Only once every payout went through: a failed attempt returns
+    // earlier, and once `Resolved` a retry stops at the idempotency
+    // check, so each dispute counts exactly once in the scores that
+    // weigh the panel draw.
+    apply_score_updates(&dispute.panel, majority.as_ref());
 
     Ok(DisputeView::from(&resolved))
 }
@@ -1171,19 +1174,14 @@ async fn withdraw_finalize_locked(
     Ok(DisputeView::from(&resolved))
 }
 
-/// Scans all open disputes whose `voting_deadline_ns` has passed and
-/// returns up to `limit` of their IDs. Used by the auto-finalize
-/// sweep. Pure read — no mutation.
+/// Returns up to `limit` IDs of open disputes whose `voting_deadline_ns`
+/// has passed, taking them in turn (see [`next_dispute_batch`]). Used
+/// by the auto-finalize sweep. Changes no dispute; it only moves the
+/// sweep's cursor.
 #[must_use]
 pub fn due_for_finalization(limit: u32, now_ns: u64) -> Vec<DisputeId> {
-    with_disputes(|map| {
-        map.values()
-            .filter(|d| {
-                !matches!(d.phase, DisputePhase::Resolved) && d.voting_deadline_ns <= now_ns
-            })
-            .take(limit as usize)
-            .map(|d| d.id)
-            .collect()
+    next_dispute_batch(limit, |d| {
+        !matches!(d.phase, DisputePhase::Resolved) && d.voting_deadline_ns <= now_ns
     })
 }
 
@@ -1198,7 +1196,9 @@ pub fn due_for_finalization(limit: u32, now_ns: u64) -> Vec<DisputeId> {
 /// the lock acquired inside `finalize`. Errors per-dispute are
 /// swallowed so a single failed dispute (e.g. ledger temporarily
 /// unreachable) doesn't block the sweep — failed disputes are
-/// retried on the next cycle.
+/// retried on a later cycle. Each cycle starts after the last dispute
+/// of the previous one, so disputes that keep failing cannot hold back
+/// the others.
 pub async fn auto_finalize_due(limit: u32, now_ns: u64) -> Vec<DisputeId> {
     let due = due_for_finalization(limit, now_ns);
     let mut processed = Vec::new();
@@ -1273,6 +1273,7 @@ pub fn submit_evidence(
             actual: "Resolution in progress".to_owned(),
         });
     }
+    validation::validate_evidence_count(&dispute, caller)?;
 
     let entry = Evidence {
         submitter: caller,
