@@ -1,3 +1,4 @@
+use candid::Principal;
 use ic_cdk::api::{canister_self, msg_caller, time};
 use ic_cdk_macros::{query, update};
 
@@ -36,10 +37,23 @@ pub fn config() -> Config {
 /// have a different fee snapshot in its `Deal.fees` field — see
 /// `services::deals::compute_deal_fees` — because `update_config`
 /// never retroactively alters in-flight deals.
+///
+/// These are the default fees. A ledger with fees of its own (for
+/// example ckBTC, whose base unit is a satoshi) is quoted by
+/// [`get_ledger_fees`].
 #[query]
 #[must_use]
 pub fn get_fees() -> FeesView {
     CONFIG.with(|c| FeesView::from(&*c.borrow()))
+}
+
+/// Returns the fees a deal on `ledger` pays, with that ledger's own
+/// fees where it has them, or `None` if `create_deal` does not accept
+/// the ledger. Public, like [`get_fees`].
+#[query]
+#[must_use]
+pub fn get_ledger_fees(ledger: Principal) -> Option<FeesView> {
+    CONFIG.with(|c| FeesView::for_ledger(&c.borrow(), ledger))
 }
 
 /// Updates the global configuration for the Escrow canister.

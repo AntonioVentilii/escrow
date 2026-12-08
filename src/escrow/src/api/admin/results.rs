@@ -1,4 +1,4 @@
-use candid::{CandidType, Deserialize};
+use candid::{CandidType, Deserialize, Principal};
 
 use crate::{
     api::deals::errors::EscrowError,
@@ -45,6 +45,8 @@ pub struct FeesView {
 }
 
 impl From<&Config> for FeesView {
+    /// The default fees, which apply to every accepted ledger without
+    /// an override of its own.
     fn from(cfg: &Config) -> Self {
         Self {
             escrow_fee: cfg.escrow_fee,
@@ -53,6 +55,19 @@ impl From<&Config> for FeesView {
             arbitration_min_fee: cfg.dispute_config.arbitration_min_fee,
             withdraw_fee_pct: cfg.dispute_config.withdraw_fee_pct,
         }
+    }
+}
+
+impl FeesView {
+    /// The fees a deal on `ledger` pays, or `None` if the ledger is not
+    /// accepted.
+    #[must_use]
+    pub fn for_ledger(cfg: &Config, ledger: Principal) -> Option<Self> {
+        cfg.ledger_fees(ledger).map(|fees| Self {
+            escrow_fee: fees.escrow_fee,
+            creation_fee: fees.creation_fee,
+            ..Self::from(cfg)
+        })
     }
 }
 

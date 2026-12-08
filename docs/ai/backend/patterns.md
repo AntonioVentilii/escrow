@@ -156,10 +156,14 @@ The contract:
   always `Ok` (only one variant exists) but the explicit `?` is what makes adding a new variant
   later land as a typed rejection at every existing call site instead of a silent
   mis-dispatch.
-- **Accepted ledgers.** `create_deal` checks the ICRC ledger against `Config.allowed_ledgers`
-  (`validation::validate_allowed_ledger`) before the first call to it, so an unknown ledger is
-  never called and is refused with `UnsupportedAsset`. Integration tests that install their own
-  ledger add it with `IcrcLedger::allow_in`.
+- **Accepted ledgers and their fees.** `create_deal` resolves the fees with
+  `services::deals::load_ledger_fees` (`Config::ledger_fees`) before the first call to the
+  ledger, so an unknown ledger is never called and is refused with `UnsupportedAsset`. Each
+  `AllowedLedger` may carry its own `escrow_fee` / `creation_fee`, because the defaults are in base
+  units; `None` uses the default. The public `get_ledger_fees(ledger)` quotes one ledger,
+  `get_fees()` the defaults. `DisputeConfig.arbitration_min_fee` is still one value in base units
+  for every ledger (default `0`). Integration tests that install their own ledger add it with
+  `IcrcLedger::allow_in` / `allow_in_with_fees`.
 - **`ledger.rs`** is still ICRC-only. When a non-ICRC variant lands, add a new helper module per
   domain (e.g. `evm.rs`) and dispatch from the service via a `match deal.asset { Asset::Icrc(_)
 => ledger::transfer(...).await?, Asset::Erc20(_) => evm::transfer(...).await?, … }`.

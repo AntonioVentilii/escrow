@@ -261,3 +261,29 @@ fn create_deal_refuses_a_ledger_that_is_not_allowed() {
     );
     assert_eq!(unlisted.balance_of_owner(payer()), payer_before);
 }
+
+#[test]
+fn a_tip_pays_the_fees_of_its_own_ledger() {
+    let pic = Arc::new(PocketIc::new());
+    let escrow = PicCanisterBuilder::new("escrow")
+        .with_controllers(vec![admin()])
+        .deploy_to(&pic);
+    let ledger = IcrcLedgerBuilder::new()
+        .with_initial_balance(payer(), 1_000_000_000_000)
+        .deploy_to(&pic);
+    let own_fee = 7_000;
+    ledger.allow_in_with_fees(&escrow, admin(), Some(own_fee));
+
+    let tip = create_tip(&pic, &escrow, &ledger);
+    assert_eq!(tip.fees.escrow_fee, own_fee);
+
+    let result = claim(&escrow, &tip);
+    assert!(
+        matches!(result, AcceptDealResult::Ok(_)),
+        "accept_deal: {result:?}"
+    );
+    assert_eq!(
+        ledger.balance_of_owner(claimer()),
+        AMOUNT - own_fee - ledger.fee
+    );
+}

@@ -9,7 +9,10 @@ use escrow::{
         admin::results::{FeesView, UpdateConfigResult},
         deals::errors::EscrowError,
     },
-    types::{dispute::DisputeConfig, state::Config},
+    types::{
+        dispute::DisputeConfig,
+        state::{AllowedLedger, Config, CKBTC_LEDGER, TESTICP_LEDGER},
+    },
 };
 use pocket_ic::PocketIc;
 
@@ -288,4 +291,41 @@ fn get_fees_reflects_update_config_changes() {
         fees.withdraw_fee_pct,
         new_cfg.dispute_config.withdraw_fee_pct
     );
+}
+
+fn read_ledger_fees(escrow: &PicCanister, ledger: Principal) -> Option<FeesView> {
+    escrow
+        .query(Principal::anonymous(), "get_ledger_fees", (ledger,))
+        .expect("get_ledger_fees query failed")
+}
+
+#[test]
+fn get_ledger_fees_quotes_each_ledger_in_its_own_units() {
+    let (_pic, escrow) = setup();
+    let defaults = read_fees(&escrow, Principal::anonymous());
+
+    let testicp = read_ledger_fees(&escrow, TESTICP_LEDGER).expect("TESTICP is accepted");
+    assert_eq!(testicp.escrow_fee, defaults.escrow_fee);
+    assert_eq!(testicp.creation_fee, defaults.creation_fee);
+
+    let ckbtc = read_ledger_fees(&escrow, CKBTC_LEDGER).expect("ckBTC is accepted");
+    assert_eq!(ckbtc.escrow_fee, 20);
+    assert_eq!(ckbtc.creation_fee, 20);
+    assert_eq!(ckbtc.arbitration_fee_bps, defaults.arbitration_fee_bps);
+
+    assert!(read_ledger_fees(&escrow, Principal::from_slice(&[99])).is_none());
+}
+
+#[test]
+fn update_config_rejects_a_ledger_listed_twice() {
+    let (_pic, escrow) = setup();
+    let mut cfg = Config::default();
+    cfg.allowed_ledgers
+        .push(AllowedLedger::with_fees(CKBTC_LEDGER, 1));
+    match try_update_config(&escrow, cfg) {
+        UpdateConfigResult::Err(EscrowError::ValidationError(msg)) => {
+            assert!(msg.contains("listed twice"), "msg: {msg}");
+        }
+        other => panic!("wrong response: {other:?}"),
+    }
 }

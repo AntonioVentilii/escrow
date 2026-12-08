@@ -24,7 +24,10 @@ use candid::{
     decode_one, encode_args, encode_one, utils::ArgumentEncoder, CandidType, Deserialize, Int, Nat,
     Principal,
 };
-use escrow::{api::admin::results::UpdateConfigResult, types::state::Config};
+use escrow::{
+    api::admin::results::UpdateConfigResult,
+    types::state::{AllowedLedger, Config},
+};
 use pocket_ic::PocketIc;
 
 use super::pic_canister::{PicCanister, PicCanisterTrait};
@@ -295,14 +298,29 @@ impl IcrcLedger {
         self.canister_id
     }
 
-    /// Adds this ledger to the escrow's `allowed_ledgers`, as the
-    /// controller would for a real ledger: `create_deal` refuses any
-    /// ledger that is not listed.
+    /// Adds this ledger to the escrow's `allowed_ledgers` with the
+    /// default fees, as the controller would for a real ledger:
+    /// `create_deal` refuses any ledger that is not listed.
     pub fn allow_in(&self, escrow: &PicCanister, controller: Principal) {
+        self.allow_in_with_fees(escrow, controller, None);
+    }
+
+    /// Adds this ledger to the escrow's `allowed_ledgers`; with
+    /// `Some(fee)` the ledger has its own escrow and creation fee.
+    pub fn allow_in_with_fees(
+        &self,
+        escrow: &PicCanister,
+        controller: Principal,
+        fee: Option<u128>,
+    ) {
+        let entry = match fee {
+            Some(fee) => AllowedLedger::with_fees(self.canister_id, fee),
+            None => AllowedLedger::with_default_fees(self.canister_id),
+        };
         let mut config: Config = escrow
             .query(controller, "config", ())
             .expect("config query");
-        config.allowed_ledgers.push(self.canister_id);
+        config.allowed_ledgers.push(entry);
         let result: UpdateConfigResult = escrow
             .update(controller, "update_config", (config,))
             .expect("update_config call");

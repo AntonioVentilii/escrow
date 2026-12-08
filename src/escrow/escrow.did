@@ -72,6 +72,20 @@ type AdminTreasuryWithdrawArgs = record {
 	// `> ledger_fee` (the ledger burns one fee per transfer).
 	amount : nat
 };
+// An ICRC ledger a deal may settle in.
+//
+// The default fees are in base units, so they mean very different
+// amounts on ledgers with other decimals. A ledger whose units they
+// do not suit carries its own fees here; `None` uses the default.
+// The defaults are twice the ICP ledger fee, and the overrides below
+// follow the same rule: twice the ledger's own transfer fee.
+type AllowedLedger = record {
+	// Overrides [`Config::escrow_fee`] for this ledger.
+	escrow_fee : opt nat;
+	// Overrides [`Config::creation_fee`] for this ledger.
+	creation_fee : opt nat;
+	ledger : principal
+};
 // Public profile of a registered arbitrator.
 //
 // Score-related fields follow these rules:
@@ -196,13 +210,13 @@ type Config = record {
 	// `update_config` changes do not retroactively alter
 	// in-flight deals.
 	creation_fee : nat;
-	// ICRC ledgers a deal may settle in. `create_deal` refuses any other
-	// ledger with `UnsupportedAsset` before calling it, so nobody can
-	// make the canister wait on a ledger that never answers or pass
-	// off a look-alike token. Defaults to [`ICP_LEDGER`] and
-	// [`TESTICP_LEDGER`]; the fees above are in base units of every
-	// listed ledger, so only add ledgers whose units they suit.
-	allowed_ledgers : vec principal;
+	// ICRC ledgers a deal may settle in, each with its own fees when
+	// the defaults above do not suit its units. `create_deal` refuses
+	// any other ledger with `UnsupportedAsset` before calling it, so
+	// nobody can make the canister wait on a ledger that never answers
+	// or pass off a look-alike token. Defaults to ICP and TESTICP with
+	// the default fees, and ckBTC, ckETH and ckUSDC.
+	allowed_ledgers : vec AllowedLedger;
 	// Admin-tunable dispute parameters. Fallback is whole-struct
 	// (`update_config` replaces the entire `DisputeConfig` — there
 	// is no per-field "leave unchanged" merge mechanism).
@@ -1051,7 +1065,15 @@ service : () -> {
 	// have a different fee snapshot in its `Deal.fees` field — see
 	// `services::deals::compute_deal_fees` — because `update_config`
 	// never retroactively alters in-flight deals.
+	//
+	// These are the default fees. A ledger with fees of its own (for
+	// example ckBTC, whose base unit is a satoshi) is quoted by
+	// [`get_ledger_fees`].
 	get_fees : () -> (FeesView) query;
+	// Returns the fees a deal on `ledger` pays, with that ledger's own
+	// fees where it has them, or `None` if `create_deal` does not accept
+	// the ledger. Public, like [`get_fees`].
+	get_ledger_fees : (principal) -> (opt FeesView) query;
 	// Returns a reduced public view of a dispute (no party / panel
 	// principals, no evidence URLs). Any non-anonymous caller may query.
 	get_public_dispute : (nat64) -> (GetPublicDisputeResult) query;
