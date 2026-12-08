@@ -1150,9 +1150,12 @@ service : () -> {
 	open_dispute : (CancelDealArgs) -> (CastVoteResult);
 	// Batch-processes expired `Funded` deals, as the expiry sweep does.
 	//
-	// Scans up to `limit` of them: tips are refunded to the payer, bound deals go
-	// through the default-YES tally described on [`reclaim_deal`]. Returns the IDs
-	// of the deals that were processed.
+	// Scans up to `limit` of them, capped by `MAX_EXPIRED_BATCH` in the expiry
+	// service: tips are refunded to the
+	// payer, bound deals go through the default-YES tally described on
+	// [`reclaim_deal`]. Each call starts after the last deal of the previous one,
+	// so deals that keep failing do not hold back the rest. Returns the IDs of
+	// the deals that were processed.
 	process_expired_deals : (nat32) -> (ProcessExpiredDealsResult);
 	// Resolves an expired `Funded` deal on the payer's request.
 	//

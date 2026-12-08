@@ -19,9 +19,9 @@ use crate::{
     },
     ledger,
     memory::{
-        get_arbitrator, get_deal, get_dispute as load_dispute, insert_new_dispute, release_lock,
-        try_acquire_lock, with_arbitrator, with_arbitrators, with_deal, with_dispute,
-        with_disputes, CONFIG,
+        get_arbitrator, get_deal, get_dispute as load_dispute, insert_new_dispute,
+        next_dispute_batch, release_lock, try_acquire_lock, with_arbitrator, with_arbitrators,
+        with_deal, with_dispute, with_disputes, CONFIG,
     },
     types::{
         arbitrator::{ArbitratorProfile, ArbitratorStatus},
@@ -1171,19 +1171,14 @@ async fn withdraw_finalize_locked(
     Ok(DisputeView::from(&resolved))
 }
 
-/// Scans all open disputes whose `voting_deadline_ns` has passed and
-/// returns up to `limit` of their IDs. Used by the auto-finalize
-/// sweep. Pure read — no mutation.
+/// Returns up to `limit` IDs of open disputes whose `voting_deadline_ns`
+/// has passed, taking them in turn (see [`next_dispute_batch`]). Used
+/// by the auto-finalize sweep. Changes no dispute; it only moves the
+/// sweep's cursor.
 #[must_use]
 pub fn due_for_finalization(limit: u32, now_ns: u64) -> Vec<DisputeId> {
-    with_disputes(|map| {
-        map.values()
-            .filter(|d| {
-                !matches!(d.phase, DisputePhase::Resolved) && d.voting_deadline_ns <= now_ns
-            })
-            .take(limit as usize)
-            .map(|d| d.id)
-            .collect()
+    next_dispute_batch(limit, |d| {
+        !matches!(d.phase, DisputePhase::Resolved) && d.voting_deadline_ns <= now_ns
     })
 }
 
@@ -1198,7 +1193,9 @@ pub fn due_for_finalization(limit: u32, now_ns: u64) -> Vec<DisputeId> {
 /// the lock acquired inside `finalize`. Errors per-dispute are
 /// swallowed so a single failed dispute (e.g. ledger temporarily
 /// unreachable) doesn't block the sweep — failed disputes are
-/// retried on the next cycle.
+/// retried on a later cycle. Each cycle starts after the last dispute
+/// of the previous one, so disputes that keep failing cannot hold back
+/// the others.
 pub async fn auto_finalize_due(limit: u32, now_ns: u64) -> Vec<DisputeId> {
     let due = due_for_finalization(limit, now_ns);
     let mut processed = Vec::new();

@@ -370,3 +370,7 @@ extend them rather than duplicating setup boilerplate.
   `memory.rs` is a different mechanism — it serialises concurrent
   async flows on the **same deal** via `try_acquire_lock` /
   `release_lock`, used by the deal services, not by the sweep.)
+- A sweep that always takes the first N due items. A batch that keeps
+  failing would then come back first forever and starve the rest. Take
+  batches with `memory::next_deal_batch` / `memory::next_dispute_batch`,
+  which start after the last item of the previous batch and wrap around.

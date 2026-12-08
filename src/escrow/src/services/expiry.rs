@@ -5,7 +5,7 @@ use super::{deals, disputes};
 use crate::{
     api::deals::errors::EscrowError,
     ledger,
-    memory::{get_deal, release_lock, try_acquire_lock, with_deal, with_deals},
+    memory::{get_deal, next_deal_batch, release_lock, try_acquire_lock, with_deal},
     types::{
         deal::{Deal, DealFees, DealId, DealStatus, Signature},
         ledger_types::Account,
@@ -13,8 +13,14 @@ use crate::{
     validation::{apply_expiry_default_yes, tally_signatures, SignatureTally},
 };
 
-/// Processes up to `limit` expired funded deals by dispatching them
-/// to the appropriate terminal flow.
+/// Most expired deals one call handles, for the timer and for any caller of
+/// `process_expired_deals`: a larger `limit` is lowered to this.
+pub const MAX_EXPIRED_BATCH: u32 = 50;
+
+/// Processes up to `limit` (at most [`MAX_EXPIRED_BATCH`]) expired funded
+/// deals by dispatching them to the appropriate terminal flow. Each call
+/// starts after the last deal of the previous one, so deals whose dispatch
+/// keeps failing cannot hold back the others.
 ///
 /// Two flows depending on whether the deal has a bound recipient:
 ///
@@ -35,13 +41,8 @@ use crate::{
 pub async fn process_expired(limit: u32) -> Result<Vec<DealId>, EscrowError> {
     let now = time();
 
-    let expired_ids: Vec<DealId> = with_deals(|deals| {
-        deals
-            .values()
-            .filter(|d| d.status == DealStatus::Funded && d.expires_at_ns <= now)
-            .take(limit as usize)
-            .map(|d| d.id)
-            .collect()
+    let expired_ids = next_deal_batch(limit.min(MAX_EXPIRED_BATCH), |d| {
+        d.status == DealStatus::Funded && d.expires_at_ns <= now
     });
 
     let mut processed = Vec::new();

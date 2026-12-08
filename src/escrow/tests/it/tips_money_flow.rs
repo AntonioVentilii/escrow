@@ -14,7 +14,10 @@ use escrow::{
     api::deals::{
         errors::EscrowError,
         params::{AcceptDealArgs, CreateDealArgs, ReclaimDealArgs},
-        results::{AcceptDealResult, CreateDealResult, DealView, GetDealResult, ReclaimDealResult},
+        results::{
+            AcceptDealResult, CreateDealResult, DealView, GetDealResult, ProcessExpiredDealsResult,
+            ReclaimDealResult,
+        },
     },
     types::{asset::Asset, deal::DealStatus},
 };
@@ -231,5 +234,59 @@ fn tip_without_approval_reports_the_ledger_error() {
     match result {
         CreateDealResult::Err(EscrowError::TransferFailed(_)) => {}
         other => panic!("expected TransferFailed, got {other:?}"),
+    }
+}
+
+#[test]
+fn process_expired_deals_handles_at_most_one_batch_per_call() {
+    // One more expired tip than a batch holds. Two payers, because one
+    // principal may only have 50 active deals.
+    let pic = Arc::new(PocketIc::new());
+    let escrow = PicCanisterBuilder::new("escrow").deploy_to(&pic);
+    let ledger = IcrcLedgerBuilder::new()
+        .with_initial_balance(payer(), 1_000_000_000_000)
+        .with_initial_balance(claimer(), 1_000_000_000_000)
+        .deploy_to(&pic);
+    let expires_at_ns = pic.get_time().as_nanos_since_unix_epoch()
+        + u64::try_from(Duration::from_mins(1).as_nanos()).expect("1m fits in u64 ns");
+    for i in 0..51 {
+        let creator = if i < 26 { payer() } else { claimer() };
+        ledger.approve(creator, escrow.canister_id(), AMOUNT + ledger.fee);
+        let args = CreateDealArgs {
+            amount: AMOUNT,
+            asset: Asset::Icrc(ledger.principal()),
+            expires_at_ns,
+            payer: None,
+            recipient: None,
+            title: None,
+            note: None,
+            panel_size: None,
+        };
+        let result: CreateDealResult = escrow
+            .update(creator, "create_deal", (args,))
+            .expect("create_deal call");
+        assert!(
+            matches!(result, CreateDealResult::Ok(_)),
+            "create_deal: {result:?}"
+        );
+    }
+    // Past the tips' expiry but before the 5-minute sweep timer fires,
+    // so only these calls process them.
+    pic.advance_time(Duration::from_mins(2));
+
+    let first = process_expired(&escrow, u32::MAX);
+    assert_eq!(first.len(), 50);
+    let second = process_expired(&escrow, u32::MAX);
+    assert_eq!(second.len(), 1);
+    assert!(!first.contains(&second[0]));
+}
+
+fn process_expired(escrow: &PicCanister, limit: u32) -> Vec<u64> {
+    let result: ProcessExpiredDealsResult = escrow
+        .update(payer(), "process_expired_deals", (limit,))
+        .expect("process_expired_deals call");
+    match result {
+        ProcessExpiredDealsResult::Ok(ids) => *ids,
+        ProcessExpiredDealsResult::Err(e) => panic!("process_expired_deals: {e:?}"),
     }
 }

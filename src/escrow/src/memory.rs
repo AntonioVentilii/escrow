@@ -1,4 +1,7 @@
-use core::cell::RefCell;
+use core::{
+    cell::{Cell, RefCell},
+    ops::Bound::{Excluded, Unbounded},
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 use candid::Principal;
@@ -23,6 +26,60 @@ thread_local! {
     static DISPUTES: RefCell<BTreeMap<DisputeId, Dispute>> = const { RefCell::new(BTreeMap::new()) };
     static NEXT_DISPUTE_ID: RefCell<DisputeId> = const { RefCell::new(1) };
     static ARBITRATORS: RefCell<BTreeMap<Principal, ArbitratorProfile>> = const { RefCell::new(BTreeMap::new()) };
+    /// Last deal handed to the expiry sweep. Transient like `PROCESSING`:
+    /// after an upgrade the sweep simply starts again from the first deal.
+    static EXPIRY_CURSOR: Cell<Option<DealId>> = const { Cell::new(None) };
+    /// Last dispute handed to the auto-finalize sweep. Same lifetime as
+    /// `EXPIRY_CURSOR`.
+    static FINALIZE_CURSOR: Cell<Option<DisputeId>> = const { Cell::new(None) };
+}
+
+// --- Sweep batches ---
+
+/// Returns up to `limit` keys of `map` whose value is `due`, starting
+/// right after `cursor` and wrapping around to the first key.
+///
+/// The sweeps take their batches in turn this way: a batch that keeps
+/// failing (for example a ledger that never answers) no longer comes
+/// back first on every run, so the items after it are reached too.
+fn take_in_turn<V>(
+    map: &BTreeMap<u64, V>,
+    cursor: Option<u64>,
+    limit: u32,
+    due: impl Fn(&V) -> bool,
+) -> Vec<u64> {
+    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+    let (after, up_to) = match cursor {
+        Some(c) => (map.range((Excluded(c), Unbounded)), map.range(..=c)),
+        None => (map.range(..), map.range(..0)),
+    };
+    after
+        .chain(up_to)
+        .filter(|(_, v)| due(v))
+        .take(limit)
+        .map(|(k, _)| *k)
+        .collect()
+}
+
+/// The expiry sweep's next batch: up to `limit` deals matching `due`,
+/// starting after the last deal of the previous batch.
+pub fn next_deal_batch(limit: u32, due: impl Fn(&Deal) -> bool) -> Vec<DealId> {
+    let batch = DEALS.with(|d| take_in_turn(&d.borrow(), EXPIRY_CURSOR.get(), limit, due));
+    if let Some(last) = batch.last() {
+        EXPIRY_CURSOR.set(Some(*last));
+    }
+    batch
+}
+
+/// The auto-finalize sweep's next batch: up to `limit` disputes
+/// matching `due`, starting after the last dispute of the previous
+/// batch.
+pub fn next_dispute_batch(limit: u32, due: impl Fn(&Dispute) -> bool) -> Vec<DisputeId> {
+    let batch = DISPUTES.with(|d| take_in_turn(&d.borrow(), FINALIZE_CURSOR.get(), limit, due));
+    if let Some(last) = batch.last() {
+        FINALIZE_CURSOR.set(Some(*last));
+    }
+    batch
 }
 
 // --- Deal storage ---
@@ -644,5 +701,58 @@ mod tests {
                 .count()
         });
         assert_eq!(active, 1);
+    }
+}
+
+#[cfg(test)]
+mod sweep_batch_tests {
+    use std::collections::BTreeMap;
+
+    use super::take_in_turn;
+
+    fn map(keys: &[u64]) -> BTreeMap<u64, bool> {
+        keys.iter().map(|k| (*k, true)).collect()
+    }
+
+    #[test]
+    fn starts_from_the_first_key_without_a_cursor() {
+        assert_eq!(
+            take_in_turn(&map(&[1, 2, 3]), None, 2, |_| true),
+            vec![1, 2]
+        );
+    }
+
+    #[test]
+    fn starts_after_the_cursor_and_wraps_around() {
+        assert_eq!(
+            take_in_turn(&map(&[1, 2, 3, 4]), Some(2), 3, |_| true),
+            vec![3, 4, 1]
+        );
+    }
+
+    #[test]
+    fn never_returns_a_key_twice() {
+        assert_eq!(
+            take_in_turn(&map(&[1, 2, 3]), Some(2), 10, |_| true),
+            vec![3, 1, 2]
+        );
+    }
+
+    #[test]
+    fn skips_keys_that_are_not_due() {
+        let mut m = map(&[1, 2, 3, 4]);
+        m.insert(3, false);
+        assert_eq!(take_in_turn(&m, Some(1), 10, |due| *due), vec![2, 4, 1]);
+    }
+
+    #[test]
+    fn reaches_every_due_key_when_a_full_batch_keeps_failing() {
+        // Keys 1..=3 stay due forever (their dispatch always fails); key 4
+        // is due too. With a batch of 3, the second batch must reach it.
+        let m = map(&[1, 2, 3, 4]);
+        let first = take_in_turn(&m, None, 3, |_| true);
+        assert_eq!(first, vec![1, 2, 3]);
+        let second = take_in_turn(&m, first.last().copied(), 3, |_| true);
+        assert!(second.contains(&4));
     }
 }
