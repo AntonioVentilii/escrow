@@ -45,6 +45,12 @@ pub fn load_creation_fee() -> u128 {
     CONFIG.with(|c| c.borrow().creation_fee)
 }
 
+/// Returns the ICRC ledgers a deal may settle in.
+#[must_use]
+pub fn load_allowed_ledgers() -> Vec<Principal> {
+    CONFIG.with(|c| c.borrow().allowed_ledgers.clone())
+}
+
 /// Computes the per-deal fee snapshot from the current configs +
 /// the deal's `amount` + the ledger's live fee. The returned
 /// [`DealFees`] is stored verbatim on the new deal so subsequent
@@ -132,6 +138,7 @@ pub async fn create(
     // `args.asset` ICRC variant must therefore wrap a real ICRC-1
     // canister principal.
     let token_ledger = args.asset.as_icrc()?;
+    validation::validate_allowed_ledger(&load_allowed_ledgers(), token_ledger)?;
     let escrow_fee = load_escrow_fee();
     let ledger_fee = ledger::fee(token_ledger).await?;
     let bound_fees = compute_deal_fees(

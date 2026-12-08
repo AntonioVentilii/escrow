@@ -35,12 +35,19 @@ fn claimer() -> Principal {
     Principal::from_slice(&[3])
 }
 
+fn admin() -> Principal {
+    Principal::from_slice(&[200])
+}
+
 fn setup() -> (Arc<PocketIc>, PicCanister, IcrcLedger) {
     let pic = Arc::new(PocketIc::new());
-    let escrow = PicCanisterBuilder::new("escrow").deploy_to(&pic);
+    let escrow = PicCanisterBuilder::new("escrow")
+        .with_controllers(vec![admin()])
+        .deploy_to(&pic);
     let ledger = IcrcLedgerBuilder::new()
         .with_initial_balance(payer(), 1_000_000_000_000)
         .deploy_to(&pic);
+    ledger.allow_in(&escrow, admin());
     (pic, escrow, ledger)
 }
 
@@ -232,4 +239,25 @@ fn tip_without_approval_reports_the_ledger_error() {
         CreateDealResult::Err(EscrowError::TransferFailed(_)) => {}
         other => panic!("expected TransferFailed, got {other:?}"),
     }
+}
+
+#[test]
+fn create_deal_refuses_a_ledger_that_is_not_allowed() {
+    let pic = Arc::new(PocketIc::new());
+    let escrow = PicCanisterBuilder::new("escrow")
+        .with_controllers(vec![admin()])
+        .deploy_to(&pic);
+    let unlisted = IcrcLedgerBuilder::new()
+        .with_initial_balance(payer(), 1_000_000_000_000)
+        .deploy_to(&pic);
+    unlisted.approve(payer(), escrow.canister_id(), AMOUNT + unlisted.fee);
+    let payer_before = unlisted.balance_of_owner(payer());
+
+    let result = try_create_tip(&pic, &escrow, AMOUNT, &unlisted);
+
+    assert!(
+        matches!(result, CreateDealResult::Err(EscrowError::UnsupportedAsset)),
+        "create_deal: {result:?}"
+    );
+    assert_eq!(unlisted.balance_of_owner(payer()), payer_before);
 }

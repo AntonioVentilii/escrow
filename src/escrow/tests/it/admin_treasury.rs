@@ -52,6 +52,7 @@ fn setup() -> (Arc<PocketIc>, PicCanister, IcrcLedger) {
         .with_initial_balance(payer(), 1_000_000_000_000)
         .with_initial_balance(recipient(), 1_000_000_000_000)
         .deploy_to(&pic);
+    ledger.allow_in(&escrow, admin());
     (pic, escrow, ledger)
 }
 

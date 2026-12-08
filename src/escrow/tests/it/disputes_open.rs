@@ -25,10 +25,11 @@ use std::sync::Arc;
 use candid::Principal;
 use escrow::{
     api::{
+        admin::results::UpdateConfigResult,
         deals::{errors::EscrowError, params::CreateDealArgs, results::CreateDealResult},
         disputes::{params::OpenDisputeArgs, results::OpenDisputeResult},
     },
-    types::asset::Asset,
+    types::{asset::Asset, state::Config},
 };
 use pocket_ic::PocketIc;
 
@@ -136,11 +137,34 @@ fn create_deal_hard_fails_when_ledger_unreachable() {
     // `icrc1_fee` is rejected synchronously. This test locks the
     // behaviour in so a future refactor can't reintroduce the
     // swallow-and-default fallback without flipping a deliberate
-    // alarm here.
-    let (_pic, escrow) = setup();
+    // alarm here. The fake ledger is listed in `allowed_ledgers` first,
+    // so the call actually reaches it.
+    let pic = Arc::new(PocketIc::new());
+    let admin = user(200);
+    let escrow = PicCanisterBuilder::new("escrow")
+        .with_controllers(vec![admin])
+        .deploy_to(&pic);
+    let mut config: Config = escrow.query(admin, "config", ()).expect("config query");
+    config.allowed_ledgers.push(ledger());
+    let updated: UpdateConfigResult = escrow
+        .update(admin, "update_config", (config,))
+        .expect("update_config call");
+    assert!(matches!(updated, UpdateConfigResult::Ok), "{updated:?}");
+
     match try_create_with_panel_size(&escrow, user(30), Some(3)) {
         CreateDealResult::Err(EscrowError::LedgerError(_)) => {}
         other => panic!("expected LedgerError, got: {other:?}"),
+    }
+}
+
+#[test]
+fn create_deal_refuses_an_unlisted_ledger_without_calling_it() {
+    // Same fake ledger, not listed: refused before any call, so the
+    // error is `UnsupportedAsset` rather than the call's `LedgerError`.
+    let (_pic, escrow) = setup();
+    match try_create_with_panel_size(&escrow, user(31), Some(3)) {
+        CreateDealResult::Err(EscrowError::UnsupportedAsset) => {}
+        other => panic!("expected UnsupportedAsset, got: {other:?}"),
     }
 }
 

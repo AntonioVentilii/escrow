@@ -25,6 +25,14 @@ pub const DEFAULT_ESCROW_FEE: u128 = 20_000;
 /// (no bound counterparty to spam).
 pub const DEFAULT_CREATION_FEE: u128 = 20_000;
 
+/// The ICP ledger (`ryjl3-tyaaa-aaaaa-aaaba-cai`).
+pub const ICP_LEDGER: Principal = Principal::from_slice(&[0, 0, 0, 0, 0, 0, 0, 2, 1, 1]);
+
+/// The TESTICP ledger (`xafvr-biaaa-aaaai-aql5q-cai`): a faucet-minted
+/// clone of ICP with the same decimals and fee, which the staging
+/// frontend settles in.
+pub const TESTICP_LEDGER: Principal = Principal::from_slice(&[0, 0, 0, 0, 1, 0, 130, 251, 1, 1]);
+
 /// Global configuration for the Escrow canister.
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub struct Config {
@@ -48,24 +56,23 @@ pub struct Config {
     /// `update_config` changes do not retroactively alter
     /// in-flight deals.
     pub creation_fee: u128,
-}
-
-impl Config {
-    /// `const`-callable default. Used by the `CONFIG` thread-local
-    /// initialiser; `Default::default` delegates here.
-    #[must_use]
-    pub const fn const_default() -> Self {
-        Self {
-            dispute_config: DisputeConfig::const_default(),
-            escrow_fee: DEFAULT_ESCROW_FEE,
-            creation_fee: DEFAULT_CREATION_FEE,
-        }
-    }
+    /// ICRC ledgers a deal may settle in. `create_deal` refuses any other
+    /// ledger with `UnsupportedAsset` before calling it, so nobody can
+    /// make the canister wait on a ledger that never answers or pass
+    /// off a look-alike token. Defaults to [`ICP_LEDGER`] and
+    /// [`TESTICP_LEDGER`]; the fees above are in base units of every
+    /// listed ledger, so only add ledgers whose units they suit.
+    pub allowed_ledgers: Vec<Principal>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self::const_default()
+        Self {
+            dispute_config: DisputeConfig::const_default(),
+            escrow_fee: DEFAULT_ESCROW_FEE,
+            creation_fee: DEFAULT_CREATION_FEE,
+            allowed_ledgers: vec![ICP_LEDGER, TESTICP_LEDGER],
+        }
     }
 }
 
@@ -78,4 +85,31 @@ pub struct StableState {
     pub disputes: BTreeMap<DisputeId, Dispute>,
     pub next_dispute_id: DisputeId,
     pub arbitrators: BTreeMap<Principal, ArbitratorProfile>,
+}
+
+#[cfg(test)]
+mod tests {
+    use candid::Principal;
+
+    use super::{Config, ICP_LEDGER, TESTICP_LEDGER};
+
+    #[test]
+    fn ledger_constants_match_their_canister_ids() {
+        assert_eq!(
+            ICP_LEDGER,
+            Principal::from_text("ryjl3-tyaaa-aaaaa-aaaba-cai").unwrap()
+        );
+        assert_eq!(
+            TESTICP_LEDGER,
+            Principal::from_text("xafvr-biaaa-aaaai-aql5q-cai").unwrap()
+        );
+    }
+
+    #[test]
+    fn default_config_accepts_icp_and_testicp() {
+        assert_eq!(
+            Config::default().allowed_ledgers,
+            vec![ICP_LEDGER, TESTICP_LEDGER]
+        );
+    }
 }

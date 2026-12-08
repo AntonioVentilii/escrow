@@ -85,6 +85,7 @@ impl Env {
             .with_initial_balance(payer(), 1_000_000_000_000)
             .with_initial_balance(recipient(), 1_000_000_000_000)
             .deploy_to(&pic);
+        ledger.allow_in(&escrow, admin());
         for arbitrator in arbitrators() {
             let result: AdminRegisterArbitratorResult = escrow
                 .update(
@@ -411,7 +412,10 @@ fn withdraw_retry_after_ledger_failure_keeps_the_recorded_agreement() {
 fn finalize_with_a_free_panel_charges_no_panel_ledger_fees() {
     let env = Env::new();
     let lf = env.ledger.fee;
-    let mut config = Config::default();
+    let mut config: Config = env
+        .escrow
+        .query(admin(), "config", ())
+        .expect("config query");
     config.dispute_config.arbitration_fee_bps = 0;
     config.dispute_config.arbitration_min_fee = 0;
     let updated: UpdateConfigResult = env

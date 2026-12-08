@@ -267,6 +267,7 @@ fn get_fees_reflects_update_config_changes() {
             withdraw_fee_pct: 33,
             ..DisputeConfig::default()
         },
+        ..Config::default()
     };
     match try_update_config(&escrow, new_cfg.clone()) {
         UpdateConfigResult::Ok => {}
