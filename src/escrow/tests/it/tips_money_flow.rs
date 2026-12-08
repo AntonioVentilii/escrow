@@ -38,12 +38,19 @@ fn claimer() -> Principal {
     Principal::from_slice(&[3])
 }
 
+fn admin() -> Principal {
+    Principal::from_slice(&[200])
+}
+
 fn setup() -> (Arc<PocketIc>, PicCanister, IcrcLedger) {
     let pic = Arc::new(PocketIc::new());
-    let escrow = PicCanisterBuilder::new("escrow").deploy_to(&pic);
+    let escrow = PicCanisterBuilder::new("escrow")
+        .with_controllers(vec![admin()])
+        .deploy_to(&pic);
     let ledger = IcrcLedgerBuilder::new()
         .with_initial_balance(payer(), 1_000_000_000_000)
         .deploy_to(&pic);
+    ledger.allow_in(&escrow, admin());
     (pic, escrow, ledger)
 }
 
@@ -249,11 +256,14 @@ fn process_expired_deals_handles_at_most_one_batch_per_call() {
     // One more expired tip than a batch holds. Two payers, because one
     // principal may only have 50 active deals.
     let pic = Arc::new(PocketIc::new());
-    let escrow = PicCanisterBuilder::new("escrow").deploy_to(&pic);
+    let escrow = PicCanisterBuilder::new("escrow")
+        .with_controllers(vec![admin()])
+        .deploy_to(&pic);
     let ledger = IcrcLedgerBuilder::new()
         .with_initial_balance(payer(), 1_000_000_000_000)
         .with_initial_balance(claimer(), 1_000_000_000_000)
         .deploy_to(&pic);
+    ledger.allow_in(&escrow, admin());
     let expires_at_ns = pic.get_time().as_nanos_since_unix_epoch()
         + u64::try_from(Duration::from_mins(1).as_nanos()).expect("1m fits in u64 ns");
     for i in 0..51 {
@@ -296,4 +306,25 @@ fn process_expired(escrow: &PicCanister, limit: u32) -> Vec<u64> {
         ProcessExpiredDealsResult::Ok(ids) => *ids,
         ProcessExpiredDealsResult::Err(e) => panic!("process_expired_deals: {e:?}"),
     }
+}
+
+#[test]
+fn create_deal_refuses_a_ledger_that_is_not_allowed() {
+    let pic = Arc::new(PocketIc::new());
+    let escrow = PicCanisterBuilder::new("escrow")
+        .with_controllers(vec![admin()])
+        .deploy_to(&pic);
+    let unlisted = IcrcLedgerBuilder::new()
+        .with_initial_balance(payer(), 1_000_000_000_000)
+        .deploy_to(&pic);
+    unlisted.approve(payer(), escrow.canister_id(), AMOUNT + unlisted.fee);
+    let payer_before = unlisted.balance_of_owner(payer());
+
+    let result = try_create_tip(&pic, &escrow, AMOUNT, &unlisted);
+
+    assert!(
+        matches!(result, CreateDealResult::Err(EscrowError::UnsupportedAsset)),
+        "create_deal: {result:?}"
+    );
+    assert_eq!(unlisted.balance_of_owner(payer()), payer_before);
 }

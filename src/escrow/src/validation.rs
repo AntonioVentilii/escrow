@@ -105,6 +105,20 @@ fn reject_at_or_below_floor(amount: u128, floor: u128) -> Result<(), EscrowError
     Ok(())
 }
 
+/// Refuses a deal on an ICRC ledger the controller has not listed in
+/// `Config.allowed_ledgers`. Runs before the canister calls the ledger,
+/// so an unknown ledger is never called.
+pub fn validate_allowed_ledger(
+    allowed_ledgers: &[Principal],
+    ledger: Principal,
+) -> Result<(), EscrowError> {
+    if allowed_ledgers.contains(&ledger) {
+        Ok(())
+    } else {
+        Err(EscrowError::UnsupportedAsset)
+    }
+}
+
 /// Max byte length of an evidence note.
 pub const MAX_EVIDENCE_NOTE_LEN: u32 = 4096;
 /// Max byte length of an evidence artefact URL.
@@ -1975,6 +1989,30 @@ mod tests {
             assert_eq!(p, p_out, "payer {p_in:?},{r_in:?}");
             assert_eq!(r, r_out, "recipient {p_in:?},{r_in:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod allowed_ledger_tests {
+    use candid::Principal;
+
+    use super::validate_allowed_ledger;
+    use crate::{
+        api::deals::errors::EscrowError,
+        types::state::{ICP_LEDGER, TESTICP_LEDGER},
+    };
+
+    #[test]
+    fn accepts_a_listed_ledger() {
+        assert!(validate_allowed_ledger(&[ICP_LEDGER, TESTICP_LEDGER], TESTICP_LEDGER).is_ok());
+    }
+
+    #[test]
+    fn refuses_an_unlisted_ledger() {
+        assert_eq!(
+            validate_allowed_ledger(&[ICP_LEDGER], Principal::from_slice(&[9])),
+            Err(EscrowError::UnsupportedAsset)
+        );
     }
 }
 

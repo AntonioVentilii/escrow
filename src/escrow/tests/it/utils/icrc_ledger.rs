@@ -24,9 +24,10 @@ use candid::{
     decode_one, encode_args, encode_one, utils::ArgumentEncoder, CandidType, Deserialize, Int, Nat,
     Principal,
 };
+use escrow::{api::admin::results::UpdateConfigResult, types::state::Config};
 use pocket_ic::PocketIc;
 
-use super::pic_canister::PicCanisterTrait;
+use super::pic_canister::{PicCanister, PicCanisterTrait};
 
 // ---------------------------------------------------------------------------
 // Wasm cache + download
@@ -292,6 +293,23 @@ impl IcrcLedger {
     /// equivalent value is `asset = variant { Icrc = <ledger principal> }`.
     pub fn principal(&self) -> Principal {
         self.canister_id
+    }
+
+    /// Adds this ledger to the escrow's `allowed_ledgers`, as the
+    /// controller would for a real ledger: `create_deal` refuses any
+    /// ledger that is not listed.
+    pub fn allow_in(&self, escrow: &PicCanister, controller: Principal) {
+        let mut config: Config = escrow
+            .query(controller, "config", ())
+            .expect("config query");
+        config.allowed_ledgers.push(self.canister_id);
+        let result: UpdateConfigResult = escrow
+            .update(controller, "update_config", (config,))
+            .expect("update_config call");
+        assert!(
+            matches!(result, UpdateConfigResult::Ok),
+            "update_config: {result:?}"
+        );
     }
 
     /// Approves `spender` (typically the escrow canister) to pull up

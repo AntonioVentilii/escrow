@@ -196,6 +196,13 @@ type Config = record {
 	// `update_config` changes do not retroactively alter
 	// in-flight deals.
 	creation_fee : nat;
+	// ICRC ledgers a deal may settle in. `create_deal` refuses any other
+	// ledger with `UnsupportedAsset` before calling it, so nobody can
+	// make the canister wait on a ledger that never answers or pass
+	// off a look-alike token. Defaults to [`ICP_LEDGER`] and
+	// [`TESTICP_LEDGER`]; the fees above are in base units of every
+	// listed ledger, so only add ledgers whose units they suit.
+	allowed_ledgers : vec principal;
 	// Admin-tunable dispute parameters. Fallback is whole-struct
 	// (`update_config` replaces the entire `DisputeConfig` — there
 	// is no per-field "leave unchanged" merge mechanism).
@@ -631,10 +638,10 @@ type EscrowError = variant {
 	};
 	// An accept was attempted after the deal's expiry deadline.
 	Expired;
-	// The supplied `Asset` is not handled by the canister. Today
-	// this is unreachable: `Asset` only carries the `Icrc` variant
-	// and every code path that consumes an asset expects ICRC. The
-	// variant exists so future settlement domains (EVM ERC-20,
+	// The supplied `Asset` is not handled by the canister.
+	// `create_deal` returns it for an ICRC ledger that is not in
+	// `Config.allowed_ledgers`. The variant also exists so future
+	// settlement domains (EVM ERC-20,
 	// native EVM, Solana SPL, …) added to `Asset` can surface a
 	// typed rejection at the boundary without bypassing the state
 	// machine — `Asset::as_icrc()` returns this variant for any

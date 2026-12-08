@@ -61,6 +61,10 @@ fn recipient() -> Principal {
     Principal::from_slice(&[2])
 }
 
+fn admin() -> Principal {
+    Principal::from_slice(&[200])
+}
+
 // ---------------------------------------------------------------------------
 // Setup
 // ---------------------------------------------------------------------------
@@ -71,11 +75,14 @@ fn recipient() -> Principal {
 /// ledger fees under the RFC-002 two-sided flow.
 fn setup() -> (Arc<PocketIc>, PicCanister, IcrcLedger) {
     let pic = Arc::new(PocketIc::new());
-    let escrow = PicCanisterBuilder::new("escrow").deploy_to(&pic);
+    let escrow = PicCanisterBuilder::new("escrow")
+        .with_controllers(vec![admin()])
+        .deploy_to(&pic);
     let ledger = IcrcLedgerBuilder::new()
         .with_initial_balance(payer(), 1_000_000_000_000)
         .with_initial_balance(recipient(), 1_000_000_000_000)
         .deploy_to(&pic);
+    ledger.allow_in(&escrow, admin());
     (pic, escrow, ledger)
 }
 
