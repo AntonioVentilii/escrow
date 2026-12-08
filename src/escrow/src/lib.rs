@@ -5,7 +5,7 @@ use crate::{
     api::{
         admin::{
             params::{
-                AdminRegisterArbitratorArgs, AdminSetArbitratorStatusArgs,
+                AdminAllowedLedgerArgs, AdminRegisterArbitratorArgs, AdminSetArbitratorStatusArgs,
                 AdminTreasuryBalanceArgs, AdminTreasuryWithdrawArgs,
             },
             results::{

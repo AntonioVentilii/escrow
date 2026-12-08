@@ -239,7 +239,21 @@ pub fn validate_dispute_config(cfg: &DisputeConfig) -> Result<(), EscrowError> {
 /// Validates a top-level [`Config`]. Delegates to
 /// [`validate_dispute_config`] for the nested struct.
 pub fn validate_config(cfg: &Config) -> Result<(), EscrowError> {
-    validate_dispute_config(&cfg.dispute_config)
+    validate_dispute_config(&cfg.dispute_config)?;
+    validate_allowed_ledgers(cfg)
+}
+
+/// Refuses a ledger listed twice in `Config.allowed_ledgers`, so
+/// removing it once really removes it.
+fn validate_allowed_ledgers(cfg: &Config) -> Result<(), EscrowError> {
+    for (i, ledger) in cfg.allowed_ledgers.iter().enumerate() {
+        if cfg.allowed_ledgers[..i].contains(ledger) {
+            return Err(EscrowError::ValidationError(format!(
+                "ledger {ledger} is listed twice in allowed_ledgers",
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Validates a deal creator's per-deal `panel_size` choice against
@@ -1993,30 +2007,6 @@ mod tests {
 }
 
 #[cfg(test)]
-mod allowed_ledger_tests {
-    use candid::Principal;
-
-    use super::validate_allowed_ledger;
-    use crate::{
-        api::deals::errors::EscrowError,
-        types::state::{ICP_LEDGER, TESTICP_LEDGER},
-    };
-
-    #[test]
-    fn accepts_a_listed_ledger() {
-        assert!(validate_allowed_ledger(&[ICP_LEDGER, TESTICP_LEDGER], TESTICP_LEDGER).is_ok());
-    }
-
-    #[test]
-    fn refuses_an_unlisted_ledger() {
-        assert_eq!(
-            validate_allowed_ledger(&[ICP_LEDGER], Principal::from_slice(&[9])),
-            Err(EscrowError::UnsupportedAsset)
-        );
-    }
-}
-
-#[cfg(test)]
 mod evidence_count_tests {
     use candid::Principal;
 
@@ -2082,5 +2072,30 @@ mod evidence_count_tests {
         let max = MAX_EVIDENCE_PER_SUBMITTER as usize;
         let dispute = dispute_with(&vec![party(1); max]);
         assert!(validate_evidence_count(&dispute, party(2)).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod allowed_ledger_tests {
+    use candid::Principal;
+
+    use super::validate_allowed_ledger;
+    use crate::api::deals::errors::EscrowError;
+
+    fn ledger(id: u8) -> Principal {
+        Principal::from_slice(&[id])
+    }
+
+    #[test]
+    fn accepts_a_listed_ledger() {
+        assert!(validate_allowed_ledger(&[ledger(1), ledger(2)], ledger(2)).is_ok());
+    }
+
+    #[test]
+    fn refuses_an_unlisted_ledger() {
+        assert_eq!(
+            validate_allowed_ledger(&[ledger(1)], ledger(9)),
+            Err(EscrowError::UnsupportedAsset)
+        );
     }
 }

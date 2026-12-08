@@ -9,7 +9,7 @@ use escrow::{
     api::{
         admin::{
             params::{AdminTreasuryBalanceArgs, AdminTreasuryWithdrawArgs},
-            results::{AdminTreasuryBalanceResult, AdminTreasuryWithdrawResult},
+            results::{AdminTreasuryBalanceResult, AdminTreasuryWithdrawResult, FeesView},
         },
         deals::{
             params::CreateDealArgs,
@@ -137,6 +137,58 @@ fn creation_fee_lands_in_treasury_on_3a_create() {
     assert_eq!(
         treasury_post, CREATION_FEE,
         "treasury subaccount holds exactly the creation_fee after one bound deal create",
+    );
+}
+
+#[test]
+fn creation_fee_follows_the_ledger_fee_on_a_bound_create() {
+    // A ledger whose transfer fee is 100 times ICP's: nothing about it
+    // is configured, yet the creation fee and the escrow fee come out
+    // in its units and the creation fee lands in the treasury.
+    let ledger_fee: u128 = 1_000_000;
+    let amount: u128 = 1_000_000_000_000;
+    let pic = Arc::new(PocketIc::new());
+    let escrow = PicCanisterBuilder::new("escrow")
+        .with_controllers(vec![admin()])
+        .deploy_to(&pic);
+    let ledger = IcrcLedgerBuilder::new()
+        .with_transfer_fee(ledger_fee)
+        .with_initial_balance(payer(), 10 * amount)
+        .deploy_to(&pic);
+    ledger.allow_in(&escrow, admin());
+    let fees: FeesView = escrow
+        .query(payer(), "get_fees", ())
+        .expect("get_fees call");
+    let creation_fee = ledger_fee * u128::from(fees.creation_fee_multiplier);
+    let escrow_fee = ledger_fee * u128::from(fees.escrow_fee_multiplier);
+    ledger.approve(
+        payer(),
+        escrow.canister_id(),
+        amount + amount / 40 + creation_fee + 2 * ledger_fee + 1,
+    );
+    let args = CreateDealArgs {
+        amount,
+        asset: Asset::Icrc(ledger.principal()),
+        expires_at_ns: far_future(&pic),
+        payer: Some(payer()),
+        recipient: Some(recipient()),
+        title: None,
+        note: None,
+        panel_size: None,
+    };
+
+    let result: CreateDealResult = escrow
+        .update(payer(), "create_deal", (args,))
+        .expect("create_deal call");
+
+    let CreateDealResult::Ok(deal) = result else {
+        panic!("create_deal: {result:?}");
+    };
+    assert_eq!(deal.fees.creation_fee, creation_fee);
+    assert_eq!(deal.fees.escrow_fee, escrow_fee);
+    assert_eq!(
+        ledger.balance_of_subaccount(escrow.canister_id(), treasury_subaccount()),
+        creation_fee
     );
 }
 

@@ -28,27 +28,18 @@ use crate::{
 // Fee snapshot + accessors
 // ---------------------------------------------------------------------------
 
-/// Returns the currently-configured escrow service fee. Called once
-/// per `create_deal` to build the per-deal [`DealFees`] snapshot.
-/// Defaults are sourced from [`crate::types::state::Config::default`].
-#[must_use]
-pub fn load_escrow_fee() -> u128 {
-    CONFIG.with(|c| c.borrow().escrow_fee)
-}
-
-/// Returns the currently-configured anti-spam creation fee. Caller
-/// is responsible for zeroing this for tip flows (no bound
-/// counterparty to spam). Defaults sourced from
-/// [`crate::types::state::Config::default`].
-#[must_use]
-pub fn load_creation_fee() -> u128 {
-    CONFIG.with(|c| c.borrow().creation_fee)
-}
-
 /// Returns the ICRC ledgers a deal may settle in.
 #[must_use]
 pub fn load_allowed_ledgers() -> Vec<Principal> {
     CONFIG.with(|c| c.borrow().allowed_ledgers.clone())
+}
+
+/// Returns `(escrow_fee, creation_fee)` in tokens for a ledger whose
+/// live transfer fee is `ledger_fee`. Called once per `create_deal` to
+/// build the per-deal [`DealFees`] snapshot.
+#[must_use]
+pub fn load_fees_for(ledger_fee: u128) -> (u128, u128) {
+    CONFIG.with(|c| c.borrow().fees_for(ledger_fee))
 }
 
 /// Computes the per-deal fee snapshot from the current configs +
@@ -139,12 +130,12 @@ pub async fn create(
     // canister principal.
     let token_ledger = args.asset.as_icrc()?;
     validation::validate_allowed_ledger(&load_allowed_ledgers(), token_ledger)?;
-    let escrow_fee = load_escrow_fee();
     let ledger_fee = ledger::fee(token_ledger).await?;
+    let (escrow_fee, creation_fee) = load_fees_for(ledger_fee);
     let bound_fees = compute_deal_fees(
         args.amount,
         escrow_fee,
-        load_creation_fee(),
+        creation_fee,
         &dispute_cfg,
         ledger_fee,
     );
@@ -1279,33 +1270,22 @@ mod tests {
 
     // --- fee snapshot + payout math ---
 
-    use super::{compute_deal_fees, load_escrow_fee, payout_after_fees};
+    use super::{compute_deal_fees, load_fees_for, payout_after_fees};
     use crate::{
         memory::CONFIG,
-        types::{
-            dispute::DisputeConfig,
-            state::{Config, DEFAULT_ESCROW_FEE},
-        },
+        types::{dispute::DisputeConfig, state::Config},
     };
 
     #[test]
-    fn load_escrow_fee_returns_default_when_unset() {
-        CONFIG.with(|c| {
-            *c.borrow_mut() = Config::default();
-        });
-        assert_eq!(load_escrow_fee(), DEFAULT_ESCROW_FEE);
-    }
-
-    #[test]
-    fn load_escrow_fee_returns_configured_value() {
+    fn load_fees_for_scales_the_ledger_fee() {
         CONFIG.with(|c| {
             *c.borrow_mut() = Config {
-                dispute_config: DisputeConfig::default(),
-                escrow_fee: 123_456,
+                escrow_fee_multiplier: 3,
+                creation_fee_multiplier: 5,
                 ..Config::default()
             };
         });
-        assert_eq!(load_escrow_fee(), 123_456);
+        assert_eq!(load_fees_for(10), (30, 50));
         // Reset to default to avoid cross-test pollution.
         CONFIG.with(|c| {
             *c.borrow_mut() = Config::default();

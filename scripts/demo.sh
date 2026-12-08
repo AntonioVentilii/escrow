@@ -235,9 +235,9 @@ DAY_NS=86400000000000
 # ---------------------------------------------------------------------------
 
 step "Accepting the demo ledger, configuring 20-second dispute windows and registering three arbitrators"
+escrow demo-admin admin_add_allowed_ledger "(record { ledger = principal \"$LEDGER\" })" >/dev/null
 CONFIG="$(dfx canister call escrow config |
-  sed -E 's/evidence_window_ns = [0-9_]+/evidence_window_ns = 20_000_000_000/; s/voting_window_ns = [0-9_]+/voting_window_ns = 20_000_000_000/' |
-  sed -E "s/allowed_ledgers = vec \{/allowed_ledgers = vec { principal \"$LEDGER\";/")"
+  sed -E 's/evidence_window_ns = [0-9_]+/evidence_window_ns = 20_000_000_000/; s/voting_window_ns = [0-9_]+/voting_window_ns = 20_000_000_000/')"
 dfx canister call escrow update_config "$CONFIG" >/dev/null
 for arb in arb1 arb2 arb3; do
   escrow demo-admin admin_register_arbitrator "(record { \"principal\" = principal \"$(principal_of "$arb")\" })" >/dev/null
