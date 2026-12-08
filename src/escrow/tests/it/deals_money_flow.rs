@@ -23,7 +23,7 @@
 use core::time::Duration;
 use std::sync::Arc;
 
-use candid::Principal;
+use candid::{Nat, Principal};
 use escrow::{
     api::deals::{
         errors::EscrowError,
@@ -465,8 +465,8 @@ fn create_deal_3b_naming_only_the_payer_pays_the_creation_fee() {
 #[test]
 fn create_deal_3b_returns_dispute_reserve_required_without_approval() {
     let (pic, escrow, ledger) = setup();
-    // Recipient does NOT approve. create_deal should fail and the
-    // partially-inserted deal should be rolled forward to Cancelled.
+    // Recipient does NOT approve. create_deal should fail and, since
+    // no money moved, leave no deal behind.
     let result = try_create_bound_deal_as(
         &escrow,
         recipient(),
@@ -478,6 +478,7 @@ fn create_deal_3b_returns_dispute_reserve_required_without_approval() {
         CreateDealResult::Err(EscrowError::DisputeReserveRequired) => {}
         other => panic!("expected DisputeReserveRequired, got {other:?}"),
     }
+    assert_no_deal_stored(&escrow);
 }
 
 #[test]
@@ -485,13 +486,85 @@ fn create_deal_3a_returns_dispute_reserve_required_without_approval() {
     let (pic, escrow, ledger) = setup();
     // Symmetric coverage: payer-creator must also pre-approve at
     // create time. Without an approval the create call fails and
-    // the half-formed deal is rolled forward to Cancelled.
+    // leaves no deal behind.
     let result =
         try_create_bound_deal_as(&escrow, payer(), &ledger, 1_000_000_000, far_future(&pic));
     match result {
         CreateDealResult::Err(EscrowError::DisputeReserveRequired) => {}
         other => panic!("expected DisputeReserveRequired, got {other:?}"),
     }
+    assert_no_deal_stored(&escrow);
+}
+
+#[test]
+fn create_deal_refunds_the_reserve_and_keeps_the_deal_when_the_creation_fee_fails() {
+    let (pic, escrow, ledger) = setup();
+    let lf = ledger.fee;
+    let amount: u128 = 1_000_000_000;
+    // Under the default 5% arbitration fee the reserve is `amount / 40`.
+    // Approving only the reserve pull leaves nothing for the creation fee.
+    let reserve = amount / 40;
+    ledger.approve(recipient(), escrow.canister_id(), reserve + lf);
+    let recipient_before = ledger.balance_of_owner(recipient());
+
+    let result = try_create_bound_deal_as(&escrow, recipient(), &ledger, amount, far_future(&pic));
+
+    match result {
+        CreateDealResult::Err(EscrowError::CreationFeeRequired) => {}
+        other => panic!("expected CreationFeeRequired, got {other:?}"),
+    }
+    let deal = use_get_deal(&escrow, recipient(), 1);
+    assert_eq!(deal.status, DealStatus::Cancelled);
+    assert_eq!(
+        recipient_before - ledger.balance_of_owner(recipient()),
+        2 * lf,
+        "the reserve comes back minus the pull and refund ledger fees"
+    );
+    assert_eq!(
+        ledger.balance_of_subaccount(escrow.canister_id(), deal.escrow_subaccount.clone()),
+        0
+    );
+}
+
+#[test]
+fn failed_creates_do_not_grow_the_state() {
+    let (pic, escrow, ledger) = setup();
+    for _ in 0..3 {
+        let result =
+            try_create_bound_deal_as(&escrow, payer(), &ledger, 1_000_000_000, far_future(&pic));
+        assert!(
+            matches!(
+                result,
+                CreateDealResult::Err(EscrowError::DisputeReserveRequired)
+            ),
+            "create_deal: {result:?}"
+        );
+    }
+    assert_no_deal_stored(&escrow);
+
+    ledger.approve(
+        payer(),
+        escrow.canister_id(),
+        payer_create_approval(1_000_000_000, ledger.fee),
+    );
+    let deal = create_bound_deal_as(&escrow, payer(), &ledger, 1_000_000_000, far_future(&pic));
+    assert_eq!(deal.status, DealStatus::Created);
+}
+
+/// After a create that moved no money, the canister holds no deal:
+/// it is neither readable nor counted as an ICRC-7 token.
+fn assert_no_deal_stored(escrow: &PicCanister) {
+    let result: GetDealResult = escrow
+        .query(payer(), "get_deal", (1_u64,))
+        .expect("get_deal call");
+    assert!(
+        matches!(result, GetDealResult::Err(EscrowError::NotFound)),
+        "get_deal: {result:?}"
+    );
+    let supply: Nat = escrow
+        .query(payer(), "icrc7_total_supply", ())
+        .expect("icrc7_total_supply call");
+    assert_eq!(supply, Nat::from(0_u32));
 }
 
 // ---------------------------------------------------------------------------

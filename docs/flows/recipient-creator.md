@@ -63,7 +63,7 @@ Both flows reach `Funded` once both consents are `Accepted` (which only happens 
 
 ## Failure mode at create time
 
-If the recipient hasn't approved the canister to pull `DC/2 + creation_fee` before calling `create_deal`, the call fails. The error variant depends on which transfer failed: `EscrowError::DisputeReserveRequired` if the big deposit failed first, `EscrowError::CreationFeeRequired` if the big deposit succeeded but the treasury transfer failed (in which case the big deposit is refunded back). Either way the half-formed deal is rolled forward to `Cancelled` automatically — **no stuck `Created` records**.
+If the recipient hasn't approved the canister to pull `DC/2 + creation_fee` before calling `create_deal`, the call fails. The error variant depends on which transfer failed: `EscrowError::DisputeReserveRequired` if the big deposit failed first, `EscrowError::CreationFeeRequired` if the big deposit succeeded but the treasury transfer failed (in which case the big deposit is refunded back). If the ledger refused the big deposit no money has moved and no deal is stored, so failed calls cannot grow the canister state; if the outcome is uncertain (the call was rejected or its reply could not be read) the deal is kept as `Cancelled` instead, so its subaccount stays on record. If the treasury transfer failed, the half-formed deal is rolled forward to `Cancelled` after the refund, keeping a record of the money that moved. Either way there are **no stuck `Created` records**.
 
 ```mermaid
 sequenceDiagram
@@ -76,7 +76,7 @@ sequenceDiagram
     Note over E: insert deal (Created)
     E->>L: transfer_from(R → escrow, DC/2)
     L-->>E: insufficient allowance
-    E->>E: roll deal forward to Cancelled
+    E->>E: remove the deal
     E-->>R: Err(DisputeReserveRequired)
 ```
 

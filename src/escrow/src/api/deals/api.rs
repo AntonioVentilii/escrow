@@ -33,7 +33,7 @@ use crate::{
 /// unbound recipient can later claim the deal.
 ///
 /// The creator's deposit is pulled via ICRC-2 inside this call. If it
-/// fails the deal is stored as `Cancelled` and the call returns an error:
+/// fails no deal is stored and the call returns an error:
 /// `DisputeReserveRequired` for a bound deal, the ledger's own
 /// `TransferFailed` / `LedgerError` for a tip (which has no reserve).
 #[update(guard = "caller_is_not_anonymous")]
