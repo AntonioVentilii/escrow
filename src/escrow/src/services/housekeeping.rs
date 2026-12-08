@@ -8,9 +8,6 @@ use crate::services::{disputes, expiry};
 /// How often the automatic expiry sweep runs (5 minutes).
 const SWEEP_INTERVAL: Duration = Duration::from_mins(5);
 
-/// Maximum number of expired deals to process per sweep cycle.
-const SWEEP_BATCH_LIMIT: u32 = 50;
-
 /// How often the dispute auto-finalize sweep runs.
 /// Same cadence as the expiry sweep — both operate on time-driven
 /// deadlines that don't need sub-minute granularity.
@@ -32,7 +29,7 @@ thread_local! {
 /// Starts a repeating timer that automatically refunds expired funded deals.
 ///
 /// Called once from `#[init]` and `#[post_upgrade]`. The timer fires every
-/// [`SWEEP_INTERVAL`]; each cycle processes up to [`SWEEP_BATCH_LIMIT`] deals.
+/// [`SWEEP_INTERVAL`]; each cycle processes up to [`expiry::MAX_EXPIRED_BATCH`] deals.
 /// A re-entrancy guard ensures at most one sweep is in-flight at a time.
 pub fn start_expiry_sweep() {
     set_timer_interval(SWEEP_INTERVAL, || async {
@@ -41,7 +38,7 @@ pub fn start_expiry_sweep() {
         }
         spawn(async {
             let _guard = SweepGuard;
-            let _ = expiry::process_expired(SWEEP_BATCH_LIMIT).await;
+            let _ = expiry::process_expired(expiry::MAX_EXPIRED_BATCH).await;
         });
     });
 }
