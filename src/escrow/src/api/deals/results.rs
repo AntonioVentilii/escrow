@@ -3,7 +3,7 @@ use candid::{CandidType, Deserialize, Principal};
 use super::errors::EscrowError;
 use crate::types::{
     asset::Asset,
-    deal::{Consent, Deal, DealFees, DealId, DealStatus, Signature},
+    deal::{Consent, Deal, DealFees, DealId, DealStatus, PendingPayout, Signature},
     dispute::DisputeId,
     ledger_types::Account,
 };
@@ -112,6 +112,11 @@ pub struct DealView {
     /// Recipient's settlement signature; mirrors
     /// [`Self::payer_signature`].
     pub recipient_signature: Signature,
+    /// A payout stopped after its first transfer; see
+    /// [`Deal::pending_payout`]. A client shows it as "payout in
+    /// progress": any retry of `accept_deal`, `reclaim_deal` or the
+    /// expiry sweep finishes it.
+    pub pending_payout: Option<PendingPayout>,
 }
 
 impl From<&Deal> for DealView {
@@ -142,6 +147,7 @@ impl From<&Deal> for DealView {
             fees: deal.fees.clone(),
             payer_signature: deal.payer_signature.clone(),
             recipient_signature: deal.recipient_signature.clone(),
+            pending_payout: deal.pending_payout.clone(),
         }
     }
 }
@@ -231,6 +237,7 @@ mod tests {
             fees: DealFees::default(),
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
+            pending_payout: None,
         };
         let view = DealView::from(&deal);
         assert_eq!(view.title.as_deref(), Some("Test tip"));
@@ -275,6 +282,7 @@ mod tests {
             fees: DealFees::default(),
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
+            pending_payout: None,
         };
         let view = ClaimableDealView::from(&deal);
         assert!(view.is_recipient_bound);

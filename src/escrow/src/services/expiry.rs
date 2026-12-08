@@ -68,6 +68,12 @@ pub(crate) async fn dispatch_one_expired(deal_id: DealId, now: u64) -> Result<()
         return Err(EscrowError::AlreadyFinalised);
     }
 
+    // A payout that stopped after its first transfer finishes as
+    // recorded, whatever the signatures say now.
+    if let Some(finished) = deals::finish_pending_payout(deal_id, canister_self(), now).await {
+        return finished.map(|_| ());
+    }
+
     // Tip flow: refund to payer (legacy behaviour). Signing is
     // disabled for tips so signatures are irrelevant here.
     if deal.recipient.is_none() {

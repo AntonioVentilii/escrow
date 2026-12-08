@@ -23,7 +23,7 @@
 use core::time::Duration;
 use std::sync::Arc;
 
-use candid::{Nat, Principal};
+use candid::{decode_one, encode_one, Nat, Principal};
 use escrow::{
     api::deals::{
         errors::EscrowError,
@@ -42,7 +42,7 @@ use escrow::{
         deal::{DealStatus, Signature},
     },
 };
-use pocket_ic::PocketIc;
+use pocket_ic::{PocketIc, PocketIcBuilder};
 
 use crate::utils::{
     icrc_ledger::{IcrcLedger, IcrcLedgerBuilder},
@@ -387,6 +387,106 @@ fn accept_deal_3a_settles_with_two_sided_reserve_math() {
         escrow_fee,
         "subaccount retains exactly EF after settle",
     );
+}
+
+#[test]
+fn settlement_stopped_after_the_first_transfer_finishes_on_retry() {
+    // The ledger lives on another subnet, so the settlement's two
+    // transfers are rounds apart and the ledger can be stopped between
+    // them.
+    let pic = Arc::new(
+        PocketIcBuilder::new()
+            .with_application_subnet()
+            .with_application_subnet()
+            .build(),
+    );
+    let escrow = PicCanisterBuilder::new("escrow")
+        .with_controllers(vec![admin()])
+        .deploy_to(&pic);
+    let escrow_subnet = pic.get_subnet(escrow.canister_id()).expect("escrow subnet");
+    let ledger_subnet = pic
+        .topology()
+        .get_app_subnets()
+        .into_iter()
+        .find(|subnet| *subnet != escrow_subnet)
+        .expect("a second application subnet");
+    let ledger = IcrcLedgerBuilder::new()
+        .with_initial_balance(payer(), 1_000_000_000_000)
+        .with_initial_balance(recipient(), 1_000_000_000_000)
+        .on_subnet(ledger_subnet)
+        .deploy_to(&pic);
+    ledger.allow_in(&escrow, admin());
+    let amount: u128 = 1_000_000_000;
+    let lf = ledger.fee;
+    let ledger_controller = Principal::from_slice(&[10, 0, 1]);
+    let deal = setup_funded_3a_deal(&pic, &escrow, &ledger, amount, far_future(&pic));
+    let dc_half = deal.fees.dispute_reserve_per_party;
+    let escrow_fee = deal.fees.escrow_fee;
+    let subaccount = deal.escrow_subaccount.clone();
+    accept(&escrow, recipient(), deal.id);
+
+    let recipient_pre = ledger.balance_of_owner(recipient());
+    let payer_pre = ledger.balance_of_owner(payer());
+    let recipient_paid = recipient_pre + amount - escrow_fee + dc_half - lf;
+
+    // The payer's Yes starts the settlement. The ledger stops right
+    // after the recipient's transfer, so the payer's reserve refund
+    // fails.
+    let message = pic
+        .submit_call(
+            escrow.canister_id(),
+            payer(),
+            "sign_yes",
+            encode_one(FundDealArgs { deal_id: deal.id }).expect("encode"),
+        )
+        .expect("submit sign_yes");
+    for _ in 0..200 {
+        if ledger.balance_of_owner(recipient()) == recipient_paid {
+            break;
+        }
+        pic.tick();
+    }
+    assert_eq!(ledger.balance_of_owner(recipient()), recipient_paid);
+    pic.stop_canister(ledger.principal(), Some(ledger_controller))
+        .expect("stop ledger");
+    let reply = pic.await_call(message).expect("sign_yes reply");
+    let stopped: SignDealResult = decode_one(&reply).expect("decode");
+    assert!(matches!(stopped, SignDealResult::Err(_)), "{stopped:?}");
+    pic.start_canister(ledger.principal(), Some(ledger_controller))
+        .expect("start ledger");
+
+    let half_paid = use_get_deal(&escrow, payer(), deal.id);
+    assert_eq!(half_paid.status, DealStatus::Funded);
+    assert_eq!(
+        half_paid.pending_payout.as_ref().map(|p| &p.target_status),
+        Some(&DealStatus::Settled)
+    );
+
+    // The payer cannot turn the half-paid settlement into a dispute.
+    let flipped: SignDealResult = escrow
+        .update(payer(), "sign_no", (FundDealArgs { deal_id: deal.id },))
+        .expect("sign_no call");
+    assert!(
+        matches!(
+            flipped,
+            SignDealResult::Err(EscrowError::InvalidState { .. })
+        ),
+        "{flipped:?}"
+    );
+
+    // Any retry finishes the same payout without paying the recipient
+    // again; a second retry moves nothing.
+    for _ in 0..2 {
+        let settled = accept(&escrow, recipient(), deal.id);
+        assert_eq!(settled.status, DealStatus::Settled);
+        assert_eq!(settled.pending_payout, None);
+        assert_eq!(ledger.balance_of_owner(recipient()), recipient_paid);
+        assert_eq!(ledger.balance_of_owner(payer()) - payer_pre, dc_half - lf);
+        assert_eq!(
+            ledger.balance_of_subaccount(escrow.canister_id(), subaccount.clone()),
+            escrow_fee
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
