@@ -301,7 +301,7 @@ mod tests {
         memory::insert_new_deal,
         types::{
             asset::Asset,
-            deal::{Consent, Deal, DealFees, DealMetadata, DealStatus, Signature},
+            deal::{Consent, Deal, DealFees, DealMetadata, DealStatus, Signature, TokenSnapshot},
             icrc7::{Icrc7TransferArg, Icrc7TransferResponse, Value, COLLECTION_NAME},
             ledger_types::Account,
         },
@@ -317,6 +317,7 @@ mod tests {
             payer: Some(payer),
             recipient,
             asset: Asset::Icrc(test_principal(99)),
+            token: TokenSnapshot::default(),
             amount: 1000,
             created_at_ns: 100,
             created_by: payer,

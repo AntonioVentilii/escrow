@@ -235,6 +235,10 @@ pub async fn transfer_from(
 - `Nat` always decoded via `nat_to_u128` (not direct `as u128`).
 - New ICRC method? Add a new helper in `ledger.rs`. Don't inline `Call`
   construction in a service.
+- Token metadata (symbol, name, decimals, fee) belongs to the ledger and can
+  change. `create_deal` reads it once with `ledger::token_metadata`
+  (`icrc1_metadata`) and snapshots it on the deal (`Deal.token`,
+  `DealFees.ledger_fee_at_create`); nothing else stores it.
 
 ## Caller guards
 

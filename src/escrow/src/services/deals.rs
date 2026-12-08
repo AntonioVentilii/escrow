@@ -78,23 +78,6 @@ pub fn compute_deal_fees(
     }
 }
 
-/// Computes the recipient's payout on a happy-path `Settled` or
-/// `Refunded` transition: `amount − escrow_fee − ledger_fee` so
-/// the recipient gets exactly the value they were quoted at create
-/// time and the escrow subaccount retains `escrow_fee` (which
-/// stays locked in the per-deal subaccount as the operator's
-/// share; a sweeper is out of scope for now).
-///
-/// Saturating arithmetic — if `amount < escrow_fee + ledger_fee`
-/// the function returns `0`. The `validate_min_amount` check at
-/// create time prevents production deals from hitting this case.
-#[must_use]
-pub fn payout_after_fees(amount: u128, fees: &DealFees, ledger_fee: u128) -> u128 {
-    amount
-        .saturating_sub(fees.escrow_fee)
-        .saturating_sub(ledger_fee)
-}
-
 // ---------------------------------------------------------------------------
 // Commands
 // ---------------------------------------------------------------------------
@@ -122,17 +105,19 @@ pub async fn create(
     let (payer, recipient, payer_consent, recipient_consent) =
         validation::resolve_parties(caller, args.payer, args.recipient)?;
 
-    // Snapshot every fee against the deal at create time. The
-    // ledger fee is queried live and stored on the snapshot for
-    // audit + the min-amount check, but every subsequent transfer
-    // re-queries it — the operator absorbs any drift between
-    // create-time and runtime fees out of `escrow_fee`. A failure
-    // to reach the ledger aborts the create (no stuck deals); the
-    // `args.asset` ICRC variant must therefore wrap a real ICRC-1
-    // canister principal.
+    // Snapshot the token and every fee against the deal at create
+    // time, from one `icrc1_metadata` call. The ledger fee is stored
+    // for the record and the min-amount check, but every later
+    // transfer re-queries it and takes it out of the amount it sends:
+    // if the ledger raises its fee after create, the party receiving
+    // that transfer gets less, and `escrow_fee` is unaffected. A
+    // failure to reach the ledger aborts the create (no stuck deals).
     let token_ledger = args.asset.as_icrc()?;
     validation::validate_allowed_ledger(&load_allowed_ledgers(), token_ledger)?;
-    let ledger_fee = ledger::fee(token_ledger).await?;
+    let ledger::TokenMetadata {
+        token,
+        fee: ledger_fee,
+    } = ledger::token_metadata(token_ledger).await?;
     let (escrow_fee, creation_fee) = load_fees_for(ledger_fee);
     let bound_fees = compute_deal_fees(
         args.amount,
@@ -181,6 +166,7 @@ pub async fn create(
         payer,
         recipient,
         asset: asset_for_deal,
+        token,
         amount: args.amount,
         created_at_ns: now,
         created_by: caller,
@@ -1209,7 +1195,7 @@ mod tests {
         subaccounts::derive_deal_subaccount,
         types::{
             asset::Asset,
-            deal::{Consent, Deal, DealFees, DealMetadata, DealStatus, Signature},
+            deal::{Consent, Deal, DealFees, DealMetadata, DealStatus, Signature, TokenSnapshot},
         },
     };
 
@@ -1233,6 +1219,7 @@ mod tests {
             payer,
             recipient,
             asset: Asset::Icrc(ledger_principal()),
+            token: TokenSnapshot::default(),
             amount: 1_000_000,
             created_at_ns: 100,
             created_by: payer.or(recipient).unwrap_or(test_principal(1)),
@@ -1357,7 +1344,7 @@ mod tests {
 
     // --- fee snapshot + payout math ---
 
-    use super::{compute_deal_fees, load_fees_for, payout_after_fees};
+    use super::{compute_deal_fees, load_fees_for};
     use crate::{
         memory::CONFIG,
         types::{dispute::DisputeConfig, state::Config},
@@ -1412,31 +1399,5 @@ mod tests {
         let cfg = DisputeConfig::default();
         let fees = compute_deal_fees(1_000_000, 20_000, 0, &cfg, 10_000);
         assert_eq!(fees.creation_fee, 0);
-    }
-
-    #[test]
-    fn payout_after_fees_subtracts_ef_plus_lf() {
-        let fees = DealFees {
-            escrow_fee: 20_000,
-            dispute_reserve_per_party: 5_000,
-            withdraw_fee_pct: 25,
-            ledger_fee_at_create: 10_000,
-            creation_fee: 20_000,
-        };
-        // amount = 1_000_000, EF=20_000, live_LF=10_000 → 970_000.
-        assert_eq!(payout_after_fees(1_000_000, &fees, 10_000), 970_000);
-    }
-
-    #[test]
-    fn payout_after_fees_saturates_at_zero_on_underflow() {
-        let fees = DealFees {
-            escrow_fee: 1_000_000,
-            dispute_reserve_per_party: 0,
-            withdraw_fee_pct: 25,
-            ledger_fee_at_create: 10_000,
-            creation_fee: 0,
-        };
-        // amount < EF + LF → saturating_sub clamps to 0.
-        assert_eq!(payout_after_fees(500_000, &fees, 10_000), 0);
     }
 }

@@ -22,7 +22,10 @@ use escrow::{
             },
         },
     },
-    types::{asset::Asset, deal::DealStatus},
+    types::{
+        asset::Asset,
+        deal::{DealStatus, TokenSnapshot},
+    },
 };
 use pocket_ic::PocketIc;
 
@@ -345,11 +348,14 @@ fn a_tip_pays_fees_in_the_units_of_its_own_ledger() {
         .deploy_to(&pic);
     let ledger = IcrcLedgerBuilder::new()
         .with_transfer_fee(ledger_fee)
+        .with_decimals(18)
         .with_initial_balance(payer(), 10 * amount)
         .deploy_to(&pic);
     ledger.allow_in(&escrow, admin());
 
     let tip = create_tip_of(&pic, &escrow, &ledger, amount);
+    assert_eq!(tip.token.decimals, 18);
+    assert_eq!(tip.fees.ledger_fee_at_create, ledger_fee);
     let fees: FeesView = escrow
         .query(payer(), "get_fees", ())
         .expect("get_fees call");
@@ -367,4 +373,22 @@ fn a_tip_pays_fees_in_the_units_of_its_own_ledger() {
         ledger.balance_of_owner(claimer()),
         amount - tip.fees.escrow_fee - ledger_fee
     );
+}
+
+#[test]
+fn a_deal_records_the_token_as_its_ledger_describes_it() {
+    let (pic, escrow, ledger) = setup();
+
+    let tip = create_tip(&pic, &escrow, &ledger);
+
+    assert_eq!(
+        tip.token,
+        TokenSnapshot {
+            symbol: "TEST".to_owned(),
+            name: "Test Token".to_owned(),
+            decimals: 8,
+        }
+    );
+    assert_eq!(tip.fees.ledger_fee_at_create, ledger.fee);
+    assert_eq!(get_deal(&escrow, tip.id).token, tip.token);
 }

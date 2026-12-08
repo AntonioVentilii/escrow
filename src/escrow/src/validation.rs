@@ -822,7 +822,9 @@ mod tests {
         subaccounts::derive_deal_subaccount,
         types::{
             asset::Asset,
-            deal::{Consent, Deal, DealMetadata, DealStatus, PendingPayout, Signature},
+            deal::{
+                Consent, Deal, DealMetadata, DealStatus, PendingPayout, Signature, TokenSnapshot,
+            },
         },
     };
 
@@ -840,6 +842,7 @@ mod tests {
             payer,
             recipient,
             asset: Asset::Icrc(test_principal(99)),
+            token: TokenSnapshot::default(),
             amount: 1000,
             created_at_ns: 100,
             created_by: payer.or(recipient).unwrap_or(test_principal(1)),
@@ -1286,6 +1289,7 @@ mod tests {
             payer: Some(creator),
             recipient: None,
             asset: Asset::Icrc(test_principal(99)),
+            token: TokenSnapshot::default(),
             amount: 1000,
             created_at_ns: 100,
             created_by: creator,

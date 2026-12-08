@@ -1,4 +1,4 @@
-use candid::{CandidType, Deserialize, Nat, Principal};
+use candid::{CandidType, Deserialize, Int, Nat, Principal};
 
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub struct Account {
@@ -50,4 +50,13 @@ pub enum TransferFromError {
     Duplicate { duplicate_of: Nat },
     TemporarilyUnavailable,
     GenericError { error_code: Nat, message: String },
+}
+
+/// A value in an ICRC-1 `icrc1_metadata` entry.
+#[derive(CandidType, Deserialize, Clone, Debug)]
+pub enum MetadataValue {
+    Nat(Nat),
+    Int(Int),
+    Text(String),
+    Blob(Vec<u8>),
 }

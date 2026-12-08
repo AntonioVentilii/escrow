@@ -427,6 +427,13 @@ impl IcrcLedgerBuilder {
         self
     }
 
+    /// Sets the ledger's decimals, to stand in for tokens whose units
+    /// differ from ICP's.
+    pub fn with_decimals(mut self, decimals: u8) -> Self {
+        self.decimals = decimals;
+        self
+    }
+
     /// Sets the ledger's transfer fee, to stand in for tokens whose
     /// units differ from ICP's.
     pub fn with_transfer_fee(mut self, fee: u128) -> Self {
