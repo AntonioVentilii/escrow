@@ -127,7 +127,20 @@ pub async fn raw_rand() -> Result<(Vec<u8>,), EscrowError> {
 }
 
 fn nat_to_u128(nat: &Nat) -> Result<u128, EscrowError> {
-    let s = nat.0.to_string();
-    s.parse::<u128>()
+    u128::try_from(&nat.0)
         .map_err(|_| EscrowError::LedgerError("Block index exceeds u128".to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use candid::Nat;
+
+    use super::nat_to_u128;
+
+    #[test]
+    fn nat_to_u128_takes_every_u128_and_nothing_above() {
+        assert_eq!(nat_to_u128(&Nat::from(0_u128)).ok(), Some(0));
+        assert_eq!(nat_to_u128(&Nat::from(u128::MAX)).ok(), Some(u128::MAX));
+        assert!(nat_to_u128(&(Nat::from(u128::MAX) + 1_u128)).is_err());
+    }
 }
