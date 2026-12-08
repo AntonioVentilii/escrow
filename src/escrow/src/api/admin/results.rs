@@ -19,14 +19,16 @@ use crate::{
 /// `update_config` calls never retroactively alter in-flight deals.
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub struct FeesView {
-    /// Per-deal escrow service fee in the deal's token. Charged on
-    /// every terminal state. Mirrors [`Config::escrow_fee`].
-    pub escrow_fee: u128,
-    /// Per-deal anti-spam creation fee. Pulled from the creator at
-    /// `create_deal` time on bound deals and routed to the treasury
-    /// subaccount; tips (`recipient = None`) skip it. Mirrors
-    /// [`Config::creation_fee`].
-    pub creation_fee: u128,
+    /// Per-deal escrow service fee, as a multiple of the deal ledger's
+    /// `icrc1_fee`. Charged on every terminal state. Mirrors
+    /// [`Config::escrow_fee_multiplier`].
+    pub escrow_fee_multiplier: u32,
+    /// Per-deal anti-spam creation fee, as a multiple of the deal
+    /// ledger's `icrc1_fee`. Pulled from the creator at `create_deal`
+    /// time on bound deals and routed to the treasury subaccount; tips
+    /// (`recipient = None`) skip it. Mirrors
+    /// [`Config::creation_fee_multiplier`].
+    pub creation_fee_multiplier: u32,
     /// Arbitration fee in basis points of the disputed amount
     /// (`10_000` = 100%). Mirrors
     /// [`crate::types::dispute::DisputeConfig::arbitration_fee_bps`].
@@ -47,8 +49,8 @@ pub struct FeesView {
 impl From<&Config> for FeesView {
     fn from(cfg: &Config) -> Self {
         Self {
-            escrow_fee: cfg.escrow_fee,
-            creation_fee: cfg.creation_fee,
+            escrow_fee_multiplier: cfg.escrow_fee_multiplier,
+            creation_fee_multiplier: cfg.creation_fee_multiplier,
             arbitration_fee_bps: cfg.dispute_config.arbitration_fee_bps,
             arbitration_min_fee: cfg.dispute_config.arbitration_min_fee,
             withdraw_fee_pct: cfg.dispute_config.withdraw_fee_pct,

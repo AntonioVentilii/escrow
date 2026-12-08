@@ -230,7 +230,8 @@ fn short_expiry(pic: &PocketIc) -> u64 {
     now_ns + bump
 }
 
-/// Default `Config.creation_fee` from `escrow::types::state`. Tests
+/// Default creation fee on the test ledger: `Config.creation_fee_multiplier`
+/// (2) times its transfer fee (`10_000`). Tests
 /// that need to pre-approve the creator's deposit hard-code this
 /// rather than reading it from the canister, so the approval call
 /// can fire BEFORE `create_deal`.

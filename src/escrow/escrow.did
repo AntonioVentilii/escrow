@@ -9,6 +9,9 @@ type AcceptDealArgs = record {
 };
 type AcceptDealResult = variant { Ok : DealView; Err : EscrowError };
 type Account = record { owner : principal; subaccount : opt blob };
+// Arguments for `admin_add_allowed_ledger` and
+// `admin_remove_allowed_ledger`: the ICRC ledger's canister id.
+type AdminAllowedLedgerArgs = record { ledger : principal };
 // Arguments for `admin_register_arbitrator`.
 //
 // Idempotent — calling for an already-registered principal returns
@@ -180,29 +183,28 @@ type ClaimableDealView = record {
 };
 // Global configuration for the Escrow canister.
 type Config = record {
-	// Per-deal escrow service fee, in the deal's token. Charged on
-	// every terminal state. Defaults to [`DEFAULT_ESCROW_FEE`].
-	// Snapshotted into each `Deal.fees.escrow_fee` at `create_deal`
-	// time; subsequent `update_config` changes do not retroactively
-	// alter in-flight deals.
-	escrow_fee : nat;
-	// Per-deal anti-spam creation fee. Pulled from the creator at
-	// `create_deal` time on bound deals (recipient is `Some`) and
-	// routed to the canister's treasury subaccount. Tips
-	// (`recipient = None`) skip it entirely — there's no
-	// counterparty to spam-harass. Defaults to
-	// [`DEFAULT_CREATION_FEE`]. Snapshotted into each
-	// `Deal.fees.creation_fee` at create time; subsequent
-	// `update_config` changes do not retroactively alter
-	// in-flight deals.
-	creation_fee : nat;
-	// ICRC ledgers a deal may settle in. `create_deal` refuses any other
-	// ledger with `UnsupportedAsset` before calling it, so nobody can
-	// make the canister wait on a ledger that never answers or pass
-	// off a look-alike token. Defaults to [`ICP_LEDGER`] and
-	// [`TESTICP_LEDGER`]; the fees above are in base units of every
-	// listed ledger, so only add ledgers whose units they suit.
+	// Per-deal escrow service fee, as a multiple of the deal ledger's
+	// transfer fee. Charged on every terminal state. Defaults to
+	// [`DEFAULT_ESCROW_FEE_MULTIPLIER`]. The fee in tokens is
+	// snapshotted into each `Deal.fees.escrow_fee` at `create_deal`
+	// time; subsequent changes do not retroactively alter in-flight
+	// deals.
+	escrow_fee_multiplier : nat32;
+	// ICRC ledgers a deal may settle in. `create_deal` refuses any
+	// other ledger with `UnsupportedAsset` before calling it, so
+	// nobody can make the canister wait on a ledger that never answers
+	// or pass off a look-alike token. The controller changes it with
+	// `admin_add_allowed_ledger` / `admin_remove_allowed_ledger`.
+	// Defaults to [`DEFAULT_LEDGERS`].
 	allowed_ledgers : vec principal;
+	// Per-deal anti-spam creation fee, as a multiple of the deal
+	// ledger's transfer fee. Pulled from the creator at `create_deal`
+	// time on bound deals (recipient is `Some`) and routed to the
+	// canister's treasury subaccount. Tips (`recipient = None`) skip
+	// it entirely — there's no counterparty to spam-harass. Defaults
+	// to [`DEFAULT_CREATION_FEE_MULTIPLIER`]. The fee in tokens is
+	// snapshotted into each `Deal.fees.creation_fee` at create time.
+	creation_fee_multiplier : nat32;
 	// Admin-tunable dispute parameters. Fallback is whole-struct
 	// (`update_config` replaces the entire `DisputeConfig` — there
 	// is no per-field "leave unchanged" merge mechanism).
@@ -264,8 +266,9 @@ type DealFees = record {
 	// Escrow service fee in the deal's token. Charged on every
 	// terminal state (`Settled`, `Refunded`, `Cancelled` with a
 	// committed reserve, `Rejected` with a committed reserve,
-	// `ArbitratedSettled`, `ArbitratedRefunded`). Snapshot of
-	// `Config.escrow_fee` at `create_deal` time.
+	// `ArbitratedSettled`, `ArbitratedRefunded`). Snapshot, in tokens,
+	// of `Config.escrow_fee_multiplier` times the ledger's transfer fee
+	// at `create_deal` time.
 	escrow_fee : nat;
 	// Anti-spam creation fee in the deal's token. Pulled from the
 	// creator at `create_deal` time and routed to the canister's
@@ -273,8 +276,9 @@ type DealFees = record {
 	// (`subaccounts::TREASURY_SUBACCOUNT`). Always forfeited —
 	// never refunded on any terminal — so a creator who spams
 	// deals at counterparties they know will reject still pays
-	// the per-deal stamp. Snapshot of `Config.creation_fee` at
-	// create time. Set to `0` for tip flows (no bound counterparty
+	// the per-deal stamp. Snapshot, in tokens, of
+	// `Config.creation_fee_multiplier` times the ledger's transfer fee
+	// at create time. Set to `0` for tip flows (no bound counterparty
 	// to spam, so no deterrent needed).
 	creation_fee : nat;
 	// Reduced-fee percentage the arbitrator panel receives when
@@ -686,20 +690,22 @@ type Evidence = record {
 // (see `services::deals::compute_deal_fees`) — subsequent
 // `update_config` calls never retroactively alter in-flight deals.
 type FeesView = record {
-	// Per-deal escrow service fee in the deal's token. Charged on
-	// every terminal state. Mirrors [`Config::escrow_fee`].
-	escrow_fee : nat;
-	// Per-deal anti-spam creation fee. Pulled from the creator at
-	// `create_deal` time on bound deals and routed to the treasury
-	// subaccount; tips (`recipient = None`) skip it. Mirrors
-	// [`Config::creation_fee`].
-	creation_fee : nat;
+	// Per-deal escrow service fee, as a multiple of the deal ledger's
+	// `icrc1_fee`. Charged on every terminal state. Mirrors
+	// [`Config::escrow_fee_multiplier`].
+	escrow_fee_multiplier : nat32;
 	// Minimum arbitration fee in the deal's token. The effective
 	// arbitration fee is
 	// `max(arbitration_min_fee, amount * arbitration_fee_bps / 10_000)`.
 	// Mirrors
 	// [`crate::types::dispute::DisputeConfig::arbitration_min_fee`].
 	arbitration_min_fee : nat;
+	// Per-deal anti-spam creation fee, as a multiple of the deal
+	// ledger's `icrc1_fee`. Pulled from the creator at `create_deal`
+	// time on bound deals and routed to the treasury subaccount; tips
+	// (`recipient = None`) skip it. Mirrors
+	// [`Config::creation_fee_multiplier`].
+	creation_fee_multiplier : nat32;
 	// Arbitration fee in basis points of the disputed amount
 	// (`10_000` = 100%). Mirrors
 	// [`crate::types::dispute::DisputeConfig::arbitration_fee_bps`].
@@ -923,6 +929,10 @@ service : () -> {
 	// automatically set to `Accepted`. The deal transitions from `Funded` to
 	// `Settled`.
 	accept_deal : (AcceptDealArgs) -> (AcceptDealResult);
+	// Adds an ICRC ledger to the ones `create_deal` accepts. Idempotent.
+	//
+	// This method is gated to canister controllers.
+	admin_add_allowed_ledger : (AdminAllowedLedgerArgs) -> (UpdateConfigResult);
 	// Registers `args.principal` as an arbitrator. Curated registration —
 	// only canister controllers can add arbitrators to the pool.
 	//
@@ -933,6 +943,13 @@ service : () -> {
 	// calling controller.
 	admin_register_arbitrator : (AdminRegisterArbitratorArgs) -> (
 		AdminRegisterArbitratorResult
+	);
+	// Removes an ICRC ledger from the ones `create_deal` accepts.
+	// Idempotent; deals already on that ledger are unaffected.
+	//
+	// This method is gated to canister controllers.
+	admin_remove_allowed_ledger : (AdminAllowedLedgerArgs) -> (
+		UpdateConfigResult
 	);
 	// Sets an arbitrator's status. All transitions are allowed (Active ↔
 	// Suspended ↔ Deregistered). Self-transitions are no-op success.
@@ -1060,6 +1077,10 @@ service : () -> {
 	// have a different fee snapshot in its `Deal.fees` field — see
 	// `services::deals::compute_deal_fees` — because `update_config`
 	// never retroactively alters in-flight deals.
+	//
+	// The escrow and creation fees are multiples of the deal ledger's own
+	// transfer fee: a client reads `icrc1_fee` from the ledger and
+	// multiplies, so the quote is right in every token's units.
 	get_fees : () -> (FeesView) query;
 	// Returns a reduced public view of a dispute (no party / panel
 	// principals, no evidence URLs). Any non-anonymous caller may query.
@@ -1149,6 +1170,10 @@ service : () -> {
 	icrc7_transfer : (vec Icrc7TransferArg) -> (vec opt Icrc7TransferResponse);
 	// Returns the transaction deduplication window. Currently `None`.
 	icrc7_tx_window : () -> (opt nat) query;
+	// Returns the ICRC ledgers `create_deal` accepts, as canister ids.
+	// Public, like [`get_fees`]: a client reads each token's symbol,
+	// decimals and fee from the ledger itself.
+	list_allowed_ledgers : () -> (vec principal) query;
 	// Lists registered arbitrators with optional `status` and `min_score`
 	// filters and pagination.
 	list_arbitrators : (ListArbitratorsArgs) -> (vec ArbitratorProfile) query;

@@ -48,7 +48,8 @@ use crate::utils::{
 };
 
 const AMOUNT: u128 = 1_000_000_000;
-/// Default `Config.creation_fee`, pulled from the creator at create.
+/// Default creation fee on the test ledger (twice its transfer fee),
+/// pulled from the creator at create.
 const CREATION_FEE: u128 = 20_000;
 /// Default evidence window (3 days) and voting window (2 days), plus a margin.
 const PAST_EVIDENCE: Duration = Duration::from_mins(3 * 1_440 + 1);

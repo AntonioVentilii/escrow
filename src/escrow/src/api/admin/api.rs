@@ -1,10 +1,11 @@
+use candid::Principal;
 use ic_cdk::api::{canister_self, msg_caller, time};
 use ic_cdk_macros::{query, update};
 
 use super::{
     params::{
-        AdminRegisterArbitratorArgs, AdminSetArbitratorStatusArgs, AdminTreasuryBalanceArgs,
-        AdminTreasuryWithdrawArgs,
+        AdminAllowedLedgerArgs, AdminRegisterArbitratorArgs, AdminSetArbitratorStatusArgs,
+        AdminTreasuryBalanceArgs, AdminTreasuryWithdrawArgs,
     },
     results::{
         AdminRegisterArbitratorResult, AdminSetArbitratorStatusResult, AdminTreasuryBalanceResult,
@@ -36,10 +37,23 @@ pub fn config() -> Config {
 /// have a different fee snapshot in its `Deal.fees` field — see
 /// `services::deals::compute_deal_fees` — because `update_config`
 /// never retroactively alters in-flight deals.
+///
+/// The escrow and creation fees are multiples of the deal ledger's own
+/// transfer fee: a client reads `icrc1_fee` from the ledger and
+/// multiplies, so the quote is right in every token's units.
 #[query]
 #[must_use]
 pub fn get_fees() -> FeesView {
     CONFIG.with(|c| FeesView::from(&*c.borrow()))
+}
+
+/// Returns the ICRC ledgers `create_deal` accepts, as canister ids.
+/// Public, like [`get_fees`]: a client reads each token's symbol,
+/// decimals and fee from the ledger itself.
+#[query]
+#[must_use]
+pub fn list_allowed_ledgers() -> Vec<Principal> {
+    services::deals::load_allowed_ledgers()
 }
 
 /// Updates the global configuration for the Escrow canister.
@@ -60,6 +74,30 @@ pub fn update_config(config: Config) -> UpdateConfigResult {
     CONFIG.with(|c| {
         *c.borrow_mut() = config;
     });
+    UpdateConfigResult::Ok
+}
+
+/// Adds an ICRC ledger to the ones `create_deal` accepts. Idempotent.
+///
+/// This method is gated to canister controllers.
+#[update(guard = "caller_is_controller")]
+#[must_use]
+pub fn admin_add_allowed_ledger(
+    AdminAllowedLedgerArgs { ledger }: AdminAllowedLedgerArgs,
+) -> UpdateConfigResult {
+    services::admin::add_allowed_ledger(ledger).into()
+}
+
+/// Removes an ICRC ledger from the ones `create_deal` accepts.
+/// Idempotent; deals already on that ledger are unaffected.
+///
+/// This method is gated to canister controllers.
+#[update(guard = "caller_is_controller")]
+#[must_use]
+pub fn admin_remove_allowed_ledger(
+    AdminAllowedLedgerArgs { ledger }: AdminAllowedLedgerArgs,
+) -> UpdateConfigResult {
+    services::admin::remove_allowed_ledger(ledger);
     UpdateConfigResult::Ok
 }
 

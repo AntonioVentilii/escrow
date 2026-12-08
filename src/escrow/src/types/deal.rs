@@ -85,8 +85,9 @@ pub struct DealFees {
     /// Escrow service fee in the deal's token. Charged on every
     /// terminal state (`Settled`, `Refunded`, `Cancelled` with a
     /// committed reserve, `Rejected` with a committed reserve,
-    /// `ArbitratedSettled`, `ArbitratedRefunded`). Snapshot of
-    /// `Config.escrow_fee` at `create_deal` time.
+    /// `ArbitratedSettled`, `ArbitratedRefunded`). Snapshot, in tokens,
+    /// of `Config.escrow_fee_multiplier` times the ledger's transfer fee
+    /// at `create_deal` time.
     pub escrow_fee: u128,
 
     /// Per-party dispute reserve. Each party pre-commits this amount
@@ -119,8 +120,9 @@ pub struct DealFees {
     /// (`subaccounts::TREASURY_SUBACCOUNT`). Always forfeited —
     /// never refunded on any terminal — so a creator who spams
     /// deals at counterparties they know will reject still pays
-    /// the per-deal stamp. Snapshot of `Config.creation_fee` at
-    /// create time. Set to `0` for tip flows (no bound counterparty
+    /// the per-deal stamp. Snapshot, in tokens, of
+    /// `Config.creation_fee_multiplier` times the ledger's transfer fee
+    /// at create time. Set to `0` for tip flows (no bound counterparty
     /// to spam, so no deterrent needed).
     pub creation_fee: u128,
 }
