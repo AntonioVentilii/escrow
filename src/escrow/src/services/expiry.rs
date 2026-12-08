@@ -5,7 +5,7 @@ use super::{deals, disputes};
 use crate::{
     api::deals::errors::EscrowError,
     ledger,
-    memory::{get_deal, next_deal_batch, release_lock, try_acquire_lock, with_deal},
+    memory::{get_deal, lock_deal, next_deal_batch, with_deal},
     types::{
         deal::{Deal, DealFees, DealId, DealStatus, Signature},
         ledger_types::Account,
@@ -71,14 +71,8 @@ pub(crate) async fn dispatch_one_expired(deal_id: DealId, now: u64) -> Result<()
     // Tip flow: refund to payer (legacy behaviour). Signing is
     // disabled for tips so signatures are irrelevant here.
     if deal.recipient.is_none() {
-        if try_acquire_lock(deal_id).is_err() {
-            return Err(EscrowError::ValidationError(
-                "Deal is currently being processed".to_owned(),
-            ));
-        }
-        let result = try_refund_tip(deal_id).await;
-        release_lock(deal_id);
-        return result;
+        let _lock = lock_deal(deal_id)?;
+        return try_refund_tip(deal_id).await;
     }
 
     // Bound deal: apply auto-YES + dispatch. The settle / abort
@@ -99,20 +93,18 @@ pub(crate) async fn dispatch_one_expired(deal_id: DealId, now: u64) -> Result<()
     match tally_signatures(&eff_payer, &eff_recipient) {
         SignatureTally::BothYes => {
             let recipient = deal.recipient.expect("bound deal in dispatch_one_expired");
-            try_acquire_lock(deal_id)?;
+            let _lock = lock_deal(deal_id)?;
             let result = deals::execute_accept(deal_id, &deal, recipient).await;
-            release_lock(deal_id);
             result.map(|_| ())
         }
         SignatureTally::BothNo => {
             // Use the canister principal as the abort initiator —
             // neither party "won", the system is just dispatching
             // the agreed-upon outcome.
-            try_acquire_lock(deal_id)?;
+            let _lock = lock_deal(deal_id)?;
             let result =
                 deals::execute_refund(deal_id, &deal, canister_self(), now, DealStatus::Aborted)
                     .await;
-            release_lock(deal_id);
             result.map(|_| ())
         }
         SignatureTally::Mixed => {

@@ -12,8 +12,8 @@ use crate::{
     },
     ledger,
     memory::{
-        get_deal as load_deal, insert_new_deal, release_lock, remove_deal, try_acquire_lock,
-        with_deal, with_deals, CONFIG,
+        get_deal as load_deal, insert_new_deal, lock_deal, remove_deal, with_deal, with_deals,
+        CONFIG,
     },
     subaccounts::{derive_deal_subaccount, treasury_subaccount},
     types::{
@@ -232,11 +232,8 @@ pub async fn create(
     // deposit fails the deal is rolled forward to `Cancelled`, with
     // whatever was already in the subaccount refunded to the creator
     // (so a partial-approval failure doesn't strand funds).
-    if try_acquire_lock(deal.id).is_ok() {
-        let result =
-            execute_create_time_creator_deposit(deal.id, &deal, caller, token_ledger, now).await;
-        release_lock(deal.id);
-        result?;
+    if let Ok(_lock) = lock_deal(deal.id) {
+        execute_create_time_creator_deposit(deal.id, &deal, caller, token_ledger, now).await?;
     }
 
     load_deal(deal.id)
@@ -420,9 +417,8 @@ pub async fn accept(
         return record_signature_and_dispatch(deal_id, caller, false, Signature::Yes, now).await;
     }
 
-    try_acquire_lock(deal_id)?;
+    let _lock = lock_deal(deal_id)?;
     let result = execute_accept(deal_id, &deal, caller).await;
-    release_lock(deal_id);
     result
 }
 
@@ -464,9 +460,8 @@ pub async fn reclaim(
             .ok_or(EscrowError::NotFound);
     }
 
-    try_acquire_lock(deal_id)?;
+    let _lock = lock_deal(deal_id)?;
     let result = execute_reclaim(deal_id, &deal, caller).await;
-    release_lock(deal_id);
     result
 }
 
@@ -478,9 +473,8 @@ pub async fn cancel(caller: Principal, deal_id: DealId, now: u64) -> Result<Deal
         return Ok(DealView::from(&deal));
     }
 
-    try_acquire_lock(deal_id)?;
+    let _lock = lock_deal(deal_id)?;
     let result = execute_terminate(deal_id, &deal, caller, now, DealStatus::Cancelled).await;
-    release_lock(deal_id);
     result
 }
 
@@ -520,9 +514,8 @@ pub async fn consent(
     // Once both consents are `Accepted` the status auto-flips from
     // `Created` to `Funded`, putting the deal in the two-signature
     // tally state.
-    try_acquire_lock(deal_id)?;
+    let _lock = lock_deal(deal_id)?;
     let result = execute_counterparty_consent(deal_id, &deal, caller, is_payer, now).await;
-    release_lock(deal_id);
     result
 }
 
@@ -531,9 +524,8 @@ pub async fn reject(caller: Principal, deal_id: DealId, now: u64) -> Result<Deal
 
     let is_payer = validation::validate_can_reject(&deal, caller)?;
 
-    try_acquire_lock(deal_id)?;
+    let _lock = lock_deal(deal_id)?;
     let result = execute_terminate_with_reject(deal_id, &deal, caller, now, is_payer).await;
-    release_lock(deal_id);
     result
 }
 
@@ -593,7 +585,7 @@ async fn record_signature_and_dispatch(
     vote: Signature,
     now: u64,
 ) -> Result<DealView, EscrowError> {
-    try_acquire_lock(deal_id)?;
+    let lock = lock_deal(deal_id)?;
     let set_result: Result<(), EscrowError> = with_deal(deal_id, |d| {
         if d.status != DealStatus::Funded {
             return Err(EscrowError::InvalidState {
@@ -611,7 +603,7 @@ async fn record_signature_and_dispatch(
         Ok(())
     })
     .ok_or(EscrowError::NotFound)?;
-    release_lock(deal_id);
+    drop(lock);
     set_result?;
 
     let updated = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
@@ -621,15 +613,13 @@ async fn record_signature_and_dispatch(
     match validation::tally_signatures(&updated.payer_signature, &updated.recipient_signature) {
         validation::SignatureTally::BothYes => {
             let recipient = updated.recipient.ok_or(EscrowError::NeitherPartySet)?;
-            try_acquire_lock(deal_id)?;
+            let _lock = lock_deal(deal_id)?;
             let result = execute_accept(deal_id, &updated, recipient).await;
-            release_lock(deal_id);
             result
         }
         validation::SignatureTally::BothNo => {
-            try_acquire_lock(deal_id)?;
+            let _lock = lock_deal(deal_id)?;
             let result = execute_refund(deal_id, &updated, caller, now, DealStatus::Aborted).await;
-            release_lock(deal_id);
             result
         }
         validation::SignatureTally::Mixed => {

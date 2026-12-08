@@ -19,9 +19,9 @@ use crate::{
     },
     ledger,
     memory::{
-        get_arbitrator, get_deal, get_dispute as load_dispute, insert_new_dispute,
-        next_dispute_batch, release_lock, try_acquire_lock, with_arbitrator, with_arbitrators,
-        with_deal, with_dispute, with_disputes, CONFIG,
+        get_arbitrator, get_deal, get_dispute as load_dispute, insert_new_dispute, lock_deal,
+        next_dispute_batch, with_arbitrator, with_arbitrators, with_deal, with_dispute,
+        with_disputes, CONFIG,
     },
     types::{
         arbitrator::{ArbitratorProfile, ArbitratorStatus},
@@ -311,9 +311,8 @@ async fn open_inner(
     // the deal state in the gap, leaving us to transition a stale
     // snapshot to `Disputed`. Locking first serialises the entire
     // open-dispute flow against other deal mutations.
-    try_acquire_lock(deal_id)?;
+    let _lock = lock_deal(deal_id)?;
     let result = open_with_lock(deal_id, caller, now_ns, cfg, fee, needed, allow_expired).await;
-    release_lock(deal_id);
     result
 }
 
@@ -677,9 +676,8 @@ pub async fn finalize(dispute_id: DisputeId, now_ns: u64) -> Result<DisputeView,
 
     // Per-deal lock — finalize is async + multiple-step ledger calls.
     let deal_id = deal.id;
-    try_acquire_lock(deal_id)?;
+    let _lock = lock_deal(deal_id)?;
     let result = finalize_locked(dispute, deal, now_ns).await;
-    release_lock(deal_id);
     result
 }
 
@@ -973,9 +971,8 @@ pub async fn withdraw(
     // as the losing party and then pay it again as the winner.
     if let Some(DisputeOutcome::Withdrawn { agreed }) = dispute.outcome.clone() {
         let deal_id = deal.id;
-        try_acquire_lock(deal_id)?;
+        let _lock = lock_deal(deal_id)?;
         let result = withdraw_finalize_locked(deal, dispute, agreed, now_ns).await;
-        release_lock(deal_id);
         return result;
     }
 
@@ -1023,9 +1020,8 @@ pub async fn withdraw(
         })
         .ok_or(EscrowError::DisputeNotFound)?;
 
-        try_acquire_lock(deal_id)?;
+        let _lock = lock_deal(deal_id)?;
         let result = withdraw_finalize_locked(deal, snapshot, agreed_outcome, now_ns).await;
-        release_lock(deal_id);
         return result;
     }
 
