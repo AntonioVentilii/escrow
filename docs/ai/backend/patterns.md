@@ -187,8 +187,13 @@ The contract:
   domain (e.g. `evm.rs`) and dispatch from the service via a `match deal.asset { Asset::Icrc(_)
 => ledger::transfer(...).await?, Asset::Erc20(_) => evm::transfer(...).await?, … }`.
 - **ICRC-7 metadata** exposes both the new structured keys (`escrow:asset_kind`, `escrow:asset`)
-  and — for ICRC deals only — the legacy `escrow:token_ledger` key, so off-chain indexers built
+  and, for ICRC deals only, the legacy `escrow:token_ledger` key, so off-chain indexers built
   against the pre-asset interface keep working.
+- **ICRC-7 metadata is public** (any caller, anonymous included), so `types::icrc7::deal_to_metadata`
+  holds only what a wallet needs to show the token: `icrc7:name`, `escrow:status`, the asset keys
+  and `escrow:token_symbol`. Never add parties, amount, title, note or any other deal detail there;
+  those go through the authenticated deal queries (`get_deal`, `list_my_deals`). The full list of
+  what is public is in `src/escrow/README.md#what-is-public`.
 
 **Don't** pattern-match `Asset::Icrc(...)` directly outside the
 asset-dispatch layer (`as_icrc()` / `kind()`). When a second variant
