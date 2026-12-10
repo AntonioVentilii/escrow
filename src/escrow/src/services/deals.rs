@@ -115,6 +115,18 @@ pub async fn create(
     // failure to reach the ledger aborts the create (no stuck deals).
     let token_ledger = args.asset.as_icrc()?;
     validation::validate_allowed_ledger(&load_allowed_ledgers(), token_ledger)?;
+
+    // A bound deal may end in a dispute, so the arbitrators who could
+    // judge it (the two parties excluded) must fill its panel today.
+    // If some leave before expiry, the dispute shrinks its panel
+    // instead (`disputes::panel_size_for_pool`).
+    if recipient.is_some() {
+        let wanted = args.panel_size.unwrap_or(dispute_cfg.panel_size);
+        let available = disputes::eligible_arbitrators_for(payer, recipient, &dispute_cfg).len();
+        let have = u32::try_from(available).unwrap_or(u32::MAX);
+        disputes::panel_size_for_pool(wanted, have, false)?;
+    }
+
     let ledger::TokenMetadata {
         token,
         fee: ledger_fee,

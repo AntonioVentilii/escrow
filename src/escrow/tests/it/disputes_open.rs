@@ -8,6 +8,8 @@
 //! - `create_deal`'s `panel_size` validator rejects out-of-range / even values — this branch fires
 //!   before the create-time `ledger::fee` call so it's safe to exercise against the fake
 //!   `Principal([99])` ledger.
+//! - `create_deal` refuses a deal whose panel the eligible arbitrators cannot fill, also before the
+//!   ledger call.
 //! - Read-side queries (`get_dispute`, `get_public_dispute`, `list_my_disputes`) return sensible
 //!   defaults / errors with no disputes in storage.
 //!
@@ -33,7 +35,10 @@ use escrow::{
 };
 use pocket_ic::PocketIc;
 
-use crate::utils::pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait};
+use crate::utils::{
+    arbitrators::{register_arbitrator, register_default_panel},
+    pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
+};
 
 fn user(id: u8) -> Principal {
     Principal::from_slice(&[id])
@@ -145,13 +150,49 @@ fn create_deal_hard_fails_when_ledger_unreachable() {
     let escrow = PicCanisterBuilder::new("escrow")
         .with_controllers(vec![admin])
         .deploy_to(&pic);
+    allow_fake_ledger(&escrow, admin);
+    register_default_panel(&escrow, admin);
+
+    match try_create_with_panel_size(&escrow, user(30), Some(3)) {
+        CreateDealResult::Err(EscrowError::LedgerError(_)) => {}
+        other => panic!("expected LedgerError, got: {other:?}"),
+    }
+}
+
+/// Lists the fake `ledger()` in `allowed_ledgers`, so `create_deal`
+/// gets past the allow-list to the checks after it.
+fn allow_fake_ledger(escrow: &PicCanister, admin: Principal) {
     let mut config: Config = escrow.query(admin, "config", ()).expect("config query");
     config.allowed_ledgers.push(ledger());
     let updated: UpdateConfigResult = escrow
         .update(admin, "update_config", (config,))
         .expect("update_config call");
     assert!(matches!(updated, UpdateConfigResult::Ok), "{updated:?}");
+}
 
+// --- arbitrators to fill the panel at create time (#84) ---
+
+#[test]
+fn create_deal_refuses_a_panel_the_arbitrators_cannot_fill() {
+    // Checked before the ledger is called, so the fake ledger is enough.
+    let pic = Arc::new(PocketIc::new());
+    let admin = user(200);
+    let escrow = PicCanisterBuilder::new("escrow")
+        .with_controllers(vec![admin])
+        .deploy_to(&pic);
+    allow_fake_ledger(&escrow, admin);
+    // Four arbitrators, one of them the deal's recipient: three can
+    // judge it, too few for a panel of 5.
+    register_default_panel(&escrow, admin);
+    register_arbitrator(&escrow, admin, user(2));
+
+    match try_create_with_panel_size(&escrow, user(30), Some(5)) {
+        CreateDealResult::Err(EscrowError::InsufficientArbitrators { need, have }) => {
+            assert_eq!((need, have), (5, 3));
+        }
+        other => panic!("expected InsufficientArbitrators, got: {other:?}"),
+    }
+    // A panel of 3 fits, so the create goes on to the ledger.
     match try_create_with_panel_size(&escrow, user(30), Some(3)) {
         CreateDealResult::Err(EscrowError::LedgerError(_)) => {}
         other => panic!("expected LedgerError, got: {other:?}"),

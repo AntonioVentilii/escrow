@@ -76,9 +76,14 @@ pub enum EscrowError {
     /// `cast_vote` was called by a principal that is not on the
     /// dispute's selected panel.
     NotAssignedArbitrator,
-    /// The eligible arbitrator pool is too small to fill the configured
-    /// `panel_size`. Returned by `open_dispute` — the deal stays
-    /// `Funded` so the caller can retry later or settle out-of-band.
+    /// The eligible arbitrator pool (active arbitrators, the deal's
+    /// parties excluded) is too small. Returned by `create_deal` when
+    /// the pool cannot fill the deal's panel: nothing is created. Returned
+    /// by `open_dispute` when it cannot fill the panel: the deal stays
+    /// `Funded` so the caller can retry later or settle out-of-band. At
+    /// expiry the dispute shrinks its panel instead, down to 3, and
+    /// below that the sweep retries it until enough arbitrators exist;
+    /// `need` is then 3.
     InsufficientArbitrators { need: u32, have: u32 },
     /// The arbitrator is `Suspended` or `Deregistered`.
     ArbitratorNotActive,

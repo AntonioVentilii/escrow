@@ -5,7 +5,7 @@ use crate::{
     memory,
     types::{
         deal::{Consent, Deal, DealFees, DealStatus, ExpiryPolicy, Signature},
-        dispute::{Dispute, DisputeConfig, PANEL_SIZE_CEILING},
+        dispute::{Dispute, DisputeConfig, MIN_PANEL_SIZE, PANEL_SIZE_CEILING},
         state::Config,
     },
 };
@@ -151,9 +151,9 @@ const MAX_DISPUTE_WINDOW_NS: u64 = 30 * 24 * 60 * 60 * 1_000_000_000;
 /// - `withdraw_fee_pct <= 100` (percentage; values above 100 would pay arbitrators more than the
 ///   full arbitration fee).
 pub fn validate_dispute_config(cfg: &DisputeConfig) -> Result<(), EscrowError> {
-    if cfg.panel_size < 3 {
+    if cfg.panel_size < MIN_PANEL_SIZE {
         return Err(EscrowError::ValidationError(format!(
-            "panel_size must be >= 3, got {}",
+            "panel_size must be >= {MIN_PANEL_SIZE}, got {}",
             cfg.panel_size,
         )));
     }
@@ -163,9 +163,9 @@ pub fn validate_dispute_config(cfg: &DisputeConfig) -> Result<(), EscrowError> {
             cfg.panel_size,
         )));
     }
-    if cfg.min_panel_size < 3 {
+    if cfg.min_panel_size < MIN_PANEL_SIZE {
         return Err(EscrowError::ValidationError(format!(
-            "min_panel_size must be >= 3, got {}",
+            "min_panel_size must be >= {MIN_PANEL_SIZE}, got {}",
             cfg.min_panel_size,
         )));
     }
