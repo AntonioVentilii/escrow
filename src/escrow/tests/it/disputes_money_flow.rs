@@ -747,6 +747,30 @@ fn open_dispute_policy_opens_a_dispute_when_the_payer_stays_silent() {
 }
 
 #[test]
+fn the_panel_reads_the_deal_it_judges_and_other_arbitrators_do_not() {
+    let env = Env::new();
+    let deal = env.funded_deal();
+    env.open_dispute(deal.id);
+    env.register_arbitrator(spare_arbitrators()[0]);
+
+    let read = |caller: Principal| -> GetDealResult {
+        env.escrow
+            .query(caller, "get_deal", (deal.id,))
+            .expect("get_deal call")
+    };
+    for arbitrator in arbitrators() {
+        match read(arbitrator) {
+            GetDealResult::Ok(view) => assert_eq!(view.amount, AMOUNT),
+            GetDealResult::Err(e) => panic!("panel member {arbitrator}: {e:?}"),
+        }
+    }
+    assert!(matches!(
+        read(spare_arbitrators()[0]),
+        GetDealResult::Err(EscrowError::NotAuthorised)
+    ));
+}
+
+#[test]
 fn an_expired_deal_waits_for_arbitrators_and_keeps_its_panel_size() {
     // Three arbitrators are registered; the deal asks for a panel of 5.
     let env = Env::new();

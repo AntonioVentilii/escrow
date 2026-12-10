@@ -12,8 +12,8 @@ use crate::{
     },
     ledger,
     memory::{
-        get_deal as load_deal, insert_new_deal, lock_deal, remove_deal, with_deal, with_deals,
-        CONFIG,
+        get_deal as load_deal, get_dispute, insert_new_deal, lock_deal, remove_deal, with_deal,
+        with_deals, CONFIG,
     },
     subaccounts::{derive_deal_subaccount, treasury_subaccount},
     types::{
@@ -633,11 +633,24 @@ async fn record_signature_and_dispatch(
 // Queries
 // ---------------------------------------------------------------------------
 
-/// Returns the full deal view. Caller must be payer or recipient.
+/// Returns the full deal view. Caller must be a party of the deal, or
+/// an arbitrator on the panel of its dispute: the panel needs the
+/// amount, title and note to judge, and the public ICRC-7 metadata no
+/// longer carries them.
 pub fn get(caller: Principal, deal_id: DealId) -> Result<DealView, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
-    authorize_deal_participant(&deal, caller)?;
+    if !is_on_dispute_panel(&deal, caller) {
+        authorize_deal_participant(&deal, caller)?;
+    }
     Ok(DealView::from(&deal))
+}
+
+/// Whether `caller` sits on the panel of the deal's dispute. Replaced
+/// arbitrators are no longer on it.
+fn is_on_dispute_panel(deal: &Deal, caller: Principal) -> bool {
+    deal.dispute
+        .and_then(get_dispute)
+        .is_some_and(|dispute| dispute.panel.iter().any(|m| m.principal == caller))
 }
 
 #[must_use]
@@ -655,11 +668,17 @@ pub fn list_for_caller(caller: Principal, offset: usize, limit: usize) -> Vec<De
     })
 }
 
-/// Reduced public view for claim/share-link pages (no authorization required).
-pub fn get_claimable(deal_id: DealId) -> Result<ClaimableDealView, EscrowError> {
-    load_deal(deal_id)
-        .map(|d| ClaimableDealView::from(&d))
-        .ok_or(EscrowError::NotFound)
+/// Reduced view for claim/share-link pages: the deal's creator and
+/// parties, or a caller with its claim code (see
+/// `validation::validate_can_preview_claim`).
+pub fn get_claimable(
+    caller: Principal,
+    deal_id: DealId,
+    claim_code: Option<&str>,
+) -> Result<ClaimableDealView, EscrowError> {
+    let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
+    validation::validate_can_preview_claim(&deal, caller, claim_code)?;
+    Ok(ClaimableDealView::from(&deal))
 }
 
 /// Returns the escrow account for a deal. Caller must be payer or recipient.
@@ -1342,9 +1361,19 @@ mod tests {
     fn get_claimable_hides_sensitive_fields() {
         let payer = test_principal(1);
         let deal = store_tip(payer);
-        let claimable = get_claimable(deal.id).unwrap();
+        let claimer = test_principal(2);
+        let claimable = get_claimable(claimer, deal.id, Some("test-code-abc")).unwrap();
         assert!(!claimable.is_recipient_bound);
         assert_eq!(claimable.amount, 1_000_000);
+    }
+
+    #[test]
+    fn get_claimable_refuses_a_stranger_without_the_code() {
+        let deal = store_tip(test_principal(1));
+        assert_eq!(
+            get_claimable(test_principal(2), deal.id, None).map(|v| v.amount),
+            Err(EscrowError::MissingClaimCode)
+        );
     }
 
     #[test]

@@ -391,6 +391,12 @@ mod tests {
         let meta = result[0].as_ref().expect("metadata should exist");
         let has_name = meta.iter().any(|(k, _)| k == "icrc7:name");
         assert!(has_name);
+        for private in ["escrow:payer", "escrow:amount", "escrow:title"] {
+            assert!(
+                !meta.iter().any(|(k, _)| k == private),
+                "{private} must not be public"
+            );
+        }
     }
 
     #[test]

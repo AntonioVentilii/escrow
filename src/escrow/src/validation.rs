@@ -436,6 +436,26 @@ pub fn validate_can_accept(
     Ok(false)
 }
 
+/// Who may read a deal's claim preview (`get_claimable_deal`): its
+/// creator and its parties, or anyone holding the deal's claim code,
+/// which travels in the share link. Without it the preview would show
+/// the amount, title and note of every deal to anyone, deal ids being
+/// sequential.
+pub fn validate_can_preview_claim(
+    deal: &Deal,
+    caller: Principal,
+    claim_code: Option<&str>,
+) -> Result<(), EscrowError> {
+    if deal.created_by == caller || deal.payer == Some(caller) || deal.recipient == Some(caller) {
+        return Ok(());
+    }
+    let provided = claim_code.ok_or(EscrowError::MissingClaimCode)?;
+    match deal.claim_code.as_deref() {
+        Some(expected) if expected == provided => Ok(()),
+        _ => Err(EscrowError::InvalidClaimCode),
+    }
+}
+
 /// Returns `true` if the deal is already refunded (idempotent success).
 /// Returns `Err` if reclaim is not allowed.
 pub fn validate_can_reclaim(
@@ -855,8 +875,9 @@ mod tests {
 
     use super::{
         resolve_parties, validate_caller_deal_limit, validate_can_accept, validate_can_cancel,
-        validate_can_consent, validate_can_reclaim, validate_can_reject, validate_create,
-        validate_metadata, MAX_ACTIVE_DEALS_PER_PRINCIPAL, MAX_EXPIRY_WINDOW_NS,
+        validate_can_consent, validate_can_preview_claim, validate_can_reclaim,
+        validate_can_reject, validate_create, validate_metadata, MAX_ACTIVE_DEALS_PER_PRINCIPAL,
+        MAX_EXPIRY_WINDOW_NS,
     };
     use crate::{
         api::deals::errors::EscrowError,
@@ -1025,6 +1046,27 @@ mod tests {
             validate_can_accept(&deal, claimer, 150, None),
             Err(EscrowError::MissingClaimCode)
         ));
+    }
+
+    #[test]
+    fn claim_preview_answers_the_parties_without_a_code() {
+        let deal = make_deal(DealStatus::Funded, None, None);
+        assert!(validate_can_preview_claim(&deal, deal.created_by, None).is_ok());
+    }
+
+    #[test]
+    fn claim_preview_needs_the_right_code_from_anyone_else() {
+        let deal = make_deal(DealStatus::Funded, None, None);
+        let stranger = test_principal(77);
+        assert_eq!(
+            validate_can_preview_claim(&deal, stranger, None),
+            Err(EscrowError::MissingClaimCode)
+        );
+        assert_eq!(
+            validate_can_preview_claim(&deal, stranger, Some("wrong")),
+            Err(EscrowError::InvalidClaimCode)
+        );
+        assert!(validate_can_preview_claim(&deal, stranger, Some("test-code-abc")).is_ok());
     }
 
     #[test]
