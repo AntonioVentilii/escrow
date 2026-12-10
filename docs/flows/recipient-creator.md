@@ -52,14 +52,14 @@ Both flows reach `Funded` once both consents are `Accepted` (which only happens 
 
 ## Endpoints
 
-| Step                              | Endpoint                                                                               |
-| --------------------------------- | -------------------------------------------------------------------------------------- |
-| Approve + create (atomic deposit) | `create_deal({ payer: Some(P), recipient: Some(R), … })` (pulls `DC/2 + creation_fee`) |
-| Payer consent + deposit           | `consent_deal(deal_id)` (pulls `amount + DC/2`; auto-flips to Funded)                  |
-| Sign Yes                          | `sign_yes(deal_id)` (or `accept_deal` for the recipient)                               |
-| Sign No                           | `sign_no(deal_id)`                                                                     |
-| Open dispute manually             | `open_dispute(deal_id)`                                                                |
-| Reclaim after expiry (P only)     | `reclaim_deal(deal_id)` — routes through the same auto-YES tally                       |
+| Step                              | Endpoint                                                                                   |
+| --------------------------------- | ------------------------------------------------------------------------------------------ |
+| Approve + create (atomic deposit) | `create_deal({ payer: Some(P), recipient: Some(R), … })` (pulls `DC/2 + creation_fee`)     |
+| Payer consent + deposit           | `consent_deal(deal_id)` (pulls `amount + DC/2`; auto-flips to Funded)                      |
+| Sign Yes                          | `sign_yes(deal_id)` (or `accept_deal` for the recipient)                                   |
+| Sign No                           | `sign_no(deal_id)`                                                                         |
+| Open dispute manually             | `open_dispute(deal_id)`                                                                    |
+| Reclaim after expiry (P only)     | `reclaim_deal(deal_id)`: routes through the same expiry dispatch (`expiry_policy` + tally) |
 
 ## Failure mode at create time
 

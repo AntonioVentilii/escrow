@@ -391,7 +391,8 @@ pub async fn accept(
     // Bound deals route through the two-signature tally: accepting
     // is conceptually the recipient saying "Yes, release to me".
     // The deal only actually settles when the payer has also signed
-    // `Yes` (or the auto-YES rule fires at expiry); otherwise the
+    // `Yes` (or, at expiry, the deal's expiry policy counts the
+    // payer's silence as `Yes`, as the default does); otherwise the
     // signature is recorded and the deal stays `Funded`.
     // `validate_can_accept` already enforced `caller == bound
     // recipient` for bound deals, so the role is fixed.
@@ -425,17 +426,20 @@ pub async fn reclaim(
         return Ok(DealView::from(&deal));
     }
 
-    // Bound deals: route through the expiry auto-tally dispatcher so
-    // a manual `reclaim_deal` after expiry produces the same outcome
-    // as the housekeeping sweep would. The auto-YES rule (silence =
-    // release) means the recipient typically wins by default, NOT
-    // the payer — a behaviour change from the legacy
+    // Bound deals: route through the expiry dispatcher so a manual
+    // `reclaim_deal` after expiry produces the same outcome as the
+    // housekeeping sweep would. The deal's expiry policy fills in
+    // any `Empty` signature first; under the default
+    // `ReleaseToRecipient` (silence = release) the recipient
+    // typically wins, NOT the payer, unlike the legacy
     // `reclaim → Refunded` semantics. Without this routing a payer
     // could race the housekeeping sweep and unilaterally refund
-    // themselves on a bound deal where the recipient was about to
-    // get auto-settled.
+    // themselves on a bound deal the policy was about to settle.
     //
-    // The dispatch result depends on the signature state:
+    // Under the default policy the dispatch result depends on the
+    // signature state (`RefundToPayer` counts `Empty` as `No`
+    // instead, `OpenDispute` turns any silence into a dispute; see
+    // `validation::apply_expiry_policy`):
     //   - both `Empty` → both auto-`Yes` → settle to recipient.
     //   - one party signed `Yes`, other `Empty` → both effective `Yes` → settle.
     //   - one party signed `No`, other `Empty` → mixed → auto-dispute.

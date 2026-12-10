@@ -304,7 +304,7 @@ deposit) and `consent_deal` (counterparty's deposit) under the
 
 `validate_can_open_dispute` takes an `allow_expired: bool` flag — `false` for direct callers
 (`open_dispute`), `true` for the system-only `disputes::open_post_expiry` path used by the
-expiry sweep when the auto-YES tally produces a `Mixed` outcome on an already-expired deal.
+expiry sweep when the tally after the deal's expiry policy produces a `Mixed` outcome on an already-expired deal.
 
 The two-signature tally (driven by `validation::tally_signatures`) maps
 `(payer_signature, recipient_signature)` to a dispatch:

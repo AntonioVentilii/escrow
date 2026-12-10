@@ -82,7 +82,7 @@ pub(crate) async fn dispatch_one_expired(deal_id: DealId, now: u64) -> Result<()
         return try_refund_tip(deal_id).await;
     }
 
-    // Bound deal: apply auto-YES + dispatch. The settle / abort
+    // Bound deal: apply the deal's expiry policy + dispatch. The settle / abort
     // branches call the private `execute_*` helpers directly under
     // a freshly-acquired per-deal lock — going through the public
     // `deals::accept` would re-validate `validate_can_accept`, which
