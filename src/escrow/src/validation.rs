@@ -2203,7 +2203,11 @@ mod tests {
 
     #[test]
     fn fee_is_collectable_on_post_funding_terminals_without_arbitration() {
-        for status in [DealStatus::Settled, DealStatus::Refunded, DealStatus::Aborted] {
+        for status in [
+            DealStatus::Settled,
+            DealStatus::Refunded,
+            DealStatus::Aborted,
+        ] {
             let deal = make_deal(status.clone(), Some(test_principal(1)), None);
             assert!(is_fee_collectable(&deal), "{status:?}");
         }
