@@ -122,15 +122,32 @@ npm run build                # cargo build --release via scripts/build.sh
 The CI workflow [`.github/workflows/checks.yml`](../../.github/workflows/checks.yml)
 runs `format` and `lint`. The
 [`.github/workflows/tests.yml`](../../.github/workflows/tests.yml)
-workflow runs unit + integration. The `format` job currently fails
-loudly when formatting changes are needed (no auto-commit bot
-configured); always run `npm run format` locally first.
+workflow runs unit + integration. When `npm run format` changes files,
+the av-automation app lands them: a `🤖 Apply formatting changes` commit
+on a same-repo pull request (Dependabot's included), a `bot-format` pull
+request when `main` drifts. Fork pull requests, the merge queue and tags
+can't take a commit, so there the `format-apply` job fails and you run
+`npm run format` locally.
+
+The landing is split in two so the bot key never sits next to repository
+code. The `format` job runs `npm ci` and the formatters with no secret,
+and [`collect-changes`](../../.github/actions/collect-changes/action.yml)
+uploads the changed files as an artifact. The reusable
+[`apply-changes.yml`](../../.github/workflows/apply-changes.yml) never
+checks the repository out: it validates the artifact against `paths`,
+mints the app token (`vars.RELEASE_BOT_APP_ID`,
+`secrets.RELEASE_BOT_PRIVATE_KEY`) and writes the commit through the Git
+Data API. The app has no `workflows` permission, so changes to
+`.github/workflows/` are refused and must be committed by hand. The key is
+both an Actions and a Dependabot secret: Dependabot's runs only see the
+latter.
 
 ## 5. CI jobs you must keep green
 
 | Workflow             | Job(s)                | What it runs                                                |
 | -------------------- | --------------------- | ----------------------------------------------------------- |
-| `checks.yml`         | `format`              | `npm run format`. Fails if formatting changes are needed.   |
+| `checks.yml`         | `format`              | `npm run format`; collects what it changed.                 |
+| `checks.yml`         | `format-apply`        | Commits those changes with av-automation, or fails.         |
 | `checks.yml`         | `lint`                | `npm run lint` (prettier `--check` + clippy + did/sh/yaml). |
 | `checks.yml`         | `checks-pass`         | Aggregator — must be green to merge.                        |
 | `tests.yml`          | `unit`                | `npm run test:unit`.                                        |
@@ -175,8 +192,9 @@ release branch on every run, so a formatted copy would not survive.
 
 ## 6. After CI fails
 
-- **`format` failed** → run `npm run format` locally and push the
-  formatting changes. Don't bypass with `cargo fmt -- --check` overrides.
+- **`format-apply` failed** → the changes could not be committed
+  (fork, merge queue, workflow file, or still drifting after the bot's own
+  commit): run `npm run format` locally and push the formatting changes. Don't bypass with `cargo fmt -- --check` overrides.
 - **`lint` failed** → run `npm run lint` locally. Common catches:
   - `clippy::*` warnings — fix the code, don't `#[allow(...)]` the lint.
   - Stale `escrow.did` — run `npm run did` and commit the regenerated
