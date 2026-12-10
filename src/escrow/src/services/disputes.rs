@@ -246,12 +246,12 @@ pub async fn open(
 /// System-only entry point for the expiry sweep's auto-dispute
 /// path. Identical to [`open`] except it bypasses the `Expired`
 /// rejection — the sweep is the canonical post-expiry dispatcher
-/// and may legally open a dispute when the auto-YES tally rule
-/// produces a `Mixed` outcome on an expired deal (one party
-/// explicitly signed `No`, the other was upgraded from `Empty` to
-/// `Yes` by the auto-YES rule). `caller` should be the dissenting
-/// party (the `No`-signer) so the dispute audit trail records who
-/// triggered arbitration.
+/// and may legally open a dispute when the tally after the deal's
+/// expiry policy produces a `Mixed` outcome on an expired deal (one
+/// effective signature `Yes`, the other `No`, once the policy has
+/// filled in any `Empty` one). `caller` should be the party whose
+/// effective signature is `No` so the dispute audit trail records
+/// who triggered arbitration.
 pub(crate) async fn open_post_expiry(
     caller: Principal,
     deal_id: DealId,

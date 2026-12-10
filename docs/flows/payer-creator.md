@@ -52,9 +52,9 @@ stateDiagram-v2
     Funded --> Settled: BothYes tally
     Funded --> Aborted: BothNo tally
     Funded --> Disputed: Mixed tally (auto-open) OR explicit open_dispute
-    Funded --> Settled: expiry + auto-YES (both Empty / one Yes one Empty)
-    Funded --> Disputed: expiry + auto-YES (one No, one Empty)
-    Funded --> Aborted: expiry + auto-YES (both No)
+    Funded --> Settled: expiry under ReleaseToRecipient (default), nobody signed No
+    Funded --> Aborted: expiry under RefundToPayer, nobody signed Yes
+    Funded --> Disputed: expiry with a signed vote against the policy, or any silence under OpenDispute
 ```
 
 Note that `Funded` is now reached **at consent time** for bound deals (when the counterparty deposits and both consents are Accepted), not at a separate `fund_deal` step.
@@ -68,7 +68,7 @@ Note that `Funded` is now reached **at consent time** for bound deals (when the 
 | Sign Yes                      | `sign_yes(deal_id)` (or `accept_deal` for the recipient)                                   |
 | Sign No                       | `sign_no(deal_id)`                                                                         |
 | Open dispute manually         | `open_dispute(deal_id)`                                                                    |
-| Reclaim after expiry (P only) | `reclaim_deal(deal_id)` — routes through the same auto-YES tally                           |
+| Reclaim after expiry (P only) | `reclaim_deal(deal_id)`: routes through the same expiry dispatch (`expiry_policy` + tally) |
 
 ## Tally outcomes
 
@@ -81,7 +81,7 @@ Note that `Funded` is now reached **at consent time** for bound deals (when the 
 
 `creation_fee` was deposited at create and lives in the treasury subaccount throughout the deal's lifetime — every terminal leaves it untouched.
 
-`Aborted` and `Refunded` use **identical** fee math — the difference is the audit trail (mutual `No` vs expiry on a tip).
+`Aborted` and `Refunded` use **identical** fee math. The difference is the audit trail: `Aborted` is a bound deal whose effective signatures are both `No` (signed, or silence under `RefundToPayer`), `Refunded` a tip that expired unclaimed.
 
 ## Cancel / reject before consent
 
@@ -89,11 +89,10 @@ If the payer cancels (or the recipient rejects) BEFORE the recipient consents, t
 
 ## At expiry
 
-The 5-min housekeeping sweep (or a manual `reclaim_deal`) fills in any missing signature as the deal's `expiry_policy` says, then re-runs the tally. A signature a party gave always stands. The table below is the default policy, `ReleaseToRecipient` (missing = `Yes`). With `RefundToPayer` a missing signature counts as `No` (both silent → `Aborted`, one `Yes` against silence → `Disputed`); with `OpenDispute` any silence → `Disputed`.
+The 5-min housekeeping sweep (or a manual `reclaim_deal`) fills in any missing signature as the deal's `expiry_policy` says, then re-runs the tally. A signature a party gave always stands. `ReleaseToRecipient` (the default) counts a missing signature as `Yes`, `RefundToPayer` as `No`, and `OpenDispute` as the opposite of the other signature, so any silence opens a dispute.
 
-| Before expiry           | After auto-YES | Outcome    |
-| ----------------------- | -------------- | ---------- |
-| both `Empty`            | `Yes` + `Yes`  | `Settled`  |
-| one `Yes` + one `Empty` | `Yes` + `Yes`  | `Settled`  |
-| one `No` + one `Empty`  | `No` + `Yes`   | `Disputed` |
-| both `No`               | (unchanged)    | `Aborted`  |
+| Before expiry           | `ReleaseToRecipient` (default) | `RefundToPayer` | `OpenDispute` |
+| ----------------------- | ------------------------------ | --------------- | ------------- |
+| both `Empty`            | `Settled`                      | `Aborted`       | `Disputed`    |
+| one `Yes` + one `Empty` | `Settled`                      | `Disputed`      | `Disputed`    |
+| one `No` + one `Empty`  | `Disputed`                     | `Aborted`       | `Disputed`    |
