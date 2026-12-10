@@ -12,8 +12,8 @@ use crate::{
     },
     ledger,
     memory::{
-        get_deal as load_deal, insert_new_deal, lock_deal, remove_deal, with_deal, with_deals,
-        CONFIG,
+        get_deal as load_deal, get_dispute, insert_new_deal, lock_deal, remove_deal, with_deal,
+        with_deals, CONFIG,
     },
     subaccounts::{derive_deal_subaccount, treasury_subaccount},
     types::{
@@ -627,11 +627,24 @@ async fn record_signature_and_dispatch(
 // Queries
 // ---------------------------------------------------------------------------
 
-/// Returns the full deal view. Caller must be payer or recipient.
+/// Returns the full deal view. Caller must be a party of the deal, or
+/// an arbitrator on the panel of its dispute: the panel needs the
+/// amount, title and note to judge, and the public ICRC-7 metadata no
+/// longer carries them.
 pub fn get(caller: Principal, deal_id: DealId) -> Result<DealView, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
-    authorize_deal_participant(&deal, caller)?;
+    if !is_on_dispute_panel(&deal, caller) {
+        authorize_deal_participant(&deal, caller)?;
+    }
     Ok(DealView::from(&deal))
+}
+
+/// Whether `caller` sits on the panel of the deal's dispute. Replaced
+/// arbitrators are no longer on it.
+fn is_on_dispute_panel(deal: &Deal, caller: Principal) -> bool {
+    deal.dispute
+        .and_then(get_dispute)
+        .is_some_and(|dispute| dispute.panel.iter().any(|m| m.principal == caller))
 }
 
 #[must_use]
