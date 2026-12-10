@@ -60,6 +60,7 @@ permissions: {}
 
 jobs:
   apply:
+    name: Apply
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Reads the head commit for the loop guard; every write uses the app token.
