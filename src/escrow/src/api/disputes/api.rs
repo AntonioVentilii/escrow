@@ -72,7 +72,7 @@ pub fn cast_vote(CastVoteArgs { dispute_id, vote }: CastVoteArgs) -> CastVoteRes
 pub async fn finalize_dispute(
     FinalizeDisputeArgs { dispute_id }: FinalizeDisputeArgs,
 ) -> FinalizeDisputeResult {
-    services::disputes::finalize(dispute_id, time())
+    services::disputes::finalize(msg_caller(), dispute_id, time())
         .await
         .into()
 }
@@ -101,7 +101,9 @@ pub async fn withdraw_dispute(
 // ---------------------------------------------------------------------------
 
 /// Returns the full dispute view. Caller must be a party of the parent
-/// deal or an arbitrator on the panel.
+/// deal or an arbitrator on the panel. Until the dispute is `Resolved`
+/// an arbitrator sees only their own vote and a party sees none; every
+/// endpoint that returns a `DisputeView` follows the same rule.
 #[query(guard = "caller_is_not_anonymous")]
 #[must_use]
 pub fn get_dispute(dispute_id: DisputeId) -> GetDisputeResult {
