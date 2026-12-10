@@ -148,16 +148,16 @@ Every deal is a non-fungible token. Ownership follows deal lifecycle: the payer 
 
 All controller-only.
 
-| Method                              | Description                                                                                                                                                                                          |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `config()`                          | Read canister configuration.                                                                                                                                                                         |
-| `update_config(Config)`             | Update canister configuration.                                                                                                                                                                       |
-| `admin_add_allowed_ledger(args)`    | Accept a new ICRC ledger by its canister id. Idempotent. No release needed: nothing else about the token is stored.                                                                                  |
-| `admin_remove_allowed_ledger(args)` | Stop accepting a ledger for new deals. Idempotent; existing deals on it are unaffected.                                                                                                              |
-| `admin_register_arbitrator(args)`   | Register `args.principal` as an arbitrator (curated registration). Idempotent; reactivates `Suspended` / `Deregistered` profiles. Validators reject anonymous + the canister's own principal.        |
-| `admin_set_arbitrator_status(args)` | Set an arbitrator's status (`Active` ↔ `Suspended` ↔ `Deregistered`). All transitions allowed; self-transitions are no-op success. `Deregistered → Active` reactivates a previously-removed profile. |
-| `admin_treasury_balance(args)`      | Returns the live `icrc1_balance_of` of the canister-owned treasury subaccount for the requested asset. Every bound deal's `creation_fee` accumulates here.                                           |
-| `admin_treasury_withdraw(args)`     | Drains `amount` of `asset` from the treasury subaccount via `icrc1_transfer` to the supplied destination `Account`. Caller is responsible for sizing `amount` against the live balance.              |
+| Method                              | Description                                                                                                                                                                                                              |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `config()`                          | Read canister configuration.                                                                                                                                                                                             |
+| `update_config(Config)`             | Update canister configuration.                                                                                                                                                                                           |
+| `admin_add_allowed_ledger(args)`    | Accept a new ICRC ledger by its canister id. Idempotent. No release needed: nothing else about the token is stored. At most `MAX_ALLOWED_LEDGERS` (in `validation.rs`), which keeps the config an upgrade saves bounded. |
+| `admin_remove_allowed_ledger(args)` | Stop accepting a ledger for new deals. Idempotent; existing deals on it are unaffected.                                                                                                                                  |
+| `admin_register_arbitrator(args)`   | Register `args.principal` as an arbitrator (curated registration). Idempotent; reactivates `Suspended` / `Deregistered` profiles. Validators reject anonymous + the canister's own principal.                            |
+| `admin_set_arbitrator_status(args)` | Set an arbitrator's status (`Active` ↔ `Suspended` ↔ `Deregistered`). All transitions allowed; self-transitions are no-op success. `Deregistered → Active` reactivates a previously-removed profile.                     |
+| `admin_treasury_balance(args)`      | Returns the live `icrc1_balance_of` of the canister-owned treasury subaccount for the requested asset. Every bound deal's `creation_fee` accumulates here.                                                               |
+| `admin_treasury_withdraw(args)`     | Drains `amount` of `asset` from the treasury subaccount via `icrc1_transfer` to the supplied destination `Account`. Caller is responsible for sizing `amount` against the live balance.                                  |
 
 ## Deal lifecycle
 

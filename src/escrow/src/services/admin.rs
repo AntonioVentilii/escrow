@@ -16,13 +16,15 @@ use crate::{
     memory::CONFIG,
     subaccounts::treasury_subaccount,
     types::{asset::Asset, ledger_types::Account},
+    validation,
 };
 
 /// Adds `ledger` to the ICRC ledgers a deal may settle in. Idempotent.
 ///
 /// Only the canister id is stored: the token's symbol, decimals and
 /// fee are read from the ledger when needed, so a new token needs no
-/// release. Refuses the anonymous principal, which no ledger can be.
+/// release. Refuses the anonymous principal, which no ledger can be,
+/// and a ledger past `validation::MAX_ALLOWED_LEDGERS`.
 pub fn add_allowed_ledger(ledger: Principal) -> Result<(), EscrowError> {
     if ledger == Principal::anonymous() {
         return Err(EscrowError::ValidationError(
@@ -31,11 +33,13 @@ pub fn add_allowed_ledger(ledger: Principal) -> Result<(), EscrowError> {
     }
     CONFIG.with(|c| {
         let mut config = c.borrow_mut();
-        if !config.allowed_ledgers.contains(&ledger) {
-            config.allowed_ledgers.push(ledger);
+        if config.allowed_ledgers.contains(&ledger) {
+            return Ok(());
         }
-    });
-    Ok(())
+        validation::validate_allowed_ledger_count(config.allowed_ledgers.len().saturating_add(1))?;
+        config.allowed_ledgers.push(ledger);
+        Ok(())
+    })
 }
 
 /// Removes `ledger` from the ICRC ledgers a deal may settle in.
