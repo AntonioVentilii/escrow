@@ -138,8 +138,11 @@ pub fn icrc7_collection_metadata() -> Vec<(String, Value)> {
 /// Open to any caller, so each deal's metadata holds only what a wallet
 /// needs to show the token: `icrc7:name`, `escrow:status`,
 /// `escrow:asset_kind`, `escrow:asset`, `escrow:token_symbol` and, for
-/// ICRC deals, the legacy `escrow:token_ledger` key. Parties, amount,
-/// title and note are served only by `get_deal` / `list_my_deals`.
+/// ICRC deals, the legacy `escrow:token_ledger` key. The full deal,
+/// parties included, is served by `get_deal` / `list_my_deals` to its
+/// creator and parties (and `get_deal` to its dispute panel). The
+/// share-link preview `get_claimable_deal` also shows amount, title and
+/// note, to those same callers or to anyone holding the claim code.
 /// Unknown IDs produce `None` in the result vector.
 #[query]
 #[must_use]

@@ -135,10 +135,12 @@ pub fn is_default_subaccount(sub: &Option<Vec<u8>>) -> bool {
 ///
 /// The ICRC-7 queries are open to any caller, anonymous included, so the
 /// map carries only what a wallet needs to show the token: its name (with
-/// the deal id), the deal status and the settlement asset. Parties,
-/// amount, title, note, timestamps and the escrow subaccount are served
-/// only by the authenticated deal queries (`get_deal`, `list_my_deals`),
-/// which check that the caller is a party of the deal.
+/// the deal id), the deal status and the settlement asset. The full deal
+/// (parties, amount, title, note, timestamps, escrow subaccount) is
+/// served by `get_deal` / `list_my_deals` to its creator and parties, and
+/// by `get_deal` to its dispute panel. The share-link preview
+/// `get_claimable_deal` also shows amount, title and note, to those same
+/// callers or to anyone holding the deal's claim code.
 #[must_use]
 pub fn deal_to_metadata(deal: &Deal) -> Vec<(String, Value)> {
     let mut meta = vec![
