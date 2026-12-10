@@ -9,7 +9,7 @@ flowchart LR
     F[Funded deal] --> Q{How?}
     Q -->|direct call by P or R| C[open_dispute]
     Q -->|sign mismatch pre-expiry| D[sign_yes × sign_no = Mixed<br/>→ services::deals::sign auto-opens]
-    Q -->|expiry sweep, Mixed after auto-YES| X[expiry → open_post_expiry<br/>opener = the explicit No-signer]
+    Q -->|expiry sweep, Mixed after auto-YES| X[expiry → open_post_expiry<br/>opener = the party whose effective signature is No]
     C --> R[Disputed<br/>opener's signature stamped to No if Empty]
     D --> R
     X --> R

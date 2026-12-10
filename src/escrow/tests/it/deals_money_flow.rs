@@ -102,6 +102,7 @@ fn create_bound_deal_as(
         title: None,
         note: None,
         panel_size: None,
+        expiry_policy: None,
     };
     let result: CreateDealResult = escrow
         .update(creator, "create_deal", (args,))
@@ -128,6 +129,7 @@ fn try_create_bound_deal_as(
         title: None,
         note: None,
         panel_size: None,
+        expiry_policy: None,
     };
     escrow
         .update(creator, "create_deal", (args,))
@@ -640,6 +642,7 @@ fn create_deal_3b_naming_only_the_payer_pays_the_creation_fee() {
         title: None,
         note: None,
         panel_size: None,
+        expiry_policy: None,
     };
 
     let result: CreateDealResult = escrow

@@ -1369,7 +1369,7 @@ mod tests {
         types::{
             arbitrator::{ArbitratorProfile, ArbitratorStatus},
             asset::Asset,
-            deal::{Consent, Deal, DealFees, DealStatus, Signature, TokenSnapshot},
+            deal::{Consent, Deal, DealFees, DealStatus, ExpiryPolicy, Signature, TokenSnapshot},
             dispute::{Dispute, DisputeConfig, DisputePhase, PanelMember},
         },
     };
@@ -1424,6 +1424,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            expiry_policy: ExpiryPolicy::default(),
         })
     }
 

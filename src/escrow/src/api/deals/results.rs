@@ -3,7 +3,10 @@ use candid::{CandidType, Deserialize, Principal};
 use super::errors::EscrowError;
 use crate::types::{
     asset::Asset,
-    deal::{Consent, Deal, DealFees, DealId, DealStatus, PendingPayout, Signature, TokenSnapshot},
+    deal::{
+        Consent, Deal, DealFees, DealId, DealStatus, ExpiryPolicy, PendingPayout, Signature,
+        TokenSnapshot,
+    },
     dispute::DisputeId,
     ledger_types::Account,
 };
@@ -120,6 +123,10 @@ pub struct DealView {
     /// progress": any retry of `accept_deal`, `reclaim_deal` or the
     /// expiry sweep finishes it.
     pub pending_payout: Option<PendingPayout>,
+    /// What a missing signature counts as at expiry; see
+    /// [`ExpiryPolicy`]. A client shows it to the counterparty before it
+    /// consents.
+    pub expiry_policy: ExpiryPolicy,
 }
 
 impl From<&Deal> for DealView {
@@ -152,6 +159,7 @@ impl From<&Deal> for DealView {
             payer_signature: deal.payer_signature.clone(),
             recipient_signature: deal.recipient_signature.clone(),
             pending_payout: deal.pending_payout.clone(),
+            expiry_policy: deal.expiry_policy,
         }
     }
 }
@@ -205,7 +213,10 @@ mod tests {
     use super::{ClaimableDealView, DealView};
     use crate::types::{
         asset::Asset,
-        deal::{Consent, Deal, DealFees, DealMetadata, DealStatus, Signature, TokenSnapshot},
+        deal::{
+            Consent, Deal, DealFees, DealMetadata, DealStatus, ExpiryPolicy, Signature,
+            TokenSnapshot,
+        },
     };
 
     fn test_principal(id: u8) -> Principal {
@@ -247,6 +258,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            expiry_policy: ExpiryPolicy::default(),
         };
         let view = DealView::from(&deal);
         assert_eq!(view.title.as_deref(), Some("Test tip"));
@@ -297,6 +309,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            expiry_policy: ExpiryPolicy::default(),
         };
         let view = ClaimableDealView::from(&deal);
         assert!(view.is_recipient_bound);

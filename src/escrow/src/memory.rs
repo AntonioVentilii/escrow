@@ -431,7 +431,7 @@ mod tests {
     use super::{get_deal, insert_new_deal, lock_deal, with_deal, with_deals};
     use crate::types::{
         asset::Asset,
-        deal::{Consent, Deal, DealFees, DealStatus, Signature, TokenSnapshot},
+        deal::{Consent, Deal, DealFees, DealStatus, ExpiryPolicy, Signature, TokenSnapshot},
     };
 
     fn test_principal(id: u8) -> Principal {
@@ -469,6 +469,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            expiry_policy: ExpiryPolicy::default(),
         })
     }
 
@@ -533,6 +534,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            expiry_policy: ExpiryPolicy::default(),
         });
         assert_ne!(deal.id, 999_999_999);
         assert!(get_deal(deal.id).is_some());

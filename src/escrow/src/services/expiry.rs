@@ -10,7 +10,7 @@ use crate::{
         deal::{Deal, DealFees, DealId, DealStatus, Signature},
         ledger_types::Account,
     },
-    validation::{apply_expiry_default_yes, tally_signatures, SignatureTally},
+    validation::{apply_expiry_policy, tally_signatures, SignatureTally},
 };
 
 /// Most expired deals one call handles, for the timer and for any caller of
@@ -26,15 +26,16 @@ pub const MAX_EXPIRED_BATCH: u32 = 50;
 ///
 /// - **Tip flow** (`recipient = None`): no signatures apply (signing is bound-deal-only). The deal
 ///   refunds to the payer — the same behaviour the canister has always had on tip expiry.
-/// - **Bound deal**: the auto-YES rule (`apply_expiry_default_yes`) treats any `Empty` signature as
-///   `Yes` (party that didn't act defaults to release). The resulting tally dispatches:
+/// - **Bound deal**: the deal's expiry policy (`apply_expiry_policy`) fills in any `Empty`
+///   signature (by default as `Yes`: the party that didn't act defaults to release); a signature a
+///   party gave always stands. The resulting tally dispatches:
 ///   - both effective `Yes` → settle to recipient (via [`deals::execute_accept`] under a per-deal
 ///     lock; bypasses `validate_can_accept`'s expiry rejection — the sweep IS the canonical
 ///     post-expiry dispatcher).
 ///   - both `No` → abort (via [`deals::execute_refund`] with `target_status = Aborted`, same lock
 ///     pattern).
 ///   - mixed → auto-open a dispute (via [`disputes::open_post_expiry`], which bypasses the normal
-///     `Expired` gate). The opener is the explicit `No`-signer.
+///     `Expired` gate). The opener is the party whose effective signature is `No`.
 ///
 /// Safe to call repeatedly — idempotent and lock-guarded. Returns
 /// the list of deal IDs that were successfully dispatched.
@@ -94,8 +95,11 @@ pub(crate) async fn dispatch_one_expired(deal_id: DealId, now: u64) -> Result<()
     // Mixed dispatches via `disputes::open_post_expiry`, which
     // already takes `allow_expired = true` and acquires its own
     // lock.
-    let (eff_payer, eff_recipient) =
-        apply_expiry_default_yes(&deal.payer_signature, &deal.recipient_signature);
+    let (eff_payer, eff_recipient) = apply_expiry_policy(
+        deal.expiry_policy,
+        &deal.payer_signature,
+        &deal.recipient_signature,
+    );
     match tally_signatures(&eff_payer, &eff_recipient) {
         SignatureTally::BothYes => {
             let recipient = deal.recipient.expect("bound deal in dispatch_one_expired");
@@ -114,21 +118,18 @@ pub(crate) async fn dispatch_one_expired(deal_id: DealId, now: u64) -> Result<()
             result.map(|_| ())
         }
         SignatureTally::Mixed => {
-            // Mixed at expiry means one party explicitly signed
-            // `No`, the other was upgraded from `Empty` to `Yes`
-            // by the auto-YES rule. The dissenting `No`-signer is
-            // the de-facto dispute opener — record them as such.
-            let opener =
-                no_signer_for_dispute(&deal.payer_signature, &deal.recipient_signature, &deal)
-                    .ok_or(EscrowError::ValidationError(
-                        "Mixed tally at expiry has no explicit No-signer".to_owned(),
-                    ))?;
+            // The party whose effective signature is `No` is the
+            // dispute's opener of record: the explicit `No`-signer, or
+            // the silent party when the policy counts silence as `No`.
+            let opener = no_signer_for_dispute(&eff_payer, &eff_recipient, &deal).ok_or(
+                EscrowError::ValidationError("Mixed tally at expiry has no No-signer".to_owned()),
+            )?;
             disputes::open_post_expiry(opener, deal_id, now)
                 .await
                 .map(|_| ())
         }
         SignatureTally::Pending => Err(EscrowError::ValidationError(
-            "apply_expiry_default_yes should never leave Pending".to_owned(),
+            "apply_expiry_policy should never leave Pending".to_owned(),
         )),
     }
 }

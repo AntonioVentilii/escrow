@@ -21,7 +21,8 @@ use escrow::{
             errors::EscrowError,
             params::{ConsentDealArgs, CreateDealArgs, FundDealArgs},
             results::{
-                ConsentDealResult, CreateDealResult, DealView, GetDealResult, SignDealResult,
+                ConsentDealResult, CreateDealResult, DealView, GetDealResult,
+                ProcessExpiredDealsResult, SignDealResult,
             },
         },
         disputes::{
@@ -34,7 +35,7 @@ use escrow::{
     types::{
         arbitrator::ArbitratorProfile,
         asset::Asset,
-        deal::DealStatus,
+        deal::{DealStatus, ExpiryPolicy},
         dispute::{DisputeId, Vote},
         state::Config,
     },
@@ -113,6 +114,11 @@ impl Env {
 
     /// Creates a 3a deal and has the recipient consent, leaving it `Funded`.
     fn funded_deal(&self) -> DealView {
+        self.funded_deal_with(None)
+    }
+
+    /// Like [`Self::funded_deal`], with the given expiry policy.
+    fn funded_deal_with(&self, expiry_policy: Option<ExpiryPolicy>) -> DealView {
         let lf = self.ledger.fee;
         self.ledger.approve(
             payer(),
@@ -129,6 +135,7 @@ impl Env {
             title: None,
             note: None,
             panel_size: None,
+            expiry_policy,
         };
         let created: CreateDealResult = self
             .escrow
@@ -256,6 +263,25 @@ impl Env {
             .query(admin(), "get_arbitrator", (principal,))
             .expect("get_arbitrator call");
         profile.expect("registered arbitrator")
+    }
+
+    /// Lets a housekeeping sweep the last `advance` started finish, so a
+    /// direct `process_expired_deals` does not find the deal locked.
+    fn settle_sweeps(&self) {
+        for _ in 0..10 {
+            self.pic.tick();
+        }
+    }
+
+    fn process_expired(&self) -> Vec<u64> {
+        let result: ProcessExpiredDealsResult = self
+            .escrow
+            .update(admin(), "process_expired_deals", (50_u32,))
+            .expect("process_expired_deals call");
+        match result {
+            ProcessExpiredDealsResult::Ok(ids) => *ids,
+            ProcessExpiredDealsResult::Err(e) => panic!("process_expired_deals: {e:?}"),
+        }
     }
 
     fn balance(&self, owner: Principal) -> u128 {
@@ -523,4 +549,64 @@ fn finalize_with_a_free_panel_charges_no_panel_ledger_fees() {
     assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedSettled);
     assert_eq!(env.balance(recipient()) - recipient_before, AMOUNT - lf);
     assert_eq!(env.subaccount_balance(&deal), 0);
+}
+
+/// Past the 30-day expiry `funded_deal_with` sets.
+const PAST_DEAL_EXPIRY: Duration = Duration::from_hours(31 * 24);
+
+#[test]
+fn refund_to_payer_policy_refunds_when_both_parties_stay_silent() {
+    let env = Env::new();
+    let lf = env.ledger.fee;
+    let deal = env.funded_deal_with(Some(ExpiryPolicy::RefundToPayer));
+    assert_eq!(deal.expiry_policy, ExpiryPolicy::RefundToPayer);
+    let reserve = deal.fees.dispute_reserve_per_party;
+    let payer_before = env.balance(payer());
+    let recipient_before = env.balance(recipient());
+
+    env.advance(PAST_DEAL_EXPIRY);
+    env.settle_sweeps();
+    for _ in 0..2 {
+        env.process_expired();
+        let refunded = env.deal(deal.id);
+        assert_eq!(refunded.status, DealStatus::Aborted);
+        assert_eq!(
+            env.balance(payer()) - payer_before,
+            AMOUNT - deal.fees.escrow_fee + reserve - lf
+        );
+        assert_eq!(env.balance(recipient()) - recipient_before, reserve - lf);
+        assert_eq!(env.subaccount_balance(&deal), deal.fees.escrow_fee);
+    }
+}
+
+#[test]
+fn open_dispute_policy_opens_a_dispute_when_the_payer_stays_silent() {
+    let env = Env::new();
+    let deal = env.funded_deal_with(Some(ExpiryPolicy::OpenDispute));
+    let yes: SignDealResult = env
+        .escrow
+        .update(
+            recipient(),
+            "sign_yes",
+            (FundDealArgs { deal_id: deal.id },),
+        )
+        .expect("sign_yes call");
+    assert!(matches!(yes, SignDealResult::Ok(_)));
+    let recipient_before = env.balance(recipient());
+
+    env.advance(PAST_DEAL_EXPIRY);
+    env.settle_sweeps();
+    env.process_expired();
+    let disputed = env.deal(deal.id);
+    assert_eq!(disputed.status, DealStatus::Disputed);
+    assert!(disputed.dispute.is_some());
+    assert_eq!(
+        env.balance(recipient()),
+        recipient_before,
+        "nothing is paid out while the panel decides"
+    );
+
+    // A second sweep leaves the open dispute alone.
+    env.process_expired();
+    assert_eq!(env.deal(deal.id).dispute, disputed.dispute);
 }

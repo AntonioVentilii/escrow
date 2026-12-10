@@ -57,6 +57,26 @@ pub enum Consent {
 /// Tip flows (`recipient = None`) never carry signatures: the tip
 /// model has no bound counterparty to sign for, and signing endpoints
 /// reject tip deals with `DisputeRequiresBoundRecipient`.
+/// What a missing settlement signature counts as when a two-party deal
+/// expires. A signature a party did give always stands; the policy only
+/// fills in the one that is missing. Chosen by the creator at
+/// `create_deal` time and shown to the counterparty before it consents.
+#[derive(CandidType, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ExpiryPolicy {
+    /// A missing signature counts as `Yes`: silence releases the funds
+    /// to the recipient. Suits deals where the recipient delivers and the
+    /// payer has to object in time.
+    #[default]
+    ReleaseToRecipient,
+    /// A missing signature counts as `No`: silence never releases the
+    /// funds. Both silent refunds the payer; one `Yes` against silence
+    /// opens a dispute.
+    RefundToPayer,
+    /// A missing signature leaves the decision to a panel: one answer
+    /// against silence, or silence on both sides, opens a dispute.
+    OpenDispute,
+}
+
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 pub enum Signature {
     #[default]
@@ -203,6 +223,10 @@ pub struct Deal {
     /// same payout: a retry skips the transfer already made, and
     /// signing or opening a dispute is refused. `None` otherwise.
     pub pending_payout: Option<PendingPayout>,
+    /// What a missing signature counts as at expiry. See
+    /// [`ExpiryPolicy`]. Always the default for tips, which carry no
+    /// signatures.
+    pub expiry_policy: ExpiryPolicy,
 }
 
 /// The first half of a two-transfer payout, recorded before the

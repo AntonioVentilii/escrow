@@ -254,7 +254,12 @@ type CreateDealArgs = record {
 	// base units of the deal's `asset` (e.g. e8s for ICP).
 	amount : nat;
 	// Nanosecond UTC timestamp after which the deal expires and becomes reclaimable.
-	expires_at_ns : nat64
+	expires_at_ns : nat64;
+	// What a missing settlement signature counts as when the deal
+	// expires. Two-party deals only: a tip refuses anything but `None`
+	// with `ValidationError`. `None` is `ReleaseToRecipient`, the rule
+	// before this field existed.
+	expiry_policy : opt ExpiryPolicy
 };
 // Per-deal fee snapshot taken at `create_deal` time.
 //
@@ -418,7 +423,11 @@ type DealView = record {
 	// Escrowed token amount.
 	amount : nat;
 	// Nanosecond UTC timestamp after which the deal expires.
-	expires_at_ns : nat64
+	expires_at_ns : nat64;
+	// What a missing signature counts as at expiry; see
+	// [`ExpiryPolicy`]. A client shows it to the counterparty before it
+	// consents.
+	expiry_policy : ExpiryPolicy
 };
 // Admin-tunable dispute configuration. Lives nested in [`crate::types::state::Config`].
 //
@@ -690,6 +699,36 @@ type Evidence = record {
 	// `Some` — the validator rejects other lengths.
 	artefact_sha256 : opt blob
 };
+// Per-party feedback signature recorded on a `Funded` bound deal.
+// Drives the settlement tally (see `services::deals::tally_signatures`).
+//
+// - `Empty`: no decision yet. Default for both parties when the deal becomes `Funded`. At expiry,
+// any `Empty` signature is treated as `Yes` for tally purposes (silence = release).
+// - `Yes`: the party affirms the deal completed correctly off-chain. Both parties on `Yes` →
+// `Settled` (release to recipient).
+// - `No`: the party affirms the deal did NOT complete correctly. Both parties on `No` → `Aborted`
+// (refund to payer). Mixed `Yes`/`No` → auto-`Disputed` (panel arbitration).
+//
+// Tip flows (`recipient = None`) never carry signatures: the tip
+// model has no bound counterparty to sign for, and signing endpoints
+// reject tip deals with `DisputeRequiresBoundRecipient`.
+// What a missing settlement signature counts as when a two-party deal
+// expires. A signature a party did give always stands; the policy only
+// fills in the one that is missing. Chosen by the creator at
+// `create_deal` time and shown to the counterparty before it consents.
+type ExpiryPolicy = variant {
+	// A missing signature counts as `Yes`: silence releases the funds
+	// to the recipient. Suits deals where the recipient delivers and the
+	// payer has to object in time.
+	ReleaseToRecipient;
+	// A missing signature leaves the decision to a panel: one answer
+	// against silence, or silence on both sides, opens a dispute.
+	OpenDispute;
+	// A missing signature counts as `No`: silence never releases the
+	// funds. Both silent refunds the payer; one `Yes` against silence
+	// opens a dispute.
+	RefundToPayer
+};
 // Public, read-only snapshot of the canister's current fee schedule.
 //
 // Returned by the unguarded `get_fees` query so any caller (wallets,
@@ -863,19 +902,6 @@ type ReliabilityView = record {
 	// Deals that ended positively (Settled or Refunded).
 	positive : nat32
 };
-// Per-party feedback signature recorded on a `Funded` bound deal.
-// Drives the settlement tally (see `services::deals::tally_signatures`).
-//
-// - `Empty`: no decision yet. Default for both parties when the deal becomes `Funded`. At expiry,
-// any `Empty` signature is treated as `Yes` for tally purposes (silence = release).
-// - `Yes`: the party affirms the deal completed correctly off-chain. Both parties on `Yes` →
-// `Settled` (release to recipient).
-// - `No`: the party affirms the deal did NOT complete correctly. Both parties on `No` → `Aborted`
-// (refund to payer). Mixed `Yes`/`No` → auto-`Disputed` (panel arbitration).
-//
-// Tip flows (`recipient = None`) never carry signatures: the tip
-// model has no bound counterparty to sign for, and signing endpoints
-// reject tip deals with `DisputeRequiresBoundRecipient`.
 type Signature = variant { No; Yes; Empty };
 // Arguments for `submit_evidence`.
 //

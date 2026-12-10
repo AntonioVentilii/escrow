@@ -4,7 +4,7 @@ use crate::{
     api::deals::errors::EscrowError,
     memory,
     types::{
-        deal::{Consent, Deal, DealFees, DealStatus, Signature},
+        deal::{Consent, Deal, DealFees, DealStatus, ExpiryPolicy, Signature},
         dispute::{Dispute, DisputeConfig, PANEL_SIZE_CEILING},
         state::Config,
     },
@@ -773,7 +773,7 @@ pub enum SignatureTally {
 
 /// Pure tally function — given the two signatures, returns what
 /// should happen. Used directly by `services::deals::sign` and via
-/// the `apply_expiry_default_yes` adapter by `services::expiry`.
+/// the [`apply_expiry_policy`] adapter by `services::expiry`.
 #[must_use]
 pub fn tally_signatures(payer: &Signature, recipient: &Signature) -> SignatureTally {
     use Signature::{Empty, No, Yes};
@@ -785,26 +785,66 @@ pub fn tally_signatures(payer: &Signature, recipient: &Signature) -> SignatureTa
     }
 }
 
-/// Returns the `(payer_sig, recipient_sig)` pair after applying the
-/// expiry-time default-YES rule: any `Empty` signature is treated as
-/// `Yes` (silence = release). Used by the housekeeping expiry sweep
-/// to decide what tally to dispatch on bound deals.
+/// Returns the `(payer_sig, recipient_sig)` pair the expiry sweep
+/// tallies on a two-party deal. A signature a party gave stands; only an
+/// `Empty` one is filled in, as the deal's [`ExpiryPolicy`] says:
+///
+/// - `ReleaseToRecipient`: `Empty` counts as `Yes` (silence releases).
+/// - `RefundToPayer`: `Empty` counts as `No` (silence never releases).
+/// - `OpenDispute`: `Empty` counts as the opposite of the other signature, so one answer against
+///   silence is a mixed tally and opens a dispute. Silence on both sides opens one too: it is
+///   tallied as the payer saying `No` and the recipient `Yes`, which also makes the payer the
+///   dispute's opener of record.
+///
+/// The result never leaves an `Empty`, so the tally is never `Pending`.
 #[must_use]
-pub fn apply_expiry_default_yes(
+pub fn apply_expiry_policy(
+    policy: ExpiryPolicy,
     payer: &Signature,
     recipient: &Signature,
 ) -> (Signature, Signature) {
-    let p = if matches!(payer, Signature::Empty) {
-        Signature::Yes
-    } else {
-        payer.clone()
+    use Signature::{Empty, No, Yes};
+    let opposite = |s: &Signature| match s {
+        Yes => No,
+        No | Empty => Yes,
     };
-    let r = if matches!(recipient, Signature::Empty) {
-        Signature::Yes
-    } else {
-        recipient.clone()
-    };
-    (p, r)
+    match (policy, payer, recipient) {
+        (_, Yes | No, Yes | No) => (payer.clone(), recipient.clone()),
+        (ExpiryPolicy::ReleaseToRecipient, _, _) => (
+            if *payer == Empty { Yes } else { payer.clone() },
+            if *recipient == Empty {
+                Yes
+            } else {
+                recipient.clone()
+            },
+        ),
+        (ExpiryPolicy::RefundToPayer, _, _) => (
+            if *payer == Empty { No } else { payer.clone() },
+            if *recipient == Empty {
+                No
+            } else {
+                recipient.clone()
+            },
+        ),
+        (ExpiryPolicy::OpenDispute, Empty, Empty) => (No, Yes),
+        (ExpiryPolicy::OpenDispute, Empty, other) => (opposite(other), other.clone()),
+        (ExpiryPolicy::OpenDispute, other, _) => (other.clone(), opposite(other)),
+    }
+}
+
+/// Refuses an expiry policy on a tip: a tip carries no signatures, so
+/// only `None` (the default) is accepted when there is no bound
+/// recipient.
+pub fn validate_expiry_policy_choice(
+    policy: Option<ExpiryPolicy>,
+    has_recipient: bool,
+) -> Result<(), EscrowError> {
+    if policy.is_some() && !has_recipient {
+        return Err(EscrowError::ValidationError(
+            "expiry_policy applies only to deals with a bound recipient".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -823,7 +863,8 @@ mod tests {
         types::{
             asset::Asset,
             deal::{
-                Consent, Deal, DealMetadata, DealStatus, PendingPayout, Signature, TokenSnapshot,
+                Consent, Deal, DealMetadata, DealStatus, ExpiryPolicy, PendingPayout, Signature,
+                TokenSnapshot,
             },
         },
     };
@@ -878,6 +919,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            expiry_policy: ExpiryPolicy::default(),
         }
     }
 
@@ -1314,6 +1356,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            expiry_policy: ExpiryPolicy::default(),
         });
     }
 
@@ -1874,7 +1917,10 @@ mod tests {
 
     // --- validate_can_sign + tally helpers ---
 
-    use super::{apply_expiry_default_yes, tally_signatures, validate_can_sign, SignatureTally};
+    use super::{
+        apply_expiry_policy, tally_signatures, validate_can_sign, validate_expiry_policy_choice,
+        SignatureTally,
+    };
 
     #[test]
     fn sign_accepts_funded_bound_deal_for_payer_and_recipient() {
@@ -2050,10 +2096,74 @@ mod tests {
             ),
         ];
         for (p_in, r_in, p_out, r_out) in cases {
-            let (p, r) = apply_expiry_default_yes(&p_in, &r_in);
+            let (p, r) = apply_expiry_policy(ExpiryPolicy::ReleaseToRecipient, &p_in, &r_in);
             assert_eq!(p, p_out, "payer {p_in:?},{r_in:?}");
             assert_eq!(r, r_out, "recipient {p_in:?},{r_in:?}");
         }
+    }
+
+    #[test]
+    fn expiry_policy_keeps_every_signature_a_party_gave() {
+        use Signature::{No, Yes};
+        for policy in [
+            ExpiryPolicy::ReleaseToRecipient,
+            ExpiryPolicy::RefundToPayer,
+            ExpiryPolicy::OpenDispute,
+        ] {
+            for (p, r) in [(Yes, Yes), (Yes, No), (No, Yes), (No, No)] {
+                assert_eq!(apply_expiry_policy(policy, &p, &r), (p.clone(), r.clone()));
+            }
+        }
+    }
+
+    #[test]
+    fn refund_to_payer_counts_silence_as_no() {
+        use Signature::{Empty, No, Yes};
+        let policy = ExpiryPolicy::RefundToPayer;
+        assert_eq!(apply_expiry_policy(policy, &Empty, &Empty), (No, No));
+        assert_eq!(apply_expiry_policy(policy, &Yes, &Empty), (Yes, No));
+        assert_eq!(apply_expiry_policy(policy, &Empty, &Yes), (No, Yes));
+        assert_eq!(apply_expiry_policy(policy, &No, &Empty), (No, No));
+        assert_eq!(
+            tally_signatures(&No, &No),
+            SignatureTally::BothNo,
+            "both silent refunds the payer"
+        );
+    }
+
+    #[test]
+    fn open_dispute_turns_any_silence_into_a_mixed_tally() {
+        use Signature::{Empty, No, Yes};
+        let policy = ExpiryPolicy::OpenDispute;
+        for (p_in, r_in) in [
+            (Empty, Empty),
+            (Yes, Empty),
+            (Empty, Yes),
+            (No, Empty),
+            (Empty, No),
+        ] {
+            let (p, r) = apply_expiry_policy(policy, &p_in, &r_in);
+            assert_eq!(
+                tally_signatures(&p, &r),
+                SignatureTally::Mixed,
+                "{p_in:?},{r_in:?}"
+            );
+        }
+        assert_eq!(
+            apply_expiry_policy(policy, &Empty, &Empty),
+            (No, Yes),
+            "both silent: the payer is the opener of record"
+        );
+    }
+
+    #[test]
+    fn expiry_policy_is_refused_on_a_tip() {
+        assert!(validate_expiry_policy_choice(None, false).is_ok());
+        assert!(validate_expiry_policy_choice(Some(ExpiryPolicy::OpenDispute), true).is_ok());
+        assert!(matches!(
+            validate_expiry_policy_choice(Some(ExpiryPolicy::ReleaseToRecipient), false),
+            Err(EscrowError::ValidationError(_))
+        ));
     }
 }
 

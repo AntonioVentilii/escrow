@@ -89,7 +89,7 @@ If the payer cancels (or the recipient rejects) BEFORE the recipient consents, t
 
 ## At expiry
 
-The 5-min housekeeping sweep (or a manual `reclaim_deal`) applies the auto-YES rule, then re-runs the tally:
+The 5-min housekeeping sweep (or a manual `reclaim_deal`) fills in any missing signature as the deal's `expiry_policy` says, then re-runs the tally. A signature a party gave always stands. The table below is the default policy, `ReleaseToRecipient` (missing = `Yes`). With `RefundToPayer` a missing signature counts as `No` (both silent → `Aborted`, one `Yes` against silence → `Disputed`); with `OpenDispute` any silence → `Disputed`.
 
 | Before expiry           | After auto-YES | Outcome    |
 | ----------------------- | -------------- | ---------- |

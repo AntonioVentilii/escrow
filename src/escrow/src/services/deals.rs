@@ -104,6 +104,7 @@ pub async fn create(
 
     let (payer, recipient, payer_consent, recipient_consent) =
         validation::resolve_parties(caller, args.payer, args.recipient)?;
+    validation::validate_expiry_policy_choice(args.expiry_policy, recipient.is_some())?;
 
     // Snapshot the token and every fee against the deal at create
     // time, from one `icrc1_metadata` call. The ledger fee is stored
@@ -187,6 +188,7 @@ pub async fn create(
         metadata,
         dispute: None,
         panel_size: args.panel_size,
+        expiry_policy: args.expiry_policy.unwrap_or_default(),
         fees,
         payer_signature: Signature::Empty,
         recipient_signature: Signature::Empty,
@@ -1195,7 +1197,10 @@ mod tests {
         subaccounts::derive_deal_subaccount,
         types::{
             asset::Asset,
-            deal::{Consent, Deal, DealFees, DealMetadata, DealStatus, Signature, TokenSnapshot},
+            deal::{
+                Consent, Deal, DealFees, DealMetadata, DealStatus, ExpiryPolicy, Signature,
+                TokenSnapshot,
+            },
         },
     };
 
@@ -1247,6 +1252,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            expiry_policy: ExpiryPolicy::default(),
         })
     }
 
