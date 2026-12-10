@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use candid::Principal;
+use candid::{decode_one, encode_one, Principal};
 use escrow::{
     api::{
         deals::{
@@ -209,4 +209,46 @@ fn history_as_either_party_lifts_the_open_deal_cap() {
             create_bound_deal(&pic, &escrow, &ledger, principal);
         }
     }
+}
+
+#[test]
+fn concurrent_creates_cannot_pass_the_open_deal_cap_together() {
+    let (pic, escrow, ledger) = setup();
+    for _ in 1..NEW_PRINCIPAL_MAX_OPEN_DEALS {
+        create_bound_deal(&pic, &escrow, &ledger, creator());
+    }
+
+    // One slot is left. Both calls pass the first check while the other
+    // waits on the ledger; only one may take the slot.
+    let submit = || {
+        pic.submit_call(
+            escrow.canister_id(),
+            creator(),
+            "create_deal",
+            encode_one(deal_args(&pic, &ledger, creator(), Some(counterparty()))).expect("encode"),
+        )
+        .expect("submit create_deal")
+    };
+    let first = submit();
+    let second = submit();
+    let results: Vec<CreateDealResult> = [first, second]
+        .into_iter()
+        .map(|message| {
+            decode_one(&pic.await_call(message).expect("create_deal reply")).expect("decode")
+        })
+        .collect();
+
+    let created = results
+        .iter()
+        .filter(|r| matches!(r, CreateDealResult::Ok(_)))
+        .count();
+    assert_eq!(created, 1, "{results:?}");
+    assert!(
+        results.iter().any(|r| matches!(
+            r,
+            CreateDealResult::Err(EscrowError::TooManyActiveDeals { max })
+                if *max == NEW_PRINCIPAL_MAX_OPEN_DEALS
+        )),
+        "{results:?}"
+    );
 }

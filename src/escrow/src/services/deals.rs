@@ -151,6 +151,12 @@ pub async fn create(
 
     let claim_code = generate_claim_code().await?;
 
+    // Checked again after the last await, so the check and the insert
+    // below run in one message: two concurrent creates by the same
+    // caller both passed the first check while the other was waiting
+    // on the ledger or `raw_rand`, and only one may take the last slot.
+    reliability::validate(caller)?;
+
     let metadata = if args.title.is_some() || args.note.is_some() {
         Some(DealMetadata {
             title: args.title,
