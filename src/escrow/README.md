@@ -41,11 +41,12 @@ The ICRC-7 queries take any caller, the anonymous principal included. They expos
 - `icrc7_tokens`, `icrc7_total_supply`: every deal id.
 - `icrc7_owner_of`, `icrc7_tokens_of`, `icrc7_balance_of`: the token owner, which is a party of the deal (the payer, or the recipient once the deal is `Settled` / `ArbitratedSettled`). ICRC-7 needs an owner per token, so this stays public.
 
-Parties, amount, title, note, claim code, fees, signatures, consents and timestamps are not in the ICRC-7 metadata. The full deal is served by `get_deal` and `list_my_deals`, which answer only the deal's creator, payer and recipient.
+Parties, amount, title, note, claim code, fees, signatures, consents and timestamps are not in the ICRC-7 metadata. The full deal is served by `get_deal` and `list_my_deals`, which answer only the deal's creator, payer and recipient (and `get_deal` also the arbitrators on the panel of its dispute).
+
+`get_claimable_deal` (amount, asset, token, status, expiry, title and note, for the share-link preview) answers the deal's creator and parties, and anyone else only with the deal's claim code, which the share link carries. No payer, recipient or claim code in it.
 
 Other queries that any signed-in (non-anonymous) principal may call:
 
-- `get_claimable_deal`: amount, asset, token, status, expiry, title and note of any deal, so that a not-yet-bound recipient can preview a share link. No payer, recipient or claim code.
 - `get_public_dispute`: phase, deadlines, panel size, evidence count, and the tally and outcome once resolved. No principals, no evidence.
 - `get_reliability`, `get_arbitrator`, `list_arbitrators`, `get_fees`, `list_allowed_ledgers` (the last two also for the anonymous principal).
 
@@ -112,14 +113,14 @@ The ledger is public too: each deal's escrow subaccount is derived from the deal
 
 ### Escrow query methods
 
-| Method                           | Description                                                                                                                                        |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_deal(deal_id)`              | Full deal view including claim code. Caller must be payer or recipient.                                                                            |
-| `list_my_deals(ListMyDealsArgs)` | Paginated deals where caller is payer or recipient.                                                                                                |
-| `get_claimable_deal(deal_id)`    | Reduced public view for claim/share-link pages. No claim code, no payer. Any authenticated caller may query.                                       |
-| `get_escrow_account(deal_id)`    | Returns the escrow `Account` (canister principal + deal subaccount). Caller must be payer or recipient.                                            |
-| `get_fees()`                     | The fee schedule: escrow and creation fee as multiples of the deal ledger's `icrc1_fee`, arbitration bps and minimum, withdraw percentage. Public. |
-| `list_allowed_ledgers()`         | The ICRC ledgers `create_deal` accepts, as canister ids; symbol, decimals and fee are read from each ledger. Public.                               |
+| Method                                     | Description                                                                                                                                                                                             |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_deal(deal_id)`                        | Full deal view including claim code. Caller must be payer or recipient.                                                                                                                                 |
+| `list_my_deals(ListMyDealsArgs)`           | Paginated deals where caller is payer or recipient.                                                                                                                                                     |
+| `get_claimable_deal(deal_id, claim_code?)` | Reduced view for claim/share-link pages. No claim code, no payer. The deal's creator and parties may read it; anyone else must pass the claim code (`MissingClaimCode` / `InvalidClaimCode` otherwise). |
+| `get_escrow_account(deal_id)`              | Returns the escrow `Account` (canister principal + deal subaccount). Caller must be payer or recipient.                                                                                                 |
+| `get_fees()`                               | The fee schedule: escrow and creation fee as multiples of the deal ledger's `icrc1_fee`, arbitration bps and minimum, withdraw percentage. Public.                                                      |
+| `list_allowed_ledgers()`                   | The ICRC ledgers `create_deal` accepts, as canister ids; symbol, decimals and fee are read from each ledger. Public.                                                                                    |
 
 > **Note:** All escrow endpoints reject anonymous callers (`caller_is_not_anonymous` guard), except the two public fee queries.
 

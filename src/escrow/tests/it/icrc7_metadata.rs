@@ -10,7 +10,9 @@ use escrow::{
     api::deals::{
         errors::EscrowError,
         params::{AcceptDealArgs, CreateDealArgs},
-        results::{AcceptDealResult, CreateDealResult, DealView, GetDealResult},
+        results::{
+            AcceptDealResult, CreateDealResult, DealView, GetClaimableDealResult, GetDealResult,
+        },
     },
     types::{asset::Asset, deal::DealStatus, icrc7::Value},
 };
@@ -204,4 +206,32 @@ fn icrc7_metadata_private_details_stay_with_the_parties() {
     assert_eq!(view.amount, AMOUNT);
     assert_eq!(view.title.as_deref(), Some(TITLE));
     assert_eq!(view.note.as_deref(), Some(NOTE));
+}
+
+#[test]
+fn the_claim_preview_needs_the_claim_code_from_a_stranger() {
+    let (pic, escrow, ledger) = setup();
+    let deal = create_tip_with_text(&pic, &escrow, &ledger);
+    let preview = |caller: Principal, code: Option<String>| -> GetClaimableDealResult {
+        escrow
+            .query(caller, "get_claimable_deal", (deal.id, code))
+            .expect("get_claimable_deal call")
+    };
+
+    assert!(matches!(
+        preview(stranger(), None),
+        GetClaimableDealResult::Err(EscrowError::MissingClaimCode)
+    ));
+    assert!(matches!(
+        preview(stranger(), Some("not the code".to_owned())),
+        GetClaimableDealResult::Err(EscrowError::InvalidClaimCode)
+    ));
+    match preview(stranger(), deal.claim_code.clone()) {
+        GetClaimableDealResult::Ok(view) => assert_eq!(view.amount, deal.amount),
+        GetClaimableDealResult::Err(e) => panic!("with the code: {e:?}"),
+    }
+    assert!(matches!(
+        preview(payer(), None),
+        GetClaimableDealResult::Ok(_)
+    ));
 }
