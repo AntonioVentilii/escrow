@@ -123,6 +123,10 @@ pub struct DealView {
     /// progress": any retry of `accept_deal`, `reclaim_deal` or the
     /// expiry sweep finishes it.
     pub pending_payout: Option<PendingPayout>,
+    /// Set while an expired deal waits for enough arbitrators to open
+    /// its dispute; see [`Deal::awaiting_arbitrators_since_ns`]. A
+    /// client shows it as "looking for arbitrators".
+    pub awaiting_arbitrators_since_ns: Option<u64>,
     /// What a missing signature counts as at expiry; see
     /// [`ExpiryPolicy`]. A client shows it to the counterparty before it
     /// consents.
@@ -159,6 +163,7 @@ impl From<&Deal> for DealView {
             payer_signature: deal.payer_signature.clone(),
             recipient_signature: deal.recipient_signature.clone(),
             pending_payout: deal.pending_payout.clone(),
+            awaiting_arbitrators_since_ns: deal.awaiting_arbitrators_since_ns,
             expiry_policy: deal.expiry_policy,
         }
     }
@@ -258,6 +263,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),
         };
         let view = DealView::from(&deal);
@@ -309,6 +315,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),
         };
         let view = ClaimableDealView::from(&deal);

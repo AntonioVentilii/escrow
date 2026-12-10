@@ -77,8 +77,10 @@ pub enum EscrowError {
     /// dispute's selected panel.
     NotAssignedArbitrator,
     /// The eligible arbitrator pool is too small to fill the configured
-    /// `panel_size`. Returned by `open_dispute` — the deal stays
+    /// `panel_size`. Returned by `open_dispute`: the deal stays
     /// `Funded` so the caller can retry later or settle out-of-band.
+    /// At expiry the sweep marks the deal with
+    /// `awaiting_arbitrators_since_ns` and retries on every round.
     InsufficientArbitrators { need: u32, have: u32 },
     /// The arbitrator is `Suspended` or `Deregistered`.
     ArbitratorNotActive,
