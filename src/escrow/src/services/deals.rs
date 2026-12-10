@@ -193,6 +193,7 @@ pub async fn create(
         payer_signature: Signature::Empty,
         recipient_signature: Signature::Empty,
         pending_payout: None,
+        awaiting_arbitrators_since_ns: None,
     });
 
     // Commit-at-first-action: the creator deposits everything
@@ -1252,6 +1253,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),
         })
     }

@@ -425,6 +425,10 @@ type DealView = record {
 	recipient_signature : Signature;
 	// Nanosecond UTC timestamp when the deal was created.
 	created_at_ns : nat64;
+	// Set while an expired deal waits for enough arbitrators to open
+	// its dispute; see [`Deal::awaiting_arbitrators_since_ns`]. A
+	// client shows it as "looking for arbitrators".
+	awaiting_arbitrators_since_ns : opt nat64;
 	// Claim code for sharing via QR / link. Only visible to authorised
 	// participants; never exposed in the public claimable view.
 	claim_code : opt text;
@@ -673,8 +677,10 @@ type EscrowError = variant {
 	// (out-of-range) without re-checking the inputs.
 	PanelSizeOutOfRange : record { got : nat32; max : nat32; min : nat32 };
 	// The eligible arbitrator pool is too small to fill the configured
-	// `panel_size`. Returned by `open_dispute` — the deal stays
+	// `panel_size`. Returned by `open_dispute`: the deal stays
 	// `Funded` so the caller can retry later or settle out-of-band.
+	// At expiry the sweep marks the deal with
+	// `awaiting_arbitrators_since_ns` and retries on every round.
 	InsufficientArbitrators : record { have : nat32; need : nat32 };
 	// A reclaim was attempted before the deal's expiry deadline.
 	NotExpired;

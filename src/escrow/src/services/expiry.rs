@@ -35,7 +35,9 @@ pub const MAX_EXPIRED_BATCH: u32 = 50;
 ///   - both `No` → abort (via [`deals::execute_refund`] with `target_status = Aborted`, same lock
 ///     pattern).
 ///   - mixed → auto-open a dispute (via [`disputes::open_post_expiry`], which bypasses the normal
-///     `Expired` gate). The opener is the party whose effective signature is `No`.
+///     `Expired` gate). The opener is the party whose effective signature is `No`. When too few
+///     arbitrators are eligible to fill the deal's panel, the deal stays `Funded`, is marked with
+///     `awaiting_arbitrators_since_ns`, and the next sweep tries again.
 ///
 /// Safe to call repeatedly — idempotent and lock-guarded. Returns
 /// the list of deal IDs that were successfully dispatched.
@@ -124,14 +126,33 @@ pub(crate) async fn dispatch_one_expired(deal_id: DealId, now: u64) -> Result<()
             let opener = no_signer_for_dispute(&eff_payer, &eff_recipient, &deal).ok_or(
                 EscrowError::ValidationError("Mixed tally at expiry has no No-signer".to_owned()),
             )?;
-            disputes::open_post_expiry(opener, deal_id, now)
-                .await
-                .map(|_| ())
+            let opened = disputes::open_post_expiry(opener, deal_id, now).await;
+            if matches!(opened, Err(EscrowError::InsufficientArbitrators { .. })) {
+                mark_awaiting_arbitrators(deal_id, now);
+            }
+            opened.map(|_| ())
         }
         SignatureTally::Pending => Err(EscrowError::ValidationError(
             "apply_expiry_policy should never leave Pending".to_owned(),
         )),
     }
+}
+
+/// Records that the deal waits for arbitrators, keeping the time of
+/// the first failed attempt; the first marking is a change of the
+/// deal, so it also sets `updated_at_ns` / `updated_by` (the canister).
+/// The deal stays `Funded` with its funds, and the next sweep tries
+/// again with the deal's panel size: its locked `panel_size`, or the
+/// canister default at that attempt when it has none, as for any
+/// dispute. The panel is never shrunk below that.
+fn mark_awaiting_arbitrators(deal_id: DealId, now: u64) {
+    with_deal(deal_id, |d| {
+        if d.awaiting_arbitrators_since_ns.is_none() {
+            d.awaiting_arbitrators_since_ns = Some(now);
+            d.updated_at_ns = Some(now);
+            d.updated_by = Some(canister_self());
+        }
+    });
 }
 
 /// Returns the principal of the party who explicitly signed `No`
