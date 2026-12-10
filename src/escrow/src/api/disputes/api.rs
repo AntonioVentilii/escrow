@@ -65,7 +65,7 @@ pub fn cast_vote(CastVoteArgs { dispute_id, vote }: CastVoteArgs) -> CastVoteRes
 /// Force-finalises a dispute past its `voting_deadline_ns`. Only a
 /// party of the deal or an arbitrator on the panel may call it (else
 /// `NotAuthorised`); the housekeeping sweep finalizes every due
-/// dispute anyway. Idempotent — replays after a successful
+/// dispute anyway. Idempotent: replays after a successful
 /// finalize return the resolved view; partial replays (some
 /// arbitrator transfers succeeded, others trapped) skip already-paid
 /// panel members. Triggers tally + outcome propagation + ledger
