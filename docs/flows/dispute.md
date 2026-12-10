@@ -120,3 +120,7 @@ stateDiagram-v2
 - **Reliability scoring**: arbitrators in the majority on a CC/IC outcome get `+1 disputes_voted` and `+1 disputes_with_majority`. Replaced arbitrators and `Withdrawn` outcomes only bump `disputes_assigned`.
 - **Auto-finalize timer** runs every 5 minutes; per-dispute errors are swallowed so a single ledger blip doesn't block the whole sweep.
 - **Design history**: see [RFC-001](../rfcs/0001-dispute-resolution.md) for the dispute-resolution design rationale.
+
+
+
+<!-- format bot test -->
