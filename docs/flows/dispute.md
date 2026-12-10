@@ -121,6 +121,4 @@ stateDiagram-v2
 - **Auto-finalize timer** runs every 5 minutes; per-dispute errors are swallowed so a single ledger blip doesn't block the whole sweep.
 - **Design history**: see [RFC-001](../rfcs/0001-dispute-resolution.md) for the dispute-resolution design rationale.
 
-
-
 <!-- format bot test -->
