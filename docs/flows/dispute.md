@@ -58,10 +58,9 @@ sequenceDiagram
         E->>L: transfer(unused reserve / 2 → R)
         E->>L: transfer(amount + unused reserve / 2 → P)
         Note over E: ArbitratedRefunded
-    else No quorum / tie
-        E->>L: transfer(DC/2 → R) [arbitrators NOT paid]
-        E->>L: transfer(amount + DC/2 → P)
-        Note over E: ArbitratedRefunded
+    else No majority (too few votes, or a tie)
+        E->>E: replace each silent / abstaining arbitrator with a new draw (votes cast stay)
+        Note over E: Voting again, deadline + voting window, no funds move
     end
 ```
 
@@ -98,7 +97,8 @@ sequenceDiagram
 stateDiagram-v2
     Funded --> Disputed: open_dispute / Mixed sign-tally / expiry Mixed
     Disputed --> ArbitratedSettled: majority CC OR Withdrawn(CC)
-    Disputed --> ArbitratedRefunded: majority IC OR NoQuorum OR Withdrawn(IC)
+    Disputed --> ArbitratedRefunded: majority IC OR Withdrawn(IC)
+    Disputed --> Disputed: no majority, silent arbitrators replaced, new voting round
 ```
 
 ## Endpoints
@@ -116,7 +116,7 @@ stateDiagram-v2
 
 - **Tip flows can't be disputed** — no bound counterparty. Returns `DisputeRequiresBoundRecipient`.
 - **Per-deal panel size** can be locked at `create_deal` time via `panel_size: Some(n)`, bounded by `[DisputeConfig.min_panel_size, DisputeConfig.max_panel_size]`. The locked value survives subsequent `update_config` changes.
-- **No-quorum ≠ tie**: both fall back to `ArbitratedRefunded` (status quo for the payer); arbitrators are NOT paid in either case.
-- **Reliability scoring**: arbitrators in the majority on a CC/IC outcome get `+1 disputes_voted` and `+1 disputes_with_majority`. `NoQuorum` and `Withdrawn` outcomes only bump `disputes_assigned`.
+- **Arbitrators must vote**: a round without a majority (too few votes, or a tie) decides nothing and moves no funds. Each arbitrator who did not vote or abstained is replaced by one drawn at random from the eligible pool, leaving out everyone who has already sat on this panel; the votes cast stay, and the panel votes again for one more voting window. The replaced arbitrators are listed in `replaced_arbitrators`. When nobody is left to draw, the silent ones keep their seat for the new round; the dispute stays open until a majority decides it.
+- **Reliability scoring**: arbitrators in the majority on a CC/IC outcome get `+1 disputes_voted` and `+1 disputes_with_majority`. Replaced arbitrators and `Withdrawn` outcomes only bump `disputes_assigned`.
 - **Auto-finalize timer** runs every 5 minutes; per-dispute errors are swallowed so a single ledger blip doesn't block the whole sweep.
 - **Design history**: see [RFC-001](../rfcs/0001-dispute-resolution.md) for the dispute-resolution design rationale.

@@ -160,7 +160,7 @@ money now moves on each party's first interaction with the deal):
                                                                 │
                                                                 ├─ majority CC ──▶ ArbitratedSettled
                                                                 ├─ majority IC ──▶ ArbitratedRefunded
-                                                                ├─ no quorum ────▶ ArbitratedRefunded (Q9)
+                                                                ├─ no majority ──▶ Disputed (silent arbitrators replaced, new round, Q9)
                                                                 └─ Q12 withdrawn ─▶ ArbitratedSettled / ArbitratedRefunded
 
 EXPIRY (bound deal):     auto-YES rule applied → re-tally → Settled / Aborted / Disputed

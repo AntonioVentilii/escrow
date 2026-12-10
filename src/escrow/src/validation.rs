@@ -2206,6 +2206,7 @@ mod evidence_count_tests {
             payer_withdraw_proposal: None,
             recipient_withdraw_proposal: None,
             unused_reserve_refund_tx: None,
+            replaced_arbitrators: vec![],
         }
     }
 

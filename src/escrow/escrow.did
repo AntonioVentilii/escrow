@@ -84,13 +84,14 @@ type AdminTreasuryWithdrawArgs = record {
 // | `Settled` / `Refunded` | non-abstain w/ majority | +1         | +1      | +1              |
 // | `Settled` / `Refunded` | non-abstain vs majority | +1         | +1      | +0              |
 // | `Settled` / `Refunded` | abstain                 | +1         | +0      | +0              |
-// | `NoQuorum`             | any (incl. non-abstain) | +1         | +0      | +0              |
+// | replaced (new round)   | silent or abstain       | +1         | +0      | +0              |
 // | `Withdrawn`            | any                     | +1         | +0      | +0              |
 //
-// `NoQuorum` and `Withdrawn` deliberately don't update `voted` or
-// `with_majority` — there's no on-canister verdict against which to
-// score votes, and counting them would create a perverse incentive
-// to abstain on hard-to-quorum disputes.
+// A round that ends without a majority resolves nothing: the
+// arbitrators who did not vote are replaced and the panel votes
+// again, so `voted` and `with_majority` move only once a majority
+// decides. `Withdrawn` doesn't update them either: there's no
+// on-canister verdict against which to score votes.
 //
 // `score` is computed via [`ArbitratorProfile::compute_score`] and is
 // `None` until `disputes_voted >= MIN_VOTES_FOR_SCORE`.
@@ -108,12 +109,12 @@ type ArbitratorProfile = record {
 	// 0–100 reliability score, or `None` until enough scored votes
 	// accumulate (`disputes_voted >= MIN_VOTES_FOR_SCORE`).
 	score : opt nat32;
-	// Disputes the arbitrator submitted a non-abstain vote on, excluding
-	// `NoQuorum` and `Withdrawn` outcomes.
+	// Disputes the arbitrator submitted a non-abstain vote on and a
+	// majority decided, excluding `Withdrawn` outcomes.
 	disputes_voted : nat32;
 	// Disputes where the arbitrator's non-abstain vote matched the
-	// eventual majority. `NoQuorum` / `Withdrawn` outcomes never
-	// increment this counter.
+	// eventual majority. `Withdrawn` outcomes never increment this
+	// counter.
 	disputes_with_majority : nat32;
 	// The controller principal that registered this arbitrator. Audit
 	// trail for the curated registration model.
@@ -482,7 +483,6 @@ type DisputeConfig = record {
 // | ------------------------------------------------ | -------------------------- |
 // | `Settled { … }`                                  | `ArbitratedSettled`        |
 // | `Refunded { … }`                                 | `ArbitratedRefunded`       |
-// | `NoQuorum { … }`                                 | `ArbitratedRefunded` (no-quorum fallback) |
 // | `Withdrawn { agreed: ConcludedCorrectly }`       | `ArbitratedSettled`        |
 // | `Withdrawn { agreed: IncorrectlyConcluded }`     | `ArbitratedRefunded`       |
 type DisputeOutcome = variant {
@@ -491,8 +491,9 @@ type DisputeOutcome = variant {
 	// Both parties agreed out-of-band on `agreed` via `withdraw_dispute`.
 	// Arbitrators receive the reduced `withdraw_fee_pct` slice of the fee.
 	Withdrawn : record { agreed : Vote };
-	// Voting deadline reached without enough non-abstain votes.
-	// Falls back to refunding the payer (status quo ante).
+	// A voting round ended without a majority. Never the outcome of a
+	// resolved dispute: the tally returns it to start a new round, in
+	// which the arbitrators who did not vote are replaced.
 	NoQuorum : DisputeTally;
 	// Majority CC — funds released to recipient.
 	Settled : DisputeTally
@@ -523,6 +524,7 @@ type DisputeView = record {
 	voting_deadline_ns : nat64;
 	opened_at_ns : nat64;
 	evidence : vec Evidence;
+	replaced_arbitrators : vec principal;
 	arbitration_fee : nat;
 	panel : vec PanelMember;
 	phase : DisputePhase;
