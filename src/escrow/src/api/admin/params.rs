@@ -74,3 +74,10 @@ pub struct AdminTreasuryWithdrawArgs {
 pub struct AdminAllowedLedgerArgs {
     pub ledger: Principal,
 }
+
+/// Arguments for `admin_collect_escrow_fees`: how many concluded deals
+/// to check in this call, at most `services::admin::MAX_FEE_COLLECTION_BATCH`.
+#[derive(CandidType, Deserialize, Clone, Debug)]
+pub struct AdminCollectEscrowFeesArgs {
+    pub limit: u32,
+}

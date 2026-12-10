@@ -4,12 +4,13 @@ use ic_cdk_macros::{query, update};
 
 use super::{
     params::{
-        AdminAllowedLedgerArgs, AdminRegisterArbitratorArgs, AdminSetArbitratorStatusArgs,
-        AdminTreasuryBalanceArgs, AdminTreasuryWithdrawArgs,
+        AdminAllowedLedgerArgs, AdminCollectEscrowFeesArgs, AdminRegisterArbitratorArgs,
+        AdminSetArbitratorStatusArgs, AdminTreasuryBalanceArgs, AdminTreasuryWithdrawArgs,
     },
     results::{
-        AdminRegisterArbitratorResult, AdminSetArbitratorStatusResult, AdminTreasuryBalanceResult,
-        AdminTreasuryWithdrawResult, FeesView, UpdateConfigResult,
+        AdminCollectEscrowFeesResult, AdminRegisterArbitratorResult,
+        AdminSetArbitratorStatusResult, AdminTreasuryBalanceResult, AdminTreasuryWithdrawResult,
+        FeesView, UpdateConfigResult,
     },
 };
 use crate::{guards::caller_is_controller, memory::CONFIG, services, validation, Config};
@@ -133,8 +134,9 @@ pub fn admin_set_arbitrator_status(
 
 /// Returns the live `icrc1_balance_of` of the canister-owned
 /// treasury subaccount for the requested asset. Every bound deal's
-/// `creation_fee` accumulates here and stays until a controller
-/// drains it via `admin_treasury_withdraw`.
+/// `creation_fee` accumulates here, and so does the `escrow_fee` of
+/// concluded deals once `admin_collect_escrow_fees` moves it; both
+/// stay until a controller drains them via `admin_treasury_withdraw`.
 ///
 /// This method is gated to canister controllers — the treasury
 /// balance is operationally sensitive (it reveals total accumulated
@@ -164,4 +166,23 @@ pub async fn admin_treasury_withdraw(
     services::admin::treasury_withdraw(&asset, to, amount)
         .await
         .into()
+}
+
+/// Moves the `escrow_fee` that concluded deals leave in their own
+/// subaccounts to the treasury subaccount, on each deal's own ledger.
+///
+/// Checks up to `limit` concluded deals (capped by
+/// `MAX_FEE_COLLECTION_BATCH` in the admin service); each call starts
+/// after the last deal of the previous one, so repeated calls cover every
+/// concluded deal. A deal holding no more than the ledger fee is skipped,
+/// so calling again moves nothing twice. Deals still open, disputed,
+/// cancelled or rejected are never touched.
+///
+/// This method is gated to canister controllers.
+#[update(guard = "caller_is_controller")]
+#[must_use]
+pub async fn admin_collect_escrow_fees(
+    AdminCollectEscrowFeesArgs { limit }: AdminCollectEscrowFeesArgs,
+) -> AdminCollectEscrowFeesResult {
+    Ok(services::admin::collect_escrow_fees(limit).await).into()
 }

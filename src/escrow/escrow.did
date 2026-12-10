@@ -12,6 +12,13 @@ type Account = record { owner : principal; subaccount : opt blob };
 // Arguments for `admin_add_allowed_ledger` and
 // `admin_remove_allowed_ledger`: the ICRC ledger's canister id.
 type AdminAllowedLedgerArgs = record { ledger : principal };
+// Arguments for `admin_collect_escrow_fees`: how many concluded deals
+// to check in this call, at most `services::admin::MAX_FEE_COLLECTION_BATCH`.
+type AdminCollectEscrowFeesArgs = record { limit : nat32 };
+type AdminCollectEscrowFeesResult = variant {
+	Ok : EscrowFeeCollection;
+	Err : EscrowError
+};
 // Arguments for `admin_register_arbitrator`.
 //
 // Idempotent — calling for an already-registered principal returns
@@ -184,6 +191,20 @@ type ClaimableDealView = record {
 	expires_at_ns : nat64;
 	// Whether a recipient principal has already been bound to this deal.
 	is_recipient_bound : bool
+};
+// One deal whose leftover `admin_collect_escrow_fees` moved to the
+// treasury subaccount.
+type CollectedEscrowFee = record {
+	// Ledger block index of the transfer.
+	block_index : nat;
+	// The deal's asset: the transfer went to the treasury subaccount
+	// on this asset's ledger, so `admin_treasury_balance` and
+	// `admin_treasury_withdraw` take it as is.
+	asset : Asset;
+	deal_id : nat64;
+	// What the treasury received, in the ledger's base units: the
+	// subaccount balance minus the ledger fee of the transfer.
+	amount : nat
 };
 // Global configuration for the Escrow canister.
 type Config = record {
@@ -683,6 +704,19 @@ type EscrowError = variant {
 	// ledger fees. Tiny deals are not disputable.
 	AmountTooSmallForArbitration : record { min : nat }
 };
+// What one `admin_collect_escrow_fees` call did.
+type EscrowFeeCollection = record {
+	// How many concluded deals the call looked at. Fewer than the
+	// `limit` (once capped) means every concluded deal was looked at.
+	checked : nat32;
+	// The deals whose leftover went to the treasury.
+	collected : vec CollectedEscrowFee;
+	// The deals the call could not finish, with the reason. Nothing
+	// was moved for them; a later call tries them again.
+	failed : vec EscrowFeeCollectionError
+};
+// A deal `admin_collect_escrow_fees` could not collect from.
+type EscrowFeeCollectionError = record { error : EscrowError; deal_id : nat64 };
 // A piece of evidence attached to a dispute.
 //
 // Artefacts are stored **off-canister**: the canister only
@@ -992,6 +1026,20 @@ service : () -> {
 	//
 	// This method is gated to canister controllers.
 	admin_add_allowed_ledger : (AdminAllowedLedgerArgs) -> (UpdateConfigResult);
+	// Moves the `escrow_fee` that concluded deals leave in their own
+	// subaccounts to the treasury subaccount, on each deal's own ledger.
+	//
+	// Checks up to `limit` concluded deals (capped by
+	// `MAX_FEE_COLLECTION_BATCH` in the admin service); each call starts
+	// after the last deal of the previous one, so repeated calls cover every
+	// concluded deal. A deal holding no more than the ledger fee is skipped,
+	// so calling again moves nothing twice. Deals still open, disputed,
+	// cancelled or rejected are never touched.
+	//
+	// This method is gated to canister controllers.
+	admin_collect_escrow_fees : (AdminCollectEscrowFeesArgs) -> (
+		AdminCollectEscrowFeesResult
+	);
 	// Registers `args.principal` as an arbitrator. Curated registration —
 	// only canister controllers can add arbitrators to the pool.
 	//
@@ -1020,8 +1068,9 @@ service : () -> {
 	);
 	// Returns the live `icrc1_balance_of` of the canister-owned
 	// treasury subaccount for the requested asset. Every bound deal's
-	// `creation_fee` accumulates here and stays until a controller
-	// drains it via `admin_treasury_withdraw`.
+	// `creation_fee` accumulates here, and so does the `escrow_fee` of
+	// concluded deals once `admin_collect_escrow_fees` moves it; both
+	// stay until a controller drains them via `admin_treasury_withdraw`.
 	//
 	// This method is gated to canister controllers — the treasury
 	// balance is operationally sensitive (it reveals total accumulated

@@ -414,5 +414,7 @@ extend them rather than duplicating setup boilerplate.
   the deal locked. Never pair a manual acquire with a manual release.)
 - A sweep that always takes the first N due items. A batch that keeps
   failing would then come back first forever and starve the rest. Take
-  batches with `memory::next_deal_batch` / `memory::next_dispute_batch`,
-  which start after the last item of the previous batch and wrap around.
+  batches with `memory::next_deal_batch` / `memory::next_dispute_batch`
+  (or `memory::next_fee_batch` for the escrow fee collection), which
+  start after the last item of the previous batch and wrap around. Each
+  sweep keeps its own cursor so one does not make another skip items.

@@ -32,6 +32,9 @@ thread_local! {
     /// Last dispute handed to the auto-finalize sweep. Same lifetime as
     /// `EXPIRY_CURSOR`.
     static FINALIZE_CURSOR: Cell<Option<DisputeId>> = const { Cell::new(None) };
+    /// Last deal handed to `admin_collect_escrow_fees`. Same lifetime as
+    /// `EXPIRY_CURSOR`.
+    static FEE_CURSOR: Cell<Option<DealId>> = const { Cell::new(None) };
 }
 
 // --- Sweep batches ---
@@ -67,6 +70,18 @@ pub fn next_deal_batch(limit: u32, due: impl Fn(&Deal) -> bool) -> Vec<DealId> {
     let batch = DEALS.with(|d| take_in_turn(&d.borrow(), EXPIRY_CURSOR.get(), limit, due));
     if let Some(last) = batch.last() {
         EXPIRY_CURSOR.set(Some(*last));
+    }
+    batch
+}
+
+/// The escrow fee collection's next batch: up to `limit` deals matching
+/// `due`, starting after the last deal of the previous batch. Kept apart
+/// from the expiry cursor so a controller collecting fees does not make
+/// the expiry sweep skip deals.
+pub fn next_fee_batch(limit: u32, due: impl Fn(&Deal) -> bool) -> Vec<DealId> {
+    let batch = DEALS.with(|d| take_in_turn(&d.borrow(), FEE_CURSOR.get(), limit, due));
+    if let Some(last) = batch.last() {
+        FEE_CURSOR.set(Some(*last));
     }
     batch
 }

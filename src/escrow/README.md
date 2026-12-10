@@ -148,16 +148,17 @@ Every deal is a non-fungible token. Ownership follows deal lifecycle: the payer 
 
 All controller-only.
 
-| Method                              | Description                                                                                                                                                                                          |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `config()`                          | Read canister configuration.                                                                                                                                                                         |
-| `update_config(Config)`             | Update canister configuration.                                                                                                                                                                       |
-| `admin_add_allowed_ledger(args)`    | Accept a new ICRC ledger by its canister id. Idempotent. No release needed: nothing else about the token is stored.                                                                                  |
-| `admin_remove_allowed_ledger(args)` | Stop accepting a ledger for new deals. Idempotent; existing deals on it are unaffected.                                                                                                              |
-| `admin_register_arbitrator(args)`   | Register `args.principal` as an arbitrator (curated registration). Idempotent; reactivates `Suspended` / `Deregistered` profiles. Validators reject anonymous + the canister's own principal.        |
-| `admin_set_arbitrator_status(args)` | Set an arbitrator's status (`Active` ↔ `Suspended` ↔ `Deregistered`). All transitions allowed; self-transitions are no-op success. `Deregistered → Active` reactivates a previously-removed profile. |
-| `admin_treasury_balance(args)`      | Returns the live `icrc1_balance_of` of the canister-owned treasury subaccount for the requested asset. Every bound deal's `creation_fee` accumulates here.                                           |
-| `admin_treasury_withdraw(args)`     | Drains `amount` of `asset` from the treasury subaccount via `icrc1_transfer` to the supplied destination `Account`. Caller is responsible for sizing `amount` against the live balance.              |
+| Method                              | Description                                                                                                                                                                                               |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config()`                          | Read canister configuration.                                                                                                                                                                              |
+| `update_config(Config)`             | Update canister configuration.                                                                                                                                                                            |
+| `admin_add_allowed_ledger(args)`    | Accept a new ICRC ledger by its canister id. Idempotent. No release needed: nothing else about the token is stored.                                                                                       |
+| `admin_remove_allowed_ledger(args)` | Stop accepting a ledger for new deals. Idempotent; existing deals on it are unaffected.                                                                                                                   |
+| `admin_register_arbitrator(args)`   | Register `args.principal` as an arbitrator (curated registration). Idempotent; reactivates `Suspended` / `Deregistered` profiles. Validators reject anonymous + the canister's own principal.             |
+| `admin_set_arbitrator_status(args)` | Set an arbitrator's status (`Active` ↔ `Suspended` ↔ `Deregistered`). All transitions allowed; self-transitions are no-op success. `Deregistered → Active` reactivates a previously-removed profile.      |
+| `admin_treasury_balance(args)`      | Returns the live `icrc1_balance_of` of the canister-owned treasury subaccount for the requested asset. Every bound deal's `creation_fee` accumulates here.                                                |
+| `admin_treasury_withdraw(args)`     | Drains `amount` of `asset` from the treasury subaccount via `icrc1_transfer` to the supplied destination `Account`. Caller is responsible for sizing `amount` against the live balance.                   |
+| `admin_collect_escrow_fees(args)`   | Moves what concluded deals left in their subaccounts (the `escrow_fee`) to the treasury subaccount on each deal's own ledger, `args.limit` deals per call (at most 50). Repeating it moves nothing twice. |
 
 ## Deal lifecycle
 
@@ -262,7 +263,7 @@ Every deal locks a [`DealFees`](./src/types/deal.rs) snapshot at `create_deal` t
 
 If the ledger raises its fee after create, each transfer takes the live fee out of the amount it sends, so the party receiving it gets that much less; `escrow_fee` is unaffected.
 
-On the post-funding terminal states reached without arbitration (`Settled`, `Refunded`, `Aborted`), the party the funds go to (the recipient on `Settled`, the payer otherwise) receives `amount − escrow_fee + its own dispute reserve − one ledger fee` in a single transfer, and the other party gets its dispute reserve back minus one ledger fee in a separate transfer. A tip has no bound counterparty, so only the first transfer happens. Arbitrated outcomes (`ArbitratedSettled`, `ArbitratedRefunded`) follow the dispute payout described in [`docs/flows/dispute.md`](../../docs/flows/dispute.md). The `escrow_fee` stays in the per-deal subaccount as the operator's share (a sweeper is out of scope for now). The `creation_fee` was already moved to the treasury subaccount at create time and is unaffected by terminal transitions.
+On the post-funding terminal states reached without arbitration (`Settled`, `Refunded`, `Aborted`), the party the funds go to (the recipient on `Settled`, the payer otherwise) receives `amount − escrow_fee + its own dispute reserve − one ledger fee` in a single transfer, and the other party gets its dispute reserve back minus one ledger fee in a separate transfer. A tip has no bound counterparty, so only the first transfer happens. Arbitrated outcomes (`ArbitratedSettled`, `ArbitratedRefunded`) follow the dispute payout described in [`docs/flows/dispute.md`](../../docs/flows/dispute.md). The `escrow_fee` stays in the per-deal subaccount as the operator's share until a controller moves it to the treasury with `admin_collect_escrow_fees` (see [Treasury subaccount](#treasury-subaccount)). The `creation_fee` was already moved to the treasury subaccount at create time and is unaffected by terminal transitions.
 
 | Field on `DealFees`         | What it locks                                                                                                                                                                                                                                                                                                                                                               |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -276,12 +277,13 @@ The min-amount check at `create_deal` rejects deals whose `amount` is too small 
 
 ### Treasury subaccount
 
-The canister exposes a deterministic treasury subaccount (constructed from the `escrow-treasury` domain prefix; see `subaccounts::treasury_subaccount`) that accumulates every bound deal's `creation_fee`. Two controller-only endpoints manage it:
+The canister exposes a deterministic treasury subaccount (constructed from the `escrow-treasury` domain prefix; see `subaccounts::treasury_subaccount`) that accumulates every bound deal's `creation_fee` and, once collected, the `escrow_fee` of every concluded deal. Three controller-only endpoints manage it:
 
 - `admin_treasury_balance({ asset })` returns the live `icrc1_balance_of` of the treasury for the requested asset.
 - `admin_treasury_withdraw({ asset, to, amount })` drains funds from the treasury via `icrc1_transfer`.
+- `admin_collect_escrow_fees({ limit })` moves the `escrow_fee` that concluded deals leave in their own subaccounts to the treasury. It checks up to `limit` deals per call (at most `MAX_FEE_COLLECTION_BATCH`, 50) in the post-funding terminal states (`Settled`, `Refunded`, `Aborted`, `ArbitratedSettled`, `ArbitratedRefunded`), starting after the last deal of the previous call and wrapping around. For each it reads the live balance of the deal subaccount and, when it is above the ledger fee, transfers the balance minus that fee to the treasury subaccount on the deal's own ledger, which empties the deal subaccount. Open, disputed, cancelled and rejected deals are never touched, and the per-deal lock keeps it from running beside a payout. The ledger balance is the only record (nothing is written on the deal), so a second pass finds nothing to move. It returns how many deals it checked, each collected deal with its asset, amount and block index, and the deals it could not finish with the error.
 
-Both are gated by `caller_is_controller`. Non-controller callers are rejected at the guard layer before the body runs.
+All three are gated by `caller_is_controller`. Non-controller callers are rejected at the guard layer before the body runs.
 
 ## Module structure
 
@@ -304,11 +306,11 @@ Both are gated by `caller_is_controller`. Non-controller callers are rejected at
 | `api/arbitrators/params.rs`  | Public arbitrator argument structs                                                                                                                               |
 | `api/arbitrators/results.rs` | Public arbitrator result types                                                                                                                                   |
 | `api/icrc7/api.rs`           | ICRC-7 NFT standard query/update endpoints + ICRC-10 supported standards                                                                                         |
-| `api/admin/api.rs`           | Controller-only admin endpoints (`config`, `update_config`, `admin_register_arbitrator`, `admin_set_arbitrator_status`)                                          |
+| `api/admin/api.rs`           | Controller-only admin endpoints (`config`, `update_config`, arbitrator registry, treasury balance / withdraw, `admin_collect_escrow_fees`)                       |
 | `services/deals.rs`          | Core deal business logic (create, accept, reclaim, cancel, consent, reject, sign) + shared `record_signature_and_dispatch` helper + create-time deposit fan-out  |
 | `services/disputes.rs`       | Dispute lifecycle (open, open_post_expiry, submit_evidence, cast_vote, finalize, withdraw, queries) + tally + panel selection + auto-finalize sweep              |
 | `services/arbitrators.rs`    | Arbitrator registry service (register / deregister / get / list)                                                                                                 |
-| `services/admin.rs`          | Controller-only treasury wrappers (`treasury_balance`, `treasury_withdraw`) for the canister-owned treasury subaccount                                           |
+| `services/admin.rs`          | Controller-only treasury wrappers (`treasury_balance`, `treasury_withdraw`, `collect_escrow_fees`) for the canister-owned treasury subaccount                    |
 | `services/expiry.rs`         | Expired-deal dispatcher: tip → refund payer; bound → auto-YES tally → settle / abort / open-dispute. Skips `Disputed`.                                           |
 | `services/housekeeping.rs`   | Two repeating timers: expiry auto-refund (every 5 min) + dispute auto-finalize (every 5 min) — independent re-entrancy guards                                    |
 | `services/icrc7.rs`          | ICRC-7 service logic (token metadata, ownership, pagination, transfer rejection)                                                                                 |

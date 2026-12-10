@@ -754,6 +754,34 @@ pub fn validate_no_pending_payout(deal: &Deal) -> Result<(), EscrowError> {
     }
 }
 
+/// Whether what is left in `deal`'s subaccount belongs to the operator,
+/// so `admin_collect_escrow_fees` may move it to the treasury.
+///
+/// Only the terminal states reached after funding qualify: their payout
+/// leaves the `escrow_fee` behind on purpose, and the status only
+/// changes once every transfer of that payout has landed. `Cancelled`
+/// and `Rejected` are left out because the operator takes no fee before
+/// funding. `Disputed` and every open state still hold the parties'
+/// money. A recorded `pending_payout` is refused too, although no
+/// terminal deal carries one today, since it means a party is still
+/// owed a transfer.
+#[must_use]
+pub fn is_fee_collectable(deal: &Deal) -> bool {
+    let concluded = match deal.status {
+        DealStatus::Settled
+        | DealStatus::Refunded
+        | DealStatus::Aborted
+        | DealStatus::ArbitratedSettled
+        | DealStatus::ArbitratedRefunded => true,
+        DealStatus::Created
+        | DealStatus::Funded
+        | DealStatus::Disputed
+        | DealStatus::Cancelled
+        | DealStatus::Rejected => false,
+    };
+    concluded && deal.pending_payout.is_none()
+}
+
 /// Outcome of tallying a deal's `(payer_signature, recipient_signature)` pair.
 ///
 /// Drives the dispatch in `services::deals::sign` and the auto-YES
@@ -2164,6 +2192,48 @@ mod tests {
             validate_expiry_policy_choice(Some(ExpiryPolicy::ReleaseToRecipient), false),
             Err(EscrowError::ValidationError(_))
         ));
+    }
+
+    // --- is_fee_collectable ---
+
+    use super::is_fee_collectable;
+
+    #[test]
+    fn fee_is_collectable_on_post_funding_terminals() {
+        for status in [
+            DealStatus::Settled,
+            DealStatus::Refunded,
+            DealStatus::Aborted,
+            DealStatus::ArbitratedSettled,
+            DealStatus::ArbitratedRefunded,
+        ] {
+            let deal = make_deal(status.clone(), Some(test_principal(1)), None);
+            assert!(is_fee_collectable(&deal), "{status:?}");
+        }
+    }
+
+    #[test]
+    fn fee_is_not_collectable_while_the_parties_hold_funds_or_before_funding() {
+        for status in [
+            DealStatus::Created,
+            DealStatus::Funded,
+            DealStatus::Disputed,
+            DealStatus::Cancelled,
+            DealStatus::Rejected,
+        ] {
+            let deal = make_deal(status.clone(), Some(test_principal(1)), None);
+            assert!(!is_fee_collectable(&deal), "{status:?}");
+        }
+    }
+
+    #[test]
+    fn fee_is_not_collectable_with_a_payout_in_progress() {
+        let mut deal = make_deal(DealStatus::Settled, Some(test_principal(1)), None);
+        deal.pending_payout = Some(PendingPayout {
+            target_status: DealStatus::Settled,
+            first_tx: 1,
+        });
+        assert!(!is_fee_collectable(&deal));
     }
 }
 
