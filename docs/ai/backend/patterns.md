@@ -317,9 +317,13 @@ The two-signature tally (driven by `validation::tally_signatures`) maps
 | at least one `Empty` | (no dispatch; deal stays `Funded`)         | `Funded` (signature recorded for next call / expiry sweep) |
 
 At expiry the housekeeping sweep (`services::expiry::process_expired`)
-applies `validation::apply_expiry_default_yes` first — any `Empty`
-signature is upgraded to `Yes` (silence = release), explicit votes
-preserved — then runs the same tally + dispatch table. Tip flows
+applies `validation::apply_expiry_policy` first: a signature a party
+gave stands, and an `Empty` one is filled in as the deal's
+`expiry_policy` says (`ReleaseToRecipient`, the default: `Yes`;
+`RefundToPayer`: `No`; `OpenDispute`: the opposite of the other
+signature, so any silence opens a dispute). Then it runs the same tally +
+dispatch table; the dispute's opener of record is the party whose
+effective signature is `No`. Tip flows
 (`recipient = None`) bypass the tally entirely and fall back to the
 legacy "refund payer on expiry" behaviour since signatures don't apply
 without a bound counterparty.

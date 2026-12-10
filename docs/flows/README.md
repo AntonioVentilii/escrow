@@ -30,15 +30,15 @@ Tips bypass the tally entirely — there's no bound counterparty to sign for. `s
 
 ## Glossary
 
-| Term           | Meaning                                                                                                                                                          |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `EF`           | Escrow service fee. Operator's share, retained in the deal subaccount on every terminal that involves a fund movement.                                           |
-| `DC/2`         | Per-party dispute reserve. Each party deposits this; refunded on happy paths, consumed by the panel on dispute.                                                  |
-| `creation_fee` | Anti-spam deterrent paid by the creator at create time on bound deals. Routed to the canister treasury and never refunded. Tip flows skip it.                    |
-| `LF`           | Live ICRC-1 ledger fee, queried at runtime (not snapshotted).                                                                                                    |
-| Treasury       | A canister-owned subaccount (`escrow-treasury` domain prefix) where every bound deal's `creation_fee` accumulates. Drainable only via `admin_treasury_withdraw`. |
-| Auto-YES rule  | At expiry on a bound deal, any `Empty` signature is treated as `Yes`. Explicit votes are preserved.                                                              |
-| Tally          | The function `tally_signatures(payer_sig, recipient_sig)` that decides Settled / Aborted / Disputed / Pending.                                                   |
+| Term           | Meaning                                                                                                                                                                                                                                                                   |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EF`           | Escrow service fee. Operator's share, retained in the deal subaccount on every terminal that involves a fund movement.                                                                                                                                                    |
+| `DC/2`         | Per-party dispute reserve. Each party deposits this; refunded on happy paths, consumed by the panel on dispute.                                                                                                                                                           |
+| `creation_fee` | Anti-spam deterrent paid by the creator at create time on bound deals. Routed to the canister treasury and never refunded. Tip flows skip it.                                                                                                                             |
+| `LF`           | Live ICRC-1 ledger fee, queried at runtime (not snapshotted).                                                                                                                                                                                                             |
+| Treasury       | A canister-owned subaccount (`escrow-treasury` domain prefix) where every bound deal's `creation_fee` accumulates. Drainable only via `admin_treasury_withdraw`.                                                                                                          |
+| Auto-YES rule  | At expiry on a bound deal, any `Empty` signature is treated as `Yes`. Explicit votes are preserved. This is the default `expiry_policy`, `ReleaseToRecipient`; a deal can instead choose `RefundToPayer` (missing = `No`) or `OpenDispute` (any silence opens a dispute). |
+| Tally          | The function `tally_signatures(payer_sig, recipient_sig)` that decides Settled / Aborted / Disputed / Pending.                                                                                                                                                            |
 
 ## Long-form companion
 

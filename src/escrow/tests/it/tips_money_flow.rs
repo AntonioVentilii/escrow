@@ -76,6 +76,7 @@ fn try_create_tip(
         title: None,
         note: None,
         panel_size: None,
+        expiry_policy: None,
     };
     escrow
         .update(payer(), "create_deal", (args,))
@@ -284,6 +285,7 @@ fn process_expired_deals_handles_at_most_one_batch_per_call() {
             title: None,
             note: None,
             panel_size: None,
+            expiry_policy: None,
         };
         let result: CreateDealResult = escrow
             .update(creator, "create_deal", (args,))

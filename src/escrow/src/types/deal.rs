@@ -44,11 +44,32 @@ pub enum Consent {
     Rejected,
 }
 
+/// What a missing settlement signature counts as when a two-party deal
+/// expires. A signature a party did give always stands; the policy only
+/// fills in the one that is missing. Chosen by the creator at
+/// `create_deal` time and shown to the counterparty before it consents.
+#[derive(CandidType, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ExpiryPolicy {
+    /// A missing signature counts as `Yes`: silence releases the funds
+    /// to the recipient. Suits deals where the recipient delivers and the
+    /// payer has to object in time.
+    #[default]
+    ReleaseToRecipient,
+    /// A missing signature counts as `No`: silence never releases the
+    /// funds. Both silent refunds the payer; one `Yes` against silence
+    /// opens a dispute.
+    RefundToPayer,
+    /// A missing signature leaves the decision to a panel: one answer
+    /// against silence, or silence on both sides, opens a dispute.
+    OpenDispute,
+}
+
 /// Per-party feedback signature recorded on a `Funded` bound deal.
 /// Drives the settlement tally (see `services::deals::tally_signatures`).
 ///
 /// - `Empty`: no decision yet. Default for both parties when the deal becomes `Funded`. At expiry,
-///   any `Empty` signature is treated as `Yes` for tally purposes (silence = release).
+///   an `Empty` signature is filled in as the deal's [`ExpiryPolicy`] says (by default `Yes`:
+///   silence = release).
 /// - `Yes`: the party affirms the deal completed correctly off-chain. Both parties on `Yes` →
 ///   `Settled` (release to recipient).
 /// - `No`: the party affirms the deal did NOT complete correctly. Both parties on `No` → `Aborted`
@@ -203,6 +224,10 @@ pub struct Deal {
     /// same payout: a retry skips the transfer already made, and
     /// signing or opening a dispute is refused. `None` otherwise.
     pub pending_payout: Option<PendingPayout>,
+    /// What a missing signature counts as at expiry. See
+    /// [`ExpiryPolicy`]. Always the default for tips, which carry no
+    /// signatures.
+    pub expiry_policy: ExpiryPolicy,
 }
 
 /// The first half of a two-transfer payout, recorded before the

@@ -76,6 +76,7 @@ fn try_create_with_panel_size(
                 title: None,
                 note: None,
                 panel_size,
+                expiry_policy: None,
             },),
         )
         .expect("create_deal call failed")

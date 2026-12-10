@@ -275,7 +275,10 @@ mod tests {
     };
     use crate::types::{
         asset::Asset,
-        deal::{Consent, Deal, DealFees, DealMetadata, DealStatus, Signature, TokenSnapshot},
+        deal::{
+            Consent, Deal, DealFees, DealMetadata, DealStatus, ExpiryPolicy, Signature,
+            TokenSnapshot,
+        },
         ledger_types::Account,
     };
 
@@ -318,6 +321,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            expiry_policy: ExpiryPolicy::default(),
         }
     }
 

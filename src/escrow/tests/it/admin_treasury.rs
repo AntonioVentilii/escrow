@@ -97,6 +97,7 @@ fn create_3a_bound(
         title: None,
         note: None,
         panel_size: None,
+        expiry_policy: None,
     };
     let result: CreateDealResult = escrow
         .update(payer(), "create_deal", (args,))
@@ -175,6 +176,7 @@ fn creation_fee_follows_the_ledger_fee_on_a_bound_create() {
         title: None,
         note: None,
         panel_size: None,
+        expiry_policy: None,
     };
 
     let result: CreateDealResult = escrow

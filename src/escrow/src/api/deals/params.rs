@@ -1,6 +1,9 @@
 use candid::{CandidType, Deserialize, Principal};
 
-use crate::types::{asset::Asset, deal::DealId};
+use crate::types::{
+    asset::Asset,
+    deal::{DealId, ExpiryPolicy},
+};
 
 /// Arguments for creating a new deal.
 ///
@@ -44,6 +47,11 @@ pub struct CreateDealArgs {
     /// `[DisputeConfig.min_panel_size, DisputeConfig.max_panel_size]`.
     /// Out-of-range values return `EscrowError::PanelSizeOutOfRange`.
     pub panel_size: Option<u32>,
+    /// What a missing settlement signature counts as when the deal
+    /// expires. Two-party deals only: a tip refuses anything but `None`
+    /// with `ValidationError`. `None` is `ReleaseToRecipient`, the rule
+    /// before this field existed.
+    pub expiry_policy: Option<ExpiryPolicy>,
 }
 
 /// Arguments for funding a created deal via ICRC-2 `transfer_from`.

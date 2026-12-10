@@ -301,7 +301,10 @@ mod tests {
         memory::insert_new_deal,
         types::{
             asset::Asset,
-            deal::{Consent, Deal, DealFees, DealMetadata, DealStatus, Signature, TokenSnapshot},
+            deal::{
+                Consent, Deal, DealFees, DealMetadata, DealStatus, ExpiryPolicy, Signature,
+                TokenSnapshot,
+            },
             icrc7::{Icrc7TransferArg, Icrc7TransferResponse, Value, COLLECTION_NAME},
             ledger_types::Account,
         },
@@ -345,6 +348,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            expiry_policy: ExpiryPolicy::default(),
         })
     }
 
