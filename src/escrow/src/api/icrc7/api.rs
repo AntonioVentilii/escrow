@@ -135,11 +135,11 @@ pub fn icrc7_collection_metadata() -> Vec<(String, Value)> {
 
 /// Returns per-token metadata for each requested token ID.
 ///
-/// Each deal's metadata includes `icrc7:name`, `escrow:status`,
-/// `escrow:payer`, `escrow:amount`, `escrow:asset_kind`,
-/// `escrow:asset`, and other deal-specific fields. ICRC deals
-/// additionally surface the bare ledger principal under the
-/// legacy `escrow:token_ledger` key for indexer back-compat.
+/// Open to any caller, so each deal's metadata holds only what a wallet
+/// needs to show the token: `icrc7:name`, `escrow:status`,
+/// `escrow:asset_kind`, `escrow:asset`, `escrow:token_symbol` and, for
+/// ICRC deals, the legacy `escrow:token_ledger` key. Parties, amount,
+/// title and note are served only by `get_deal` / `list_my_deals`.
 /// Unknown IDs produce `None` in the result vector.
 #[query]
 #[must_use]
