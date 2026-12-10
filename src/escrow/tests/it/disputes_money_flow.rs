@@ -771,6 +771,8 @@ fn an_expired_deal_waits_for_arbitrators_and_keeps_its_panel_size() {
     let since_ns = waiting
         .awaiting_arbitrators_since_ns
         .expect("marked as waiting for arbitrators");
+    assert_eq!(waiting.updated_at_ns, Some(since_ns));
+    assert_eq!(waiting.updated_by, Some(env.escrow.canister_id()));
     assert_eq!(env.subaccount_balance(&waiting), held, "nothing moves");
 
     // Later sweeps keep the time of the first attempt.

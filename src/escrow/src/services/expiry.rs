@@ -139,13 +139,18 @@ pub(crate) async fn dispatch_one_expired(deal_id: DealId, now: u64) -> Result<()
 }
 
 /// Records that the deal waits for arbitrators, keeping the time of
-/// the first failed attempt. Nothing else changes: the deal stays
-/// `Funded` with its funds, and the next sweep tries again with the
-/// same panel size.
+/// the first failed attempt; the first marking is a change of the
+/// deal, so it also sets `updated_at_ns` / `updated_by` (the canister).
+/// The deal stays `Funded` with its funds, and the next sweep tries
+/// again with the deal's panel size: its locked `panel_size`, or the
+/// canister default at that attempt when it has none, as for any
+/// dispute. The panel is never shrunk below that.
 fn mark_awaiting_arbitrators(deal_id: DealId, now: u64) {
     with_deal(deal_id, |d| {
         if d.awaiting_arbitrators_since_ns.is_none() {
             d.awaiting_arbitrators_since_ns = Some(now);
+            d.updated_at_ns = Some(now);
+            d.updated_by = Some(canister_self());
         }
     });
 }
