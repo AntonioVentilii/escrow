@@ -137,8 +137,9 @@ uploads the changed files as an artifact. The reusable
 checks the repository out: it validates the artifact against `paths`,
 mints the app token (`vars.RELEASE_BOT_APP_ID`,
 `secrets.RELEASE_BOT_PRIVATE_KEY`) and writes the commit through the Git
-Data API. The app has no `workflows` permission, so changes to
-`.github/workflows/` are refused and must be committed by hand. The key is
+Data API. Changes to `.github/workflows/` (the app has no `workflows`
+permission) and to `.github/actions/` (local actions run in later jobs that
+hold secrets) are refused and must be committed by hand. The key is
 both an Actions and a Dependabot secret: Dependabot's runs only see the
 latter.
 
@@ -193,7 +194,7 @@ release branch on every run, so a formatted copy would not survive.
 ## 6. After CI fails
 
 - **`format-apply` failed** → the changes could not be committed
-  (fork, merge queue, workflow file, or still drifting after the bot's own
+  (fork, merge queue, workflow file or local action, or still drifting after the bot's own
   commit): run `npm run format` locally and push the formatting changes. Don't bypass with `cargo fmt -- --check` overrides.
 - **`lint` failed** → run `npm run lint` locally. Common catches:
   - `clippy::*` warnings — fix the code, don't `#[allow(...)]` the lint.

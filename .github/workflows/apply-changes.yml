@@ -155,6 +155,10 @@ jobs:
             fi
             # The app has no workflows permission, so GitHub would refuse it anyway.
             [[ "$path" != .github/workflows/* ]] || refuse "'${path}' is a workflow file."
+            # Local actions run in later jobs that hold secrets, and the artifact
+            # comes from a job that ran the PR's npm ci: a change to them is
+            # always committed by hand.
+            [[ "$path" != .github/actions/* ]] || refuse "'${path}' is a local action."
             for prefix in "${allowed[@]}"; do
               if [[ "$prefix" == "." || "$path" == "$prefix" || "$path" == "$prefix"/* ]]; then
                 return 0
