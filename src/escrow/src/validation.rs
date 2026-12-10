@@ -757,10 +757,13 @@ pub fn validate_no_pending_payout(deal: &Deal) -> Result<(), EscrowError> {
 /// Whether what is left in `deal`'s subaccount belongs to the operator,
 /// so `admin_collect_escrow_fees` may move it to the treasury.
 ///
-/// Only the terminal states reached after funding qualify: their payout
-/// leaves the `escrow_fee` behind on purpose, and the status only
-/// changes once every transfer of that payout has landed. `Cancelled`
-/// and `Rejected` are left out because the operator takes no fee before
+/// Only the terminal states reached after funding without arbitration
+/// qualify: their payout leaves the `escrow_fee` behind on purpose, and
+/// the status only changes once every transfer of that payout has
+/// landed. An arbitrated deal (`ArbitratedSettled`, `ArbitratedRefunded`)
+/// is left out: its payout charges no escrow fee, so what remains is
+/// the parties' reserve dust, not operator revenue. `Cancelled` and
+/// `Rejected` are left out because the operator takes no fee before
 /// funding. `Disputed` and every open state still hold the parties'
 /// money. A recorded `pending_payout` is refused too, although no
 /// terminal deal carries one today, since it means a party is still
@@ -768,14 +771,12 @@ pub fn validate_no_pending_payout(deal: &Deal) -> Result<(), EscrowError> {
 #[must_use]
 pub fn is_fee_collectable(deal: &Deal) -> bool {
     let concluded = match deal.status {
-        DealStatus::Settled
-        | DealStatus::Refunded
-        | DealStatus::Aborted
-        | DealStatus::ArbitratedSettled
-        | DealStatus::ArbitratedRefunded => true,
+        DealStatus::Settled | DealStatus::Refunded | DealStatus::Aborted => true,
         DealStatus::Created
         | DealStatus::Funded
         | DealStatus::Disputed
+        | DealStatus::ArbitratedSettled
+        | DealStatus::ArbitratedRefunded
         | DealStatus::Cancelled
         | DealStatus::Rejected => false,
     };
@@ -2199,14 +2200,8 @@ mod tests {
     use super::is_fee_collectable;
 
     #[test]
-    fn fee_is_collectable_on_post_funding_terminals() {
-        for status in [
-            DealStatus::Settled,
-            DealStatus::Refunded,
-            DealStatus::Aborted,
-            DealStatus::ArbitratedSettled,
-            DealStatus::ArbitratedRefunded,
-        ] {
+    fn fee_is_collectable_on_post_funding_terminals_without_arbitration() {
+        for status in [DealStatus::Settled, DealStatus::Refunded, DealStatus::Aborted] {
             let deal = make_deal(status.clone(), Some(test_principal(1)), None);
             assert!(is_fee_collectable(&deal), "{status:?}");
         }
@@ -2218,6 +2213,9 @@ mod tests {
             DealStatus::Created,
             DealStatus::Funded,
             DealStatus::Disputed,
+            // An arbitrated payout charges no escrow fee: the rest is reserve dust.
+            DealStatus::ArbitratedSettled,
+            DealStatus::ArbitratedRefunded,
             DealStatus::Cancelled,
             DealStatus::Rejected,
         ] {
