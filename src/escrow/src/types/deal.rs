@@ -224,6 +224,14 @@ pub struct Deal {
     /// same payout: a retry skips the transfer already made, and
     /// signing or opening a dispute is refused. `None` otherwise.
     pub pending_payout: Option<PendingPayout>,
+    /// When the expiry sweep first found too few eligible arbitrators
+    /// to open this deal's dispute. The deal stays `Funded`, its funds
+    /// untouched, and the sweep tries again on every round with the
+    /// deal's panel size (its locked `panel_size`, or the canister
+    /// default when it has none); the dispute opens as soon as enough
+    /// arbitrators are registered, which clears this field. `None`
+    /// otherwise.
+    pub awaiting_arbitrators_since_ns: Option<u64>,
     /// What a missing signature counts as at expiry. See
     /// [`ExpiryPolicy`]. Always the default for tips, which carry no
     /// signatures.

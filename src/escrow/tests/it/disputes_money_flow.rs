@@ -158,6 +158,15 @@ impl Env {
 
     /// Like [`Self::funded_deal`], with the given expiry policy.
     fn funded_deal_with(&self, expiry_policy: Option<ExpiryPolicy>) -> DealView {
+        self.funded_deal_with_panel(None, expiry_policy)
+    }
+
+    /// Like [`Self::funded_deal_with`], with the given panel size.
+    fn funded_deal_with_panel(
+        &self,
+        panel_size: Option<u32>,
+        expiry_policy: Option<ExpiryPolicy>,
+    ) -> DealView {
         let lf = self.ledger.fee;
         self.ledger.approve(
             payer(),
@@ -173,7 +182,7 @@ impl Env {
             recipient: Some(recipient()),
             title: None,
             note: None,
-            panel_size: None,
+            panel_size,
             expiry_policy,
         };
         let created: CreateDealResult = self
@@ -777,4 +786,55 @@ fn deals_disputes_and_arbitrators_survive_an_upgrade_and_the_sweep_still_runs() 
     env.advance(PAST_DEAL_EXPIRY);
     env.settle_sweeps();
     assert_eq!(env.deal(expiring.id).status, DealStatus::Aborted);
+}
+
+#[test]
+fn an_expired_deal_waits_for_arbitrators_and_keeps_its_panel_size() {
+    // Three arbitrators are registered; the deal asks for a panel of 5.
+    let env = Env::new();
+    let deal = env.funded_deal_with_panel(Some(5), Some(ExpiryPolicy::OpenDispute));
+    let yes: SignDealResult = env
+        .escrow
+        .update(
+            recipient(),
+            "sign_yes",
+            (FundDealArgs { deal_id: deal.id },),
+        )
+        .expect("sign_yes call");
+    assert!(matches!(yes, SignDealResult::Ok(_)), "{yes:?}");
+    let held = env.subaccount_balance(&deal);
+
+    env.advance(PAST_DEAL_EXPIRY);
+    env.settle_sweeps();
+    assert!(!env.process_expired().contains(&deal.id));
+    let waiting = env.deal(deal.id);
+    assert_eq!(waiting.status, DealStatus::Funded);
+    assert_eq!(waiting.dispute, None);
+    let since_ns = waiting
+        .awaiting_arbitrators_since_ns
+        .expect("marked as waiting for arbitrators");
+    assert_eq!(waiting.updated_at_ns, Some(since_ns));
+    assert_eq!(waiting.updated_by, Some(env.escrow.canister_id()));
+    assert_eq!(env.subaccount_balance(&waiting), held, "nothing moves");
+
+    // Later sweeps keep the time of the first attempt.
+    env.advance(Duration::from_mins(10));
+    env.settle_sweeps();
+    env.process_expired();
+    assert_eq!(
+        env.deal(deal.id).awaiting_arbitrators_since_ns,
+        Some(since_ns)
+    );
+
+    // Two more arbitrators make five: the next sweep opens the dispute
+    // with the panel the deal asked for.
+    for arbitrator in spare_arbitrators() {
+        env.register_arbitrator(arbitrator);
+    }
+    assert!(env.process_expired().contains(&deal.id));
+    let disputed = env.deal(deal.id);
+    assert_eq!(disputed.status, DealStatus::Disputed);
+    assert_eq!(disputed.awaiting_arbitrators_since_ns, None);
+    let dispute = env.dispute(disputed.dispute.expect("dispute id"));
+    assert_eq!(dispute.panel.len(), 5);
 }
