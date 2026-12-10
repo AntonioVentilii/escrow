@@ -642,7 +642,7 @@ pub fn list_for_caller(caller: Principal, offset: usize, limit: usize) -> Vec<De
             .filter(|d| {
                 d.created_by == caller || d.payer == Some(caller) || d.recipient == Some(caller)
             })
-            .map(DealView::from)
+            .map(|d| DealView::from(&d))
             .collect();
         matched.sort_by_key(|d| Reverse(d.created_at_ns));
         matched.into_iter().skip(offset).take(limit).collect()

@@ -186,9 +186,9 @@ pub fn tokens(prev: Option<Nat>, take: Option<Nat>) -> Vec<Nat> {
 
     memory::with_deals(|deals| {
         deals
-            .range(start..)
+            .keys_range(start..)
             .take(effective_take)
-            .map(|(id, _)| Nat::from(*id))
+            .map(Nat::from)
             .collect()
     })
 }
@@ -210,9 +210,9 @@ pub fn tokens_of(account: Account, prev: Option<Nat>, take: Option<Nat>) -> Vec<
     memory::with_deals(|deals| {
         deals
             .range(start..)
-            .filter(|(_, d)| account_owns_token(&account, d))
+            .filter(|entry| account_owns_token(&account, &entry.value()))
             .take(effective_take)
-            .map(|(id, _)| Nat::from(*id))
+            .map(|entry| Nat::from(*entry.key()))
             .collect()
     })
 }

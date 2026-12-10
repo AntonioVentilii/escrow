@@ -265,6 +265,13 @@ impl Env {
         );
     }
 
+    /// Upgrades the escrow canister to the same wasm, as its controller.
+    fn upgrade(&self) {
+        self.escrow
+            .upgrade("escrow", Some(admin()))
+            .expect("upgrade_canister");
+    }
+
     fn advance(&self, by: Duration) {
         self.pic.advance_time(by);
         self.pic.tick();
@@ -735,4 +742,39 @@ fn open_dispute_policy_opens_a_dispute_when_the_payer_stays_silent() {
     // A second sweep leaves the open dispute alone.
     env.process_expired();
     assert_eq!(env.deal(deal.id).dispute, disputed.dispute);
+}
+
+#[test]
+fn deals_disputes_and_arbitrators_survive_an_upgrade_and_the_sweep_still_runs() {
+    let env = Env::new();
+    let disputed = env.funded_deal();
+    let dispute_id = env.open_dispute(disputed.id);
+    let expiring = env.funded_deal_with(Some(ExpiryPolicy::RefundToPayer));
+    let snapshot = || {
+        (
+            format!("{:?}", env.deal(disputed.id)),
+            format!("{:?}", env.deal(expiring.id)),
+            format!("{:?}", env.dispute(dispute_id)),
+            format!("{:?}", arbitrators().map(|a| env.arbitrator(a))),
+        )
+    };
+    let before = snapshot();
+
+    // Twice: a canister that was itself upgraded upgrades just as well.
+    env.upgrade();
+    env.upgrade();
+
+    assert_eq!(snapshot(), before);
+
+    // The ID counters survived, and so did the configuration: the test
+    // ledger is still allowed, or `create_deal` would refuse it.
+    let next = env.funded_deal();
+    assert_eq!(next.id, expiring.id + 1);
+    assert_eq!(env.open_dispute(next.id), dispute_id + 1);
+
+    // The expiry sweep `post_upgrade` re-armed settles the expired deal
+    // on its own, without a call to `process_expired_deals`.
+    env.advance(PAST_DEAL_EXPIRY);
+    env.settle_sweeps();
+    assert_eq!(env.deal(expiring.id).status, DealStatus::Aborted);
 }

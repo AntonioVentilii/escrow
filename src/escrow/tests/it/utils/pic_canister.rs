@@ -112,6 +112,25 @@ pub struct PicCanister {
     pub canister_id: Principal,
 }
 
+impl PicCanister {
+    /// Upgrades the canister to the cargo build of `wasm_name`, with `()`
+    /// as argument. `sender` must be a controller (`None` is the default
+    /// controller of a canister whose controllers were never set).
+    pub fn upgrade(&self, wasm_name: &str, sender: Option<Principal>) -> Result<(), String> {
+        let wasm_path = Self::cargo_wasm_path(wasm_name);
+        let wasm_bytes =
+            fs::read(&wasm_path).map_err(|e| format!("Could not read {wasm_path}: {e}"))?;
+        self.pic
+            .upgrade_canister(
+                self.canister_id,
+                wasm_bytes,
+                encode_one(()).unwrap(),
+                sender,
+            )
+            .map_err(|e| format!("Upgrade failed: {e:?}"))
+    }
+}
+
 impl PicCanisterTrait for PicCanister {
     /// The shared `PocketIc` instance.
     fn pic(&self) -> Arc<PocketIc> {

@@ -292,7 +292,7 @@ Both are gated by `caller_is_controller`. Non-controller callers are rejected at
 | `types/arbitrator.rs`        | Internal `ArbitratorProfile`, `ArbitratorStatus`, `MIN_VOTES_FOR_SCORE`, `compute_score` helper                                                                  |
 | `types/ledger_types.rs`      | ICRC-1/ICRC-2 Account and transfer types                                                                                                                         |
 | `types/icrc7.rs`             | ICRC-7/ICRC-16 `Value` type, ownership helpers, metadata builders                                                                                                |
-| `types/state.rs`             | `Config` (incl. `dispute_config: DisputeConfig` + `escrow_fee: u128`), `StableState` for persistence                                                             |
+| `types/state.rs`             | `Config` (incl. `dispute_config: DisputeConfig`, fee multipliers, allowed ledgers)                                                                               |
 | `api/deals/api.rs`           | Thin deal endpoint layer (delegates to services)                                                                                                                 |
 | `api/deals/params.rs`        | Public argument structs (`CreateDealArgs`, `AcceptDealArgs`, …)                                                                                                  |
 | `api/deals/results.rs`       | Public view structs (`DealView` (incl. `dispute: Option<DisputeId>`), `ClaimableDealView`)                                                                       |
@@ -312,7 +312,7 @@ Both are gated by `caller_is_controller`. Non-controller callers are rejected at
 | `services/expiry.rs`         | Expired-deal dispatcher: tip → refund payer; bound → auto-YES tally → settle / abort / open-dispute. Skips `Disputed`.                                           |
 | `services/housekeeping.rs`   | Two repeating timers: expiry auto-refund (every 5 min) + dispute auto-finalize (every 5 min) — independent re-entrancy guards                                    |
 | `services/icrc7.rs`          | ICRC-7 service logic (token metadata, ownership, pagination, transfer rejection)                                                                                 |
-| `memory.rs`                  | Thread-local storage (deals + disputes + arbitrators), atomic ID allocation, save/restore, processing locks                                                      |
+| `memory.rs`                  | Stable-memory layout, stable maps (deals + disputes + arbitrators), atomic ID allocation, `Config` save/restore, processing locks                                |
 | `ledger.rs`                  | ICRC inter-canister call helpers (transfer, transfer_from, fee, raw_rand)                                                                                        |
 | `subaccounts.rs`             | Deterministic deal subaccount derivation                                                                                                                         |
 | `validation.rs`              | State transition, consent, dispute, evidence, and input validation                                                                                               |
@@ -322,14 +322,12 @@ Both are gated by `caller_is_controller`. Non-controller callers are rejected at
 
 ### Current storage model
 
-The canister stores all deals in a heap-allocated `BTreeMap` that is serialized to stable memory on each upgrade (`stable_save` / `stable_restore`). This is simple and correct for MVP volumes, but it has two hard ceilings:
+Deals, disputes and arbitrators live in `ic-stable-structures` `StableBTreeMap`s, each in its own virtual memory of one `MemoryManager` (the `MemoryId` constants in `memory.rs` are the layout). The ID counters are `StableCell`s. Values are stored as Candid.
 
-| Constraint       | Limit          | Bottleneck                                                            |
-| ---------------- | -------------- | --------------------------------------------------------------------- |
-| Wasm heap memory | ~2–3 GB usable | Serialization of the full `BTreeMap` on every upgrade                 |
-| Upgrade cost     | O(n) per deal  | Every upgrade must serialize and then deserialize the entire deal map |
-
-With each `Deal` struct weighing roughly 300–500 bytes, the heap approach supports approximately **4–8 million deals** before memory pressure becomes a concern.
+- **Upgrades** copy nothing but the small, bounded `Config`, which stays on the heap and is written to its own virtual memory by `pre_upgrade`. The cost of an upgrade no longer grows with the number of deals. `post_upgrade` reads `Config` back and re-arms the housekeeping timers.
+- **Capacity** is the stable memory budget of the subnet, not the Wasm heap.
+- **Reads** decode each entry from stable memory. Single-deal access is cheap; the queries and sweeps that scan every deal (`list_my_deals`, `icrc7_balance_of`, the per-creator active-deal count, the reliability score, the expiry sweep) pay one Candid decode per deal and are the next bottleneck as the state grows.
+- **Schema changes**: a new field on a stored type must be `Option<T>` (old entries decode it as `None`) or ship with a reinstall. See [`docs/ai/backend/patterns.md`](../../docs/ai/backend/patterns.md#stable-storage-and-upgrades).
 
 ### ICRC-7 does not shard token state
 
@@ -345,12 +343,12 @@ The following steps are listed in order of increasing effort and capacity:
 
 | Phase | Change                                  | Capacity                      | Effort |
 | ----- | --------------------------------------- | ----------------------------- | ------ |
-| 0     | Current (`BTreeMap + stable_save`)      | ~4–8 M deals                  | —      |
-| 1     | `ic-stable-structures` `StableBTreeMap` | ~100 M+ deals (stable memory) | Low    |
+| 0     | `BTreeMap + stable_save` (replaced)     | ~4-8 M deals                  | Done   |
+| 1     | `ic-stable-structures` `StableBTreeMap` | ~100 M+ deals (stable memory) | Done   |
 | 2     | Separate ICRC-7 deal ledger canister    | Same, but isolates concerns   | Medium |
 | 3     | Sharded deal ledger (router + shards)   | Effectively unbounded         | High   |
 
-**Phase 1** is the highest-impact change. `StableBTreeMap` stores deals directly in stable memory, eliminating the serialize-everything-on-upgrade bottleneck and giving access to the full stable memory budget (up to hundreds of GB on some subnets). The `memory.rs` accessor API (`get_deal`, `with_deal`, `with_deals`) already isolates callers from the storage backend, making this migration transparent.
+**Phase 1** is in place: `StableBTreeMap` stores deals directly in stable memory, eliminating the serialize-everything-on-upgrade bottleneck and giving access to the full stable memory budget (up to hundreds of GB on some subnets). The `memory.rs` accessor API (`get_deal`, `with_deal`, `with_deals`) kept callers apart from the storage backend.
 
 **Phase 2** extracts the deal ledger into a standalone canister with its own memory and cycles budget. The escrow canister would make inter-canister calls to the deal ledger for every deal operation. This adds ~1–2 s of latency per call but cleanly separates escrow logic from token storage.
 
@@ -404,7 +402,7 @@ Introduce a `Resolver` trait or enum (`Admin`, `Oracle(Principal)`, `DaoVote { .
 
 ### Storage at scale
 
-See the [Scalability & limitations](#scalability--limitations) section for the full analysis and phased roadmap. The `memory.rs` accessor API makes the migration from `BTreeMap` to `StableBTreeMap` transparent to all callers.
+See the [Scalability & limitations](#scalability--limitations) section for the full analysis and phased roadmap. Phase 1 (`StableBTreeMap`) is in place; the `memory.rs` accessor API keeps the later phases transparent to callers.
 
 ### Deal ledger — deals as ICRC-7 NFTs (implemented)
 

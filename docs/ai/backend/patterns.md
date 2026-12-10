@@ -90,16 +90,27 @@ that inlines this shape for Candid).
 
 ## Storage — the `with_deal` accessor pattern
 
-`memory.rs` is the single legal owner of the `BTreeMap<DealId, Deal>`.
-Every read/write goes through one of these:
+`memory.rs` is the single legal owner of the deal map (a
+`StableBTreeMap<DealId, Deal>` in stable memory, see
+[Stable storage and upgrades](#stable-storage-and-upgrades)). Every
+read/write goes through one of these:
 
-| Function                       | Use                                                                                 |
-| ------------------------------ | ----------------------------------------------------------------------------------- |
-| `insert_new_deal(build)`       | Allocate a new ID and insert. **Only** way to create a deal.                        |
-| `get_deal(id) -> Option<Deal>` | Cheap clone-out for reads.                                                          |
-| `with_deal(id, f)`             | Run `f(&mut Deal)` in-place. Returns `Option<R>` (None if the deal doesn't exist).  |
-| `with_deals(f)`                | Read-only iteration over all deals.                                                 |
-| `remove_deal(id)`              | Only for `create` undoing its own insert when the ledger refuses the first deposit. |
+| Function                       | Use                                                                                                                           |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `insert_new_deal(build)`       | Allocate a new ID and insert. **Only** way to create a deal.                                                                  |
+| `get_deal(id) -> Option<Deal>` | Decodes one deal from stable memory.                                                                                          |
+| `with_deal(id, f)`             | Reads the deal, runs `f(&mut Deal)`, writes it back in the same borrow. Returns `Option<R>` (None if the deal doesn't exist). |
+| `with_deals(f)`                | Read-only access to the whole `DealMap`.                                                                                      |
+| `remove_deal(id)`              | Only for `create` undoing its own insert when the ledger refuses the first deposit.                                           |
+
+Disputes (`with_dispute`, `with_disputes`, …) and arbitrators
+(`with_arbitrator`, `with_arbitrators`, …) follow the same shape.
+
+Every value a stable map yields is decoded from Candid, so iterating
+costs one decode per entry. In `with_deals` / `with_disputes` /
+`with_arbitrators`, use `keys()` / `keys_range()` when only the IDs
+are needed, and remember that `values()` and `range()` yield owned
+values (`range()` yields entries: `entry.key()`, `entry.value()`).
 
 **Always update `updated_at_ns` and `updated_by` when mutating a
 deal**, otherwise the audit metadata drifts. Idiom:
@@ -113,6 +124,35 @@ memory::with_deal(deal_id, |deal| {
 })
 .ok_or(EscrowError::NotFound)?;
 ```
+
+### Stable storage and upgrades
+
+Deals, disputes, arbitrators and the two ID counters live in
+`ic-stable-structures` maps and cells, each in its own virtual memory
+of one `MemoryManager`. The `MemoryId` constants at the top of
+`memory.rs` are the layout: a new structure takes the next free id,
+and an id is never reused or renumbered. `Config` is small and
+bounded, so it stays on the heap (`memory::CONFIG`) and `pre_upgrade`
+writes it to its own virtual memory. An upgrade therefore costs the
+same whatever the number of deals. `post_upgrade` must still re-arm
+the housekeeping timers. Per-deal locks and sweep cursors are
+transient heap state and are not persisted.
+
+Stored values are Candid, decoded entry by entry when read. When you
+change a stored type (`Deal`, `Dispute`, `ArbitratorProfile`,
+`Config`, or any type nested in them):
+
+- **A new field is `Option<T>`.** Entries written before it decode it
+  as `None`. A new required field cannot be decoded from those
+  entries: `restore_state` decodes the oldest entry of each map, so
+  such an upgrade traps and is rolled back rather than breaking every
+  later read.
+- **A new enum variant is fine.** Renaming or removing a variant, or
+  renaming a field, breaks the entries that hold it.
+- **A required field or a breaking rename needs a reinstall**, which
+  wipes every deal. While the canister is pre-1.0 and the staging
+  instance holds nothing worth keeping, that is acceptable when asked
+  for; otherwise use `Option<T>`.
 
 ## Idempotency — a hard contract
 

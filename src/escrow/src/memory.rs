@@ -2,10 +2,18 @@ use core::{
     cell::{Cell, RefCell},
     ops::Bound::{Excluded, Unbounded},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{borrow::Cow, collections::BTreeSet};
 
-use candid::Principal;
-use ic_cdk::{storage, trap};
+use candid::{decode_one, encode_one, CandidType, Deserialize, Principal};
+use ic_cdk::{
+    stable::{stable_read, stable_size},
+    trap,
+};
+use ic_stable_structures::{
+    memory_manager::{MemoryId, MemoryManager, VirtualMemory},
+    storable::Bound,
+    DefaultMemoryImpl, Memory, StableBTreeMap, StableCell, Storable,
+};
 
 use crate::{
     api::deals::errors::EscrowError,
@@ -13,19 +21,65 @@ use crate::{
         arbitrator::ArbitratorProfile,
         deal::{Deal, DealId, DealStatus},
         dispute::{Dispute, DisputeId},
-        state::{Config, StableState},
+        state::Config,
     },
 };
 
+// --- Stable memory layout ---
+//
+// Deals, disputes, arbitrators and the two ID counters live in stable
+// memory, each in its own virtual memory of one `MemoryManager`, so an
+// upgrade copies nothing: `pre_upgrade` only writes the small `Config`.
+//
+// A `MemoryId` belongs to its structure for the life of the canister.
+// Never reuse or renumber one: the bytes written under it survive every
+// upgrade. A new structure takes the next free id.
+
+/// `Config`, written by `pre_upgrade` and read back by `post_upgrade`.
+const CONFIG_MEMORY_ID: MemoryId = MemoryId::new(0);
+/// `DealId -> Deal`.
+const DEALS_MEMORY_ID: MemoryId = MemoryId::new(1);
+/// The next `DealId` to allocate.
+const NEXT_DEAL_ID_MEMORY_ID: MemoryId = MemoryId::new(2);
+/// `DisputeId -> Dispute`.
+const DISPUTES_MEMORY_ID: MemoryId = MemoryId::new(3);
+/// The next `DisputeId` to allocate.
+const NEXT_DISPUTE_ID_MEMORY_ID: MemoryId = MemoryId::new(4);
+/// `Principal -> ArbitratorProfile`.
+const ARBITRATORS_MEMORY_ID: MemoryId = MemoryId::new(5);
+
+type StableMemory = VirtualMemory<DefaultMemoryImpl>;
+
+pub type DealMap = StableBTreeMap<DealId, Deal, StableMemory>;
+pub type DisputeMap = StableBTreeMap<DisputeId, Dispute, StableMemory>;
+pub type ArbitratorMap = StableBTreeMap<Principal, ArbitratorProfile, StableMemory>;
+
+fn stable_memory(id: MemoryId) -> StableMemory {
+    MEMORY_MANAGER.with(|m| m.borrow().get(id))
+}
+
 thread_local! {
+    // The crate's idiom: each structure is opened lazily on first use.
+    // Opening only traps (inside the crate) on a layout version it
+    // cannot read, where there is nothing sensible left to do.
+    static MEMORY_MANAGER: RefCell<MemoryManager<DefaultMemoryImpl>> =
+        RefCell::new(MemoryManager::init(DefaultMemoryImpl::default()));
+
+    /// Heap copy of the configuration: small and bounded, so it is
+    /// persisted whole by `save_state` instead of on every change.
     pub static CONFIG: RefCell<Config> = RefCell::new(Config::default());
-    static DEALS: RefCell<BTreeMap<DealId, Deal>> = const { RefCell::new(BTreeMap::new()) };
-    static NEXT_DEAL_ID: RefCell<DealId> = const { RefCell::new(1) };
+    static DEALS: RefCell<DealMap> =
+        RefCell::new(StableBTreeMap::init(stable_memory(DEALS_MEMORY_ID)));
+    static NEXT_DEAL_ID: RefCell<StableCell<DealId, StableMemory>> =
+        RefCell::new(StableCell::init(stable_memory(NEXT_DEAL_ID_MEMORY_ID), 1));
     /// Transient lock preventing concurrent async processing of the same deal.
     static PROCESSING: RefCell<BTreeSet<DealId>> = const { RefCell::new(BTreeSet::new()) };
-    static DISPUTES: RefCell<BTreeMap<DisputeId, Dispute>> = const { RefCell::new(BTreeMap::new()) };
-    static NEXT_DISPUTE_ID: RefCell<DisputeId> = const { RefCell::new(1) };
-    static ARBITRATORS: RefCell<BTreeMap<Principal, ArbitratorProfile>> = const { RefCell::new(BTreeMap::new()) };
+    static DISPUTES: RefCell<DisputeMap> =
+        RefCell::new(StableBTreeMap::init(stable_memory(DISPUTES_MEMORY_ID)));
+    static NEXT_DISPUTE_ID: RefCell<StableCell<DisputeId, StableMemory>> =
+        RefCell::new(StableCell::init(stable_memory(NEXT_DISPUTE_ID_MEMORY_ID), 1));
+    static ARBITRATORS: RefCell<ArbitratorMap> =
+        RefCell::new(StableBTreeMap::init(stable_memory(ARBITRATORS_MEMORY_ID)));
     /// Last deal handed to the expiry sweep. Transient like `PROCESSING`:
     /// after an upgrade the sweep simply starts again from the first deal.
     static EXPIRY_CURSOR: Cell<Option<DealId>> = const { Cell::new(None) };
@@ -33,6 +87,43 @@ thread_local! {
     /// `EXPIRY_CURSOR`.
     static FINALIZE_CURSOR: Cell<Option<DisputeId>> = const { Cell::new(None) };
 }
+
+// --- Stored values ---
+//
+// Values are stored as Candid and decoded entry by entry when read, not
+// at upgrade time. How a stored type may change without breaking the
+// entries already written: docs/ai/backend/patterns.md, "Stable storage
+// and upgrades".
+
+fn encode_stored<T: CandidType>(value: &T) -> Vec<u8> {
+    encode_one(value).unwrap_or_else(|e| trap(format!("Failed to encode a stored value: {e}")))
+}
+
+fn decode_stored<T: CandidType + for<'de> Deserialize<'de>>(bytes: &[u8]) -> T {
+    decode_one(bytes).unwrap_or_else(|e| trap(format!("Failed to decode a stored value: {e}")))
+}
+
+macro_rules! candid_storable {
+    ($($t:ty),+ $(,)?) => {$(
+        impl Storable for $t {
+            const BOUND: Bound = Bound::Unbounded;
+
+            fn to_bytes(&self) -> Cow<'_, [u8]> {
+                Cow::Owned(encode_stored(self))
+            }
+
+            fn into_bytes(self) -> Vec<u8> {
+                encode_stored(&self)
+            }
+
+            fn from_bytes(bytes: Cow<[u8]>) -> Self {
+                decode_stored(&bytes)
+            }
+        }
+    )+};
+}
+
+candid_storable!(Deal, Dispute, ArbitratorProfile, Config);
 
 // --- Sweep batches ---
 
@@ -42,8 +133,8 @@ thread_local! {
 /// The sweeps take their batches in turn this way: a batch that keeps
 /// failing (for example a ledger that never answers) no longer comes
 /// back first on every run, so the items after it are reached too.
-fn take_in_turn<V>(
-    map: &BTreeMap<u64, V>,
+fn take_in_turn<V: Storable, M: Memory>(
+    map: &StableBTreeMap<u64, V, M>,
     cursor: Option<u64>,
     limit: u32,
     due: impl Fn(&V) -> bool,
@@ -55,9 +146,9 @@ fn take_in_turn<V>(
     };
     after
         .chain(up_to)
-        .filter(|(_, v)| due(v))
+        .filter(|entry| due(&entry.value()))
         .take(limit)
-        .map(|(k, _)| *k)
+        .map(|entry| *entry.key())
         .collect()
 }
 
@@ -114,16 +205,28 @@ pub fn remove_deal(deal_id: DealId) {
 
 #[must_use]
 pub fn get_deal(deal_id: DealId) -> Option<Deal> {
-    DEALS.with(|d| d.borrow().get(&deal_id).cloned())
+    DEALS.with(|d| d.borrow().get(&deal_id))
 }
 
 /// Runs `f` with a mutable reference to the deal, returning `Some(R)` if the deal exists.
+///
+/// The deal is read, handed to `f` and written back within the same
+/// borrow, so no other access can interleave.
 pub fn with_deal<R>(deal_id: DealId, f: impl FnOnce(&mut Deal) -> R) -> Option<R> {
-    DEALS.with(|d| d.borrow_mut().get_mut(&deal_id).map(f))
+    DEALS.with(|d| {
+        let mut deals = d.borrow_mut();
+        let mut deal = deals.get(&deal_id)?;
+        let result = f(&mut deal);
+        deals.insert(deal_id, deal);
+        Some(result)
+    })
 }
 
 /// Runs `f` with a read-only reference to the full deal map.
-pub fn with_deals<R>(f: impl FnOnce(&BTreeMap<DealId, Deal>) -> R) -> R {
+///
+/// Every value the map yields is decoded from stable memory: prefer
+/// `keys` / `keys_range` when the deals themselves are not needed.
+pub fn with_deals<R>(f: impl FnOnce(&DealMap) -> R) -> R {
     DEALS.with(|d| f(&d.borrow()))
 }
 
@@ -132,7 +235,7 @@ pub fn with_deals<R>(f: impl FnOnce(&BTreeMap<DealId, Deal>) -> R) -> R {
 /// Used by the ICRC-7 layer for `icrc7_total_supply`.
 #[must_use]
 pub fn deal_count() -> u64 {
-    DEALS.with(|d| d.borrow().len() as u64)
+    DEALS.with(|d| d.borrow().len())
 }
 
 /// Counts non-terminal deals created by `principal`.
@@ -212,8 +315,8 @@ pub fn compute_reliability_for(principal: Principal) -> (u32, u32) {
 fn allocate_deal_id() -> DealId {
     NEXT_DEAL_ID.with(|id| {
         let mut id = id.borrow_mut();
-        let current = *id;
-        *id = current.checked_add(1).expect("DealId overflow");
+        let current = *id.get();
+        id.set(current.checked_add(1).expect("DealId overflow"));
         current
     })
 }
@@ -238,36 +341,43 @@ pub fn insert_new_dispute(build: impl FnOnce(DisputeId) -> Dispute) -> Dispute {
 
 #[must_use]
 pub fn get_dispute(dispute_id: DisputeId) -> Option<Dispute> {
-    DISPUTES.with(|d| d.borrow().get(&dispute_id).cloned())
+    DISPUTES.with(|d| d.borrow().get(&dispute_id))
 }
 
 /// Runs `f` with a mutable reference to the dispute, returning `Some(R)`
-/// if the dispute exists.
+/// if the dispute exists. Read, mutated and written back within one
+/// borrow, like [`with_deal`].
 pub fn with_dispute<R>(dispute_id: DisputeId, f: impl FnOnce(&mut Dispute) -> R) -> Option<R> {
-    DISPUTES.with(|d| d.borrow_mut().get_mut(&dispute_id).map(f))
+    DISPUTES.with(|d| {
+        let mut disputes = d.borrow_mut();
+        let mut dispute = disputes.get(&dispute_id)?;
+        let result = f(&mut dispute);
+        disputes.insert(dispute_id, dispute);
+        Some(result)
+    })
 }
 
 /// Runs `f` with a read-only reference to the full dispute map.
-pub fn with_disputes<R>(f: impl FnOnce(&BTreeMap<DisputeId, Dispute>) -> R) -> R {
+pub fn with_disputes<R>(f: impl FnOnce(&DisputeMap) -> R) -> R {
     DISPUTES.with(|d| f(&d.borrow()))
 }
 
-/// Runs `f` with a mutable reference to the full dispute map. Used by the
-/// auto-finalize sweep to iterate without per-call clone.
-pub fn with_disputes_mut<R>(f: impl FnOnce(&mut BTreeMap<DisputeId, Dispute>) -> R) -> R {
+/// Runs `f` with a mutable reference to the full dispute map. A changed
+/// dispute must be written back with `insert`.
+pub fn with_disputes_mut<R>(f: impl FnOnce(&mut DisputeMap) -> R) -> R {
     DISPUTES.with(|d| f(&mut d.borrow_mut()))
 }
 
 #[must_use]
 pub fn dispute_count() -> u64 {
-    DISPUTES.with(|d| d.borrow().len() as u64)
+    DISPUTES.with(|d| d.borrow().len())
 }
 
 fn allocate_dispute_id() -> DisputeId {
     NEXT_DISPUTE_ID.with(|id| {
         let mut id = id.borrow_mut();
-        let current = *id;
-        *id = current.checked_add(1).expect("DisputeId overflow");
+        let current = *id.get();
+        id.set(current.checked_add(1).expect("DisputeId overflow"));
         current
     })
 }
@@ -286,27 +396,34 @@ pub fn upsert_arbitrator(profile: ArbitratorProfile) {
 
 #[must_use]
 pub fn get_arbitrator(principal: Principal) -> Option<ArbitratorProfile> {
-    ARBITRATORS.with(|a| a.borrow().get(&principal).cloned())
+    ARBITRATORS.with(|a| a.borrow().get(&principal))
 }
 
 /// Runs `f` with a mutable reference to the arbitrator profile, returning
-/// `Some(R)` if the arbitrator exists.
+/// `Some(R)` if the arbitrator exists. Read, mutated and written back
+/// within one borrow, like [`with_deal`].
 pub fn with_arbitrator<R>(
     principal: Principal,
     f: impl FnOnce(&mut ArbitratorProfile) -> R,
 ) -> Option<R> {
-    ARBITRATORS.with(|a| a.borrow_mut().get_mut(&principal).map(f))
+    ARBITRATORS.with(|a| {
+        let mut arbitrators = a.borrow_mut();
+        let mut profile = arbitrators.get(&principal)?;
+        let result = f(&mut profile);
+        arbitrators.insert(principal, profile);
+        Some(result)
+    })
 }
 
 /// Runs `f` with a read-only reference to the full arbitrator map. Used by
 /// `services::arbitrators::select_panel` to enumerate eligible arbitrators.
-pub fn with_arbitrators<R>(f: impl FnOnce(&BTreeMap<Principal, ArbitratorProfile>) -> R) -> R {
+pub fn with_arbitrators<R>(f: impl FnOnce(&ArbitratorMap) -> R) -> R {
     ARBITRATORS.with(|a| f(&a.borrow()))
 }
 
 #[must_use]
 pub fn arbitrator_count() -> u64 {
-    ARBITRATORS.with(|a| a.borrow().len() as u64)
+    ARBITRATORS.with(|a| a.borrow().len())
 }
 
 // --- Processing lock ---
@@ -357,78 +474,66 @@ fn release_lock(deal_id: DealId) {
     });
 }
 
-// --- Stable storage ---
+// --- Upgrades ---
 //
-// `save_state` / `restore_state` round-trip the entire `StableState`
-// blob through `storage::stable_save` / `storage::stable_restore`.
-// Candid encoding handles forward-compatible *variant* additions,
-// but record-field renames or removals on `Deal` (or any nested
-// struct) are NOT upgrade-safe — `stable_restore` will trap on any
-// state that was saved with the prior schema. The project is
-// pre-1.0 and matches PR #39's "strip dev-mode backward-compat
-// scaffolding" stance: schema breaks are landed without migration
-// shims and re-deployed via `dfx deploy --mode reinstall`. If a
-// future change needs to preserve in-flight state across an
-// upgrade, add a versioned `StableState` enum and a per-version
-// migration here.
+// Everything but `Config` already lives in stable memory, so an upgrade
+// only writes the configuration and reads it back: a cost bounded by
+// the size of `Config`, whatever the number of deals.
+
+/// The first bytes of the layout used before the stable structures: the
+/// whole state, Candid-encoded at offset 0 by `ic_cdk::storage::stable_save`.
+const LEGACY_LAYOUT_MAGIC: &[u8; 4] = b"DIDL";
 
 pub fn save_state() {
-    let config: Config = CONFIG.with(|c| c.borrow().clone());
-    let deals = DEALS.with(|d| d.borrow().clone());
-    let next_deal_id = NEXT_DEAL_ID.with(|id| *id.borrow());
-    let disputes = DISPUTES.with(|d| d.borrow().clone());
-    let next_dispute_id = NEXT_DISPUTE_ID.with(|id| *id.borrow());
-    let arbitrators = ARBITRATORS.with(|a| a.borrow().clone());
-
-    let state = StableState {
-        config,
-        deals,
-        next_deal_id,
-        disputes,
-        next_dispute_id,
-        arbitrators,
-    };
-
-    storage::stable_save((state,)).expect("Save failed");
+    let config = CONFIG.with(|c| c.borrow().clone());
+    StableCell::new(stable_memory(CONFIG_MEMORY_ID), config);
 }
 
 pub fn restore_state() {
-    let result: Result<(StableState,), String> = storage::stable_restore();
-
-    let state = match result {
-        Ok((s,)) => s,
-        Err(e) => {
-            trap(format!("Failed to restore stable state: {e:?}"));
-        }
-    };
-
-    let StableState {
-        config,
-        deals,
-        next_deal_id,
-        disputes,
-        next_dispute_id,
-        arbitrators,
-    } = state;
-
+    refuse_legacy_layout();
+    let config = StableCell::init(stable_memory(CONFIG_MEMORY_ID), Config::default())
+        .get()
+        .clone();
     CONFIG.with(|c| *c.borrow_mut() = config);
-    DEALS.with(|d| *d.borrow_mut() = deals);
-    NEXT_DEAL_ID.with(|id| *id.borrow_mut() = next_deal_id);
-    DISPUTES.with(|d| *d.borrow_mut() = disputes);
-    NEXT_DISPUTE_ID.with(|id| *id.borrow_mut() = next_dispute_id);
-    ARBITRATORS.with(|a| *a.borrow_mut() = arbitrators);
+    check_stored_entries_decode();
+}
+
+/// Traps when stable memory still holds the layout from before the
+/// stable structures. The memory manager would take it for empty memory:
+/// every deal would vanish and the deal IDs, hence the deal subaccounts,
+/// would start again from 1. The pre-1.0 canister is reinstalled rather
+/// than migrated, and this makes an upgrade from the old layout fail
+/// instead of silently starting over.
+fn refuse_legacy_layout() {
+    if stable_size() == 0 {
+        return;
+    }
+    let mut magic = [0_u8; 4];
+    stable_read(0, &mut magic);
+    if &magic == LEGACY_LAYOUT_MAGIC {
+        trap(
+            "Stable memory holds the layout from before the stable structures: \
+             reinstall the canister",
+        );
+    }
+}
+
+/// Decodes the oldest entry of each map, so a schema change the stored
+/// entries can no longer decode fails the upgrade, which is then rolled
+/// back, rather than every later read of those entries.
+fn check_stored_entries_decode() {
+    DEALS.with(|d| d.borrow().first_key_value());
+    DISPUTES.with(|d| d.borrow().first_key_value());
+    ARBITRATORS.with(|a| a.borrow().first_key_value());
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        collections::{BTreeMap, BTreeSet},
-        panic::catch_unwind,
-    };
+    use std::{collections::BTreeSet, panic::catch_unwind};
 
     use candid::Principal;
 
-    use super::{get_deal, insert_new_deal, lock_deal, with_deal, with_deals};
+    use super::{deal_count, get_deal, insert_new_deal, lock_deal, with_deal, with_deals};
     use crate::types::{
         asset::Asset,
         deal::{Consent, Deal, DealFees, DealStatus, ExpiryPolicy, Signature, TokenSnapshot},
@@ -557,16 +662,38 @@ mod tests {
     #[test]
     fn with_deals_reads_all() {
         let deal = make_stored_deal(DealStatus::Created);
-        let found = with_deals(|deals: &BTreeMap<_, _>| deals.values().any(|d| d.id == deal.id));
+        let found = with_deals(|deals| deals.values().any(|d| d.id == deal.id));
         assert!(found);
     }
 
     #[test]
+    fn with_deal_on_an_unknown_id_stores_nothing() {
+        let before = deal_count();
+        assert!(with_deal(9_999_997, |d| d.status = DealStatus::Funded).is_none());
+        assert!(get_deal(9_999_997).is_none());
+        assert_eq!(deal_count(), before);
+    }
+
+    #[test]
+    fn a_stored_deal_round_trips_every_field() {
+        let deal = make_stored_deal(DealStatus::Disputed);
+        with_deal(deal.id, |d| {
+            d.claim_code = Some("code".to_owned());
+            d.payer_signature = Signature::Yes;
+        });
+        let loaded = get_deal(deal.id).expect("stored");
+        let mut expected = deal;
+        expected.claim_code = Some("code".to_owned());
+        expected.payer_signature = Signature::Yes;
+        assert_eq!(format!("{loaded:?}"), format!("{expected:?}"));
+    }
+
+    #[test]
     fn deal_count_reflects_insertions() {
-        let before = super::deal_count();
+        let before = deal_count();
         make_stored_deal(DealStatus::Created);
         make_stored_deal(DealStatus::Funded);
-        assert_eq!(super::deal_count(), before + 2);
+        assert_eq!(deal_count(), before + 2);
     }
 
     #[test]
@@ -766,12 +893,16 @@ mod tests {
 
 #[cfg(test)]
 mod sweep_batch_tests {
-    use std::collections::BTreeMap;
+    use ic_stable_structures::{DefaultMemoryImpl, StableBTreeMap};
 
     use super::take_in_turn;
 
-    fn map(keys: &[u64]) -> BTreeMap<u64, bool> {
-        keys.iter().map(|k| (*k, true)).collect()
+    fn map(keys: &[u64]) -> StableBTreeMap<u64, bool, DefaultMemoryImpl> {
+        let mut m = StableBTreeMap::init(DefaultMemoryImpl::default());
+        for k in keys {
+            m.insert(*k, true);
+        }
+        m
     }
 
     #[test]

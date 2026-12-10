@@ -1,7 +1,7 @@
 use core::time::Duration;
-use std::{fs, sync::Arc};
+use std::sync::Arc;
 
-use candid::{encode_one, Principal};
+use candid::Principal;
 use escrow::api::{
     deals::results::ProcessExpiredDealsResult,
     disputes::{params::ListMyDisputesArgs, results::DisputeView},
@@ -89,14 +89,7 @@ fn survives_upgrade_with_timer_restart() {
         pic.tick();
     }
 
-    let wasm_bytes = fs::read(PicCanister::cargo_wasm_path("escrow")).expect("wasm not found");
-    pic.upgrade_canister(
-        escrow.canister_id(),
-        wasm_bytes,
-        encode_one(()).unwrap(),
-        None,
-    )
-    .expect("upgrade failed");
+    escrow.upgrade("escrow", None).expect("upgrade failed");
 
     pic.advance_time(Duration::from_mins(6));
     for _ in 0..10 {
