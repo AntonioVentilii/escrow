@@ -122,15 +122,20 @@ npm run build                # cargo build --release via scripts/build.sh
 The CI workflow [`.github/workflows/checks.yml`](../../.github/workflows/checks.yml)
 runs `format` and `lint`. The
 [`.github/workflows/tests.yml`](../../.github/workflows/tests.yml)
-workflow runs unit + integration. The `format` job currently fails
-loudly when formatting changes are needed (no auto-commit bot
-configured); always run `npm run format` locally first.
+workflow runs unit + integration. On a pull request, the `format` job
+commits what `npm run format` changed (`🤖 Apply formatting changes`) with
+the av-automation app token (`vars.RELEASE_BOT_APP_ID`,
+`secrets.RELEASE_BOT_PRIVATE_KEY`), Dependabot's pull requests included: the
+key is both an Actions and a Dependabot secret. On forks, `main`, tags and
+the merge queue it can't commit, so it fails and you run `npm run format`
+locally. The app has no `workflows` permission: a formatting change to
+`.github/workflows/` is always committed by hand.
 
 ## 5. CI jobs you must keep green
 
 | Workflow             | Job(s)                | What it runs                                                |
 | -------------------- | --------------------- | ----------------------------------------------------------- |
-| `checks.yml`         | `format`              | `npm run format`. Fails if formatting changes are needed.   |
+| `checks.yml`         | `format`              | `npm run format`; commits the changes on a pull request.    |
 | `checks.yml`         | `lint`                | `npm run lint` (prettier `--check` + clippy + did/sh/yaml). |
 | `checks.yml`         | `checks-pass`         | Aggregator — must be green to merge.                        |
 | `tests.yml`          | `unit`                | `npm run test:unit`.                                        |
@@ -175,8 +180,9 @@ release branch on every run, so a formatted copy would not survive.
 
 ## 6. After CI fails
 
-- **`format` failed** → run `npm run format` locally and push the
-  formatting changes. Don't bypass with `cargo fmt -- --check` overrides.
+- **`format` failed** → the changes couldn't be committed (fork, `main`,
+  merge queue, or a workflow file): run `npm run format` locally and push
+  the formatting changes. Don't bypass with `cargo fmt -- --check` overrides.
 - **`lint` failed** → run `npm run lint` locally. Common catches:
   - `clippy::*` warnings — fix the code, don't `#[allow(...)]` the lint.
   - Stale `escrow.did` — run `npm run did` and commit the regenerated
