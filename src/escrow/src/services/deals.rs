@@ -89,7 +89,6 @@ pub async fn create(
 ) -> Result<DealView, EscrowError> {
     validation::validate_create(args.amount, args.expires_at_ns, now)?;
     validation::validate_metadata(args.title.as_deref(), args.note.as_deref())?;
-    validation::validate_caller_deal_limit(caller)?;
     reliability::validate(caller)?;
 
     // Per-deal panel_size override — validate against the active

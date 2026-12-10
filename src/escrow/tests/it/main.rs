@@ -9,5 +9,6 @@ mod disputes_open;
 mod disputes_vote;
 mod disputes_withdraw;
 mod housekeeping;
+mod reliability;
 mod tips_money_flow;
 mod utils;
