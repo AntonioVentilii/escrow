@@ -44,19 +44,6 @@ pub enum Consent {
     Rejected,
 }
 
-/// Per-party feedback signature recorded on a `Funded` bound deal.
-/// Drives the settlement tally (see `services::deals::tally_signatures`).
-///
-/// - `Empty`: no decision yet. Default for both parties when the deal becomes `Funded`. At expiry,
-///   any `Empty` signature is treated as `Yes` for tally purposes (silence = release).
-/// - `Yes`: the party affirms the deal completed correctly off-chain. Both parties on `Yes` →
-///   `Settled` (release to recipient).
-/// - `No`: the party affirms the deal did NOT complete correctly. Both parties on `No` → `Aborted`
-///   (refund to payer). Mixed `Yes`/`No` → auto-`Disputed` (panel arbitration).
-///
-/// Tip flows (`recipient = None`) never carry signatures: the tip
-/// model has no bound counterparty to sign for, and signing endpoints
-/// reject tip deals with `DisputeRequiresBoundRecipient`.
 /// What a missing settlement signature counts as when a two-party deal
 /// expires. A signature a party did give always stands; the policy only
 /// fills in the one that is missing. Chosen by the creator at
@@ -77,6 +64,20 @@ pub enum ExpiryPolicy {
     OpenDispute,
 }
 
+/// Per-party feedback signature recorded on a `Funded` bound deal.
+/// Drives the settlement tally (see `services::deals::tally_signatures`).
+///
+/// - `Empty`: no decision yet. Default for both parties when the deal becomes `Funded`. At expiry,
+///   an `Empty` signature is filled in as the deal's [`ExpiryPolicy`] says (by default `Yes`:
+///   silence = release).
+/// - `Yes`: the party affirms the deal completed correctly off-chain. Both parties on `Yes` →
+///   `Settled` (release to recipient).
+/// - `No`: the party affirms the deal did NOT complete correctly. Both parties on `No` → `Aborted`
+///   (refund to payer). Mixed `Yes`/`No` → auto-`Disputed` (panel arbitration).
+///
+/// Tip flows (`recipient = None`) never carry signatures: the tip
+/// model has no bound counterparty to sign for, and signing endpoints
+/// reject tip deals with `DisputeRequiresBoundRecipient`.
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 pub enum Signature {
     #[default]

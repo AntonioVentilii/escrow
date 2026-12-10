@@ -1,6 +1,6 @@
 # Dispute flow
 
-A dispute opens on a `Funded` bound deal — manually via `open_dispute`, automatically when a sign-tally produces a mixed outcome, or automatically when expiry's auto-YES rule produces a mixed tally on an expired deal. A randomly-weighted panel of curated arbitrators votes; majority decides the outcome. Either party can also resolve out-of-band via matched `withdraw_dispute` proposals.
+A dispute opens on a `Funded` bound deal — manually via `open_dispute`, automatically when a sign-tally produces a mixed outcome, or automatically when the deal's expiry policy produces a mixed tally on an expired deal (auto-YES by default). A randomly-weighted panel of curated arbitrators votes; majority decides the outcome. Either party can also resolve out-of-band via matched `withdraw_dispute` proposals.
 
 ## How a dispute opens
 
@@ -9,7 +9,7 @@ flowchart LR
     F[Funded deal] --> Q{How?}
     Q -->|direct call by P or R| C[open_dispute]
     Q -->|sign mismatch pre-expiry| D[sign_yes × sign_no = Mixed<br/>→ services::deals::sign auto-opens]
-    Q -->|expiry sweep, Mixed after auto-YES| X[expiry → open_post_expiry<br/>opener = the party whose effective signature is No]
+    Q -->|expiry sweep, Mixed after the expiry policy| X[expiry → open_post_expiry<br/>opener = the party whose effective signature is No]
     C --> R[Disputed<br/>opener's signature stamped to No if Empty]
     D --> R
     X --> R
