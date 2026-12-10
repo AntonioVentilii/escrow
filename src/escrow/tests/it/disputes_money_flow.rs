@@ -13,8 +13,10 @@ use std::sync::Arc;
 use candid::Principal;
 use escrow::{
     api::{
-        admin::results::UpdateConfigResult,
-        arbitrators::results::DeregisterArbitratorResult,
+        admin::{
+            params::AdminRegisterArbitratorArgs,
+            results::{AdminRegisterArbitratorResult, UpdateConfigResult},
+        },
         deals::{
             errors::EscrowError,
             params::{ConsentDealArgs, CreateDealArgs, FundDealArgs},
@@ -43,7 +45,6 @@ use escrow::{
 use pocket_ic::PocketIc;
 
 use crate::utils::{
-    arbitrators::{default_panel, register_arbitrator, register_default_panel},
     icrc_ledger::{IcrcLedger, IcrcLedgerBuilder},
     pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
 };
@@ -69,7 +70,11 @@ fn admin() -> Principal {
 }
 
 fn arbitrators() -> [Principal; 3] {
-    default_panel()
+    [
+        Principal::from_slice(&[20]),
+        Principal::from_slice(&[21]),
+        Principal::from_slice(&[22]),
+    ]
 }
 
 /// Arbitrators registered on top of [`arbitrators`], so a new voting
@@ -95,28 +100,27 @@ impl Env {
             .with_initial_balance(recipient(), 1_000_000_000_000)
             .deploy_to(&pic);
         ledger.allow_in(&escrow, admin());
-        register_default_panel(&escrow, admin());
-        Self {
+        let env = Self {
             pic,
             escrow,
             ledger,
+        };
+        for arbitrator in arbitrators() {
+            env.register_arbitrator(arbitrator);
         }
+        env
     }
 
     fn register_arbitrator(&self, principal: Principal) {
-        register_arbitrator(&self.escrow, admin(), principal);
-    }
-
-    /// The arbitrator leaves the pool on their own.
-    fn deregister_arbitrator(&self, principal: Principal) {
-        let result: DeregisterArbitratorResult = self
+        let result: AdminRegisterArbitratorResult = self
             .escrow
-            .update(principal, "deregister_arbitrator", ())
-            .expect("deregister_arbitrator call");
-        assert!(
-            matches!(result, DeregisterArbitratorResult::Ok(_)),
-            "{result:?}"
-        );
+            .update(
+                admin(),
+                "admin_register_arbitrator",
+                (AdminRegisterArbitratorArgs { principal },),
+            )
+            .expect("admin_register_arbitrator call");
+        assert!(matches!(result, AdminRegisterArbitratorResult::Ok(_)));
     }
 
     fn dispute(&self, dispute_id: DisputeId) -> DisputeView {
@@ -742,48 +746,21 @@ fn open_dispute_policy_opens_a_dispute_when_the_payer_stays_silent() {
     assert_eq!(env.deal(deal.id).dispute, disputed.dispute);
 }
 
-/// Recipient signs Yes and the payer stays silent on a deal whose
-/// policy opens a dispute then: at expiry the tally is mixed.
-fn sign_yes_as_recipient(env: &Env, deal_id: u64) {
+#[test]
+fn an_expired_deal_waits_for_arbitrators_and_keeps_its_panel_size() {
+    // Three arbitrators are registered; the deal asks for a panel of 5.
+    let env = Env::new();
+    let deal = env.funded_deal_with_panel(Some(5), Some(ExpiryPolicy::OpenDispute));
     let yes: SignDealResult = env
         .escrow
-        .update(recipient(), "sign_yes", (FundDealArgs { deal_id },))
+        .update(
+            recipient(),
+            "sign_yes",
+            (FundDealArgs { deal_id: deal.id },),
+        )
         .expect("sign_yes call");
     assert!(matches!(yes, SignDealResult::Ok(_)), "{yes:?}");
-}
-
-#[test]
-fn a_dispute_at_expiry_shrinks_its_panel_to_the_arbitrators_left() {
-    let env = Env::new();
-    for arbitrator in spare_arbitrators() {
-        env.register_arbitrator(arbitrator);
-    }
-    let deal = env.funded_deal_with_panel(Some(5), Some(ExpiryPolicy::OpenDispute));
-    sign_yes_as_recipient(&env, deal.id);
-    // Four arbitrators are left: the largest odd panel they fill is 3.
-    env.deregister_arbitrator(spare_arbitrators()[0]);
-
-    env.advance(PAST_DEAL_EXPIRY);
-    env.settle_sweeps();
-    env.process_expired();
-    let disputed = env.deal(deal.id);
-    assert_eq!(disputed.status, DealStatus::Disputed);
-    assert_eq!(disputed.panel_size, Some(5), "the deal keeps its terms");
-    let dispute = env.dispute(disputed.dispute.expect("dispute id"));
-    assert_eq!(dispute.panel.len(), 3);
-    assert!(dispute
-        .panel
-        .iter()
-        .all(|m| m.principal != spare_arbitrators()[0]));
-}
-
-#[test]
-fn a_dispute_at_expiry_waits_while_fewer_than_three_arbitrators_can_sit() {
-    let env = Env::new();
-    let deal = env.funded_deal_with(Some(ExpiryPolicy::OpenDispute));
-    sign_yes_as_recipient(&env, deal.id);
-    let leaving = arbitrators()[0];
-    env.deregister_arbitrator(leaving);
+    let held = env.subaccount_balance(&deal);
 
     env.advance(PAST_DEAL_EXPIRY);
     env.settle_sweeps();
@@ -791,18 +768,29 @@ fn a_dispute_at_expiry_waits_while_fewer_than_three_arbitrators_can_sit() {
     let waiting = env.deal(deal.id);
     assert_eq!(waiting.status, DealStatus::Funded);
     assert_eq!(waiting.dispute, None);
+    let since_ns = waiting
+        .awaiting_arbitrators_since_ns
+        .expect("marked as waiting for arbitrators");
+    assert_eq!(env.subaccount_balance(&waiting), held, "nothing moves");
+
+    // Later sweeps keep the time of the first attempt.
+    env.advance(Duration::from_mins(10));
+    env.settle_sweeps();
+    env.process_expired();
     assert_eq!(
-        env.subaccount_balance(&waiting),
-        env.subaccount_balance(&deal),
-        "nothing moves while the deal waits"
+        env.deal(deal.id).awaiting_arbitrators_since_ns,
+        Some(since_ns)
     );
 
-    // A new arbitrator makes three: the next sweep opens the dispute.
-    env.register_arbitrator(spare_arbitrators()[0]);
+    // Two more arbitrators make five: the next sweep opens the dispute
+    // with the panel the deal asked for.
+    for arbitrator in spare_arbitrators() {
+        env.register_arbitrator(arbitrator);
+    }
     assert!(env.process_expired().contains(&deal.id));
     let disputed = env.deal(deal.id);
     assert_eq!(disputed.status, DealStatus::Disputed);
+    assert_eq!(disputed.awaiting_arbitrators_since_ns, None);
     let dispute = env.dispute(disputed.dispute.expect("dispute id"));
-    assert_eq!(dispute.panel.len(), 3);
-    assert!(dispute.panel.iter().all(|m| m.principal != leaving));
+    assert_eq!(dispute.panel.len(), 5);
 }

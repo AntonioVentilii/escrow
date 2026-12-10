@@ -21,7 +21,6 @@ use escrow::{
 use pocket_ic::PocketIc;
 
 use crate::utils::{
-    arbitrators::register_default_panel,
     icrc_ledger::{IcrcLedger, IcrcLedgerBuilder},
     pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
 };
@@ -54,7 +53,6 @@ fn setup() -> (Arc<PocketIc>, PicCanister, IcrcLedger) {
         .with_initial_balance(recipient(), 1_000_000_000_000)
         .deploy_to(&pic);
     ledger.allow_in(&escrow, admin());
-    register_default_panel(&escrow, admin());
     (pic, escrow, ledger)
 }
 
@@ -159,7 +157,6 @@ fn creation_fee_follows_the_ledger_fee_on_a_bound_create() {
         .with_initial_balance(payer(), 10 * amount)
         .deploy_to(&pic);
     ledger.allow_in(&escrow, admin());
-    register_default_panel(&escrow, admin());
     let fees: FeesView = escrow
         .query(payer(), "get_fees", ())
         .expect("get_fees call");

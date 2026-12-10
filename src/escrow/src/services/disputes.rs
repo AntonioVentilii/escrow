@@ -28,7 +28,7 @@ use crate::{
         deal::{Deal, DealFees, DealId, DealStatus, Signature},
         dispute::{
             Dispute, DisputeConfig, DisputeId, DisputeOutcome, DisputePhase, Evidence, PanelMember,
-            Vote, MIN_PANEL_SIZE,
+            Vote,
         },
         ledger_types::Account,
     },
@@ -141,22 +141,10 @@ async fn refund_unused_reserve(
 ///   (otherwise newcomers could never bootstrap their score).
 #[must_use]
 pub fn eligible_arbitrators(deal: &Deal, cfg: &DisputeConfig) -> Vec<(Principal, u32)> {
-    eligible_arbitrators_for(deal.payer, deal.recipient, cfg)
-}
-
-/// [`eligible_arbitrators`] for the parties of a deal not created yet:
-/// `create_deal` checks the pool can fill the panel before it takes
-/// any deposit.
-#[must_use]
-pub fn eligible_arbitrators_for(
-    payer: Option<Principal>,
-    recipient: Option<Principal>,
-    cfg: &DisputeConfig,
-) -> Vec<(Principal, u32)> {
     with_arbitrators(|map| {
         map.values()
             .filter(|a| matches!(a.status, ArbitratorStatus::Active))
-            .filter(|a| Some(a.principal) != payer && Some(a.principal) != recipient)
+            .filter(|a| Some(a.principal) != deal.payer && Some(a.principal) != deal.recipient)
             .filter(|a| match cfg.min_arbitrator_score {
                 Some(min) => a.score.is_some_and(|s| s >= min),
                 None => true,
@@ -182,8 +170,8 @@ pub fn eligible_arbitrators_for(
 /// fine for v1 (we always pass 32 `raw_rand` bytes for `panel_size = 3`).
 ///
 /// Returns fewer than `panel_size` principals only when the eligible
-/// pool is smaller than `panel_size`. Callers (e.g. `open_dispute`)
-/// size the panel to the pool with [`panel_size_for_pool`] *before*
+/// pool is smaller than `panel_size` — callers (e.g. `open_dispute`)
+/// gate this case via `EscrowError::InsufficientArbitrators` *before*
 /// calling the selector.
 #[must_use]
 pub fn select_panel(
@@ -221,42 +209,6 @@ pub fn select_panel(
     selected
 }
 
-/// The panel to draw for a dispute that asks for `wanted` arbitrators
-/// when `available` are eligible.
-///
-/// A full pool gives `wanted`. When the pool is short and
-/// `allow_smaller` is set (a dispute opened at expiry, which has no
-/// other way out), the panel shrinks to the largest odd size the pool
-/// fills, down to [`MIN_PANEL_SIZE`]. Below that, or when a party opens
-/// the dispute before expiry, it is `InsufficientArbitrators` and the
-/// deal stays `Funded`: the expiry sweep retries it on every round
-/// until enough arbitrators are registered.
-pub fn panel_size_for_pool(
-    wanted: u32,
-    available: u32,
-    allow_smaller: bool,
-) -> Result<u32, EscrowError> {
-    if available >= wanted {
-        return Ok(wanted);
-    }
-    let largest_odd = if available.is_multiple_of(2) {
-        available.saturating_sub(1)
-    } else {
-        available
-    };
-    if allow_smaller && largest_odd >= MIN_PANEL_SIZE {
-        return Ok(largest_odd);
-    }
-    Err(EscrowError::InsufficientArbitrators {
-        need: if allow_smaller {
-            MIN_PANEL_SIZE
-        } else {
-            wanted
-        },
-        have: available,
-    })
-}
-
 fn next_u64(bytes: &[u8], cursor: usize) -> u64 {
     if bytes.is_empty() {
         return 0;
@@ -292,17 +244,14 @@ pub async fn open(
 }
 
 /// System-only entry point for the expiry sweep's auto-dispute
-/// path. Differs from [`open`] in two ways, both because an expired
-/// deal has no other way out:
-///
-/// - it bypasses the `Expired` rejection: the sweep is the canonical post-expiry dispatcher and
-///   opens a dispute when the deal's expiry policy leaves a `Mixed` tally (one effective `Yes`, one
-///   effective `No`);
-/// - when fewer arbitrators are eligible than the deal's panel asks for, it draws the largest odd
-///   panel the pool fills, down to [`MIN_PANEL_SIZE`] (see [`panel_size_for_pool`]).
-///
-/// `caller` should be the party whose effective signature is `No`, so
-/// the dispute audit trail records who triggered arbitration.
+/// path. Identical to [`open`] except it bypasses the `Expired`
+/// rejection — the sweep is the canonical post-expiry dispatcher
+/// and may legally open a dispute when the auto-YES tally rule
+/// produces a `Mixed` outcome on an expired deal (one party
+/// explicitly signed `No`, the other was upgraded from `Empty` to
+/// `Yes` by the auto-YES rule). `caller` should be the dissenting
+/// party (the `No`-signer) so the dispute audit trail records who
+/// triggered arbitration.
 pub(crate) async fn open_post_expiry(
     caller: Principal,
     deal_id: DealId,
@@ -339,10 +288,7 @@ async fn open_inner(
     // time via `CreateDealArgs.panel_size`) takes precedence over
     // the canister-wide default. This keeps the dispute terms a
     // contract from create time — admin can't retroactively grow
-    // or shrink panels for existing deals via `update_config`. The
-    // one exception: a dispute opened at expiry draws a smaller panel
-    // when arbitrators left after the deal was created (see
-    // `panel_size_for_pool`).
+    // or shrink panels for existing deals via `update_config`.
     //
     // Arbitration fee: read from the deal's fees snapshot via the
     // shared helper so the headroom check here and the persisted
@@ -351,10 +297,12 @@ async fn open_inner(
     // `arbitration_min_fee` does NOT change the economics of this
     // dispute.
     let fee = arbitration_fee_from_snapshot(&deal.fees);
-    let wanted = deal.panel_size.unwrap_or(cfg.panel_size);
     let eligible_preview = eligible_arbitrators(&deal, &cfg);
+    let needed = deal.panel_size.unwrap_or(cfg.panel_size);
     let have = u32::try_from(eligible_preview.len()).unwrap_or(u32::MAX);
-    panel_size_for_pool(wanted, have, allow_expired)?;
+    if have < needed {
+        return Err(EscrowError::InsufficientArbitrators { need: needed, have });
+    }
 
     // Acquire the per-deal lock BEFORE any async work. Querying
     // `ledger::fee` is async; if it ran before the lock another
@@ -363,7 +311,7 @@ async fn open_inner(
     // snapshot to `Disputed`. Locking first serialises the entire
     // open-dispute flow against other deal mutations.
     let _lock = lock_deal(deal_id)?;
-    open_with_lock(deal_id, caller, now_ns, cfg, fee, wanted, allow_expired).await
+    open_with_lock(deal_id, caller, now_ns, cfg, fee, needed, allow_expired).await
 }
 
 async fn open_with_lock(
@@ -372,7 +320,7 @@ async fn open_with_lock(
     now_ns: u64,
     cfg: DisputeConfig,
     fee: u128,
-    wanted: u32,
+    needed: u32,
     allow_expired: bool,
 ) -> Result<DisputeView, EscrowError> {
     // Re-read deal under the lock so any state change since the
@@ -392,7 +340,9 @@ async fn open_with_lock(
     // the preview check and now.
     let eligible = eligible_arbitrators(&deal, &cfg);
     let have = u32::try_from(eligible.len()).unwrap_or(u32::MAX);
-    let needed = panel_size_for_pool(wanted, have, allow_expired)?;
+    if have < needed {
+        return Err(EscrowError::InsufficientArbitrators { need: needed, have });
+    }
 
     // Fee headroom: the deal must cover the arbitration fee, one
     // ICRC-1 fee per arbitrator transfer (worst case = full panel
@@ -400,9 +350,9 @@ async fn open_with_lock(
     // transfer. If the amount can't cover all of that with at least
     // 1 unit left for the prevailing party, finalize would later
     // subtract it down to zero. Reject up front. `needed` here is
-    // the panel actually drawn: the deal's locked-in panel_size (or
-    // the canister default), or the smaller panel an expired deal
-    // falls back to.
+    // the deal's locked-in panel_size (or canister default fallback)
+    // — using `cfg.panel_size` would over-/under-shoot the headroom
+    // for deals with a per-deal override.
     let token_ledger = deal.asset.as_icrc()?;
     let ledger_fee = ledger::fee(token_ledger).await?;
     let total_required = fee
@@ -480,6 +430,7 @@ async fn open_locked(
     with_deal(deal.id, |d| {
         d.status = DealStatus::Disputed;
         d.dispute = Some(dispute.id);
+        d.awaiting_arbitrators_since_ns = None;
         d.updated_at_ns = Some(now_ns);
         d.updated_by = Some(caller);
         // Opening a dispute is conceptually a "No" vote: the
@@ -1490,8 +1441,7 @@ mod tests {
 
     use super::{
         arbitration_fee_from_snapshot, compute_arbitration_fee, eligible_arbitrators, get,
-        get_public, list_for_caller, load_dispute_config, panel_size_for_pool, select_panel,
-        split_unused_reserve,
+        get_public, list_for_caller, load_dispute_config, select_panel, split_unused_reserve,
     };
     use crate::{
         api::{deals::errors::EscrowError, disputes::params::ListMyDisputesArgs},
@@ -1503,7 +1453,7 @@ mod tests {
             arbitrator::{ArbitratorProfile, ArbitratorStatus},
             asset::Asset,
             deal::{Consent, Deal, DealFees, DealStatus, ExpiryPolicy, Signature, TokenSnapshot},
-            dispute::{Dispute, DisputeConfig, DisputePhase, PanelMember, MIN_PANEL_SIZE},
+            dispute::{Dispute, DisputeConfig, DisputePhase, PanelMember},
         },
     };
 
@@ -1557,6 +1507,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),
         })
     }
@@ -1702,44 +1653,6 @@ mod tests {
             &[7, 13, 21, 42, 99, 100, 250, 1, 2, 3, 4, 5, 6, 7, 8, 9],
         );
         assert_eq!(panel.len(), 3);
-    }
-
-    // --- panel_size_for_pool (pure) ---
-
-    #[test]
-    fn a_full_pool_gives_the_panel_the_deal_asks_for() {
-        assert_eq!(panel_size_for_pool(5, 5, false).ok(), Some(5));
-        assert_eq!(panel_size_for_pool(5, 9, true).ok(), Some(5));
-    }
-
-    #[test]
-    fn at_expiry_a_short_pool_gives_the_largest_odd_panel_it_fills() {
-        assert_eq!(panel_size_for_pool(7, 6, true).ok(), Some(5));
-        assert_eq!(panel_size_for_pool(7, 5, true).ok(), Some(5));
-        assert_eq!(panel_size_for_pool(7, 4, true).ok(), Some(3));
-        assert_eq!(panel_size_for_pool(5, 3, true).ok(), Some(3));
-    }
-
-    #[test]
-    fn at_expiry_fewer_than_three_arbitrators_open_nothing() {
-        for available in 0..MIN_PANEL_SIZE {
-            match panel_size_for_pool(5, available, true) {
-                Err(EscrowError::InsufficientArbitrators { need, have }) => {
-                    assert_eq!((need, have), (MIN_PANEL_SIZE, available));
-                }
-                other => panic!("pool of {available}: {other:?}"),
-            }
-        }
-    }
-
-    #[test]
-    fn before_expiry_a_short_pool_never_shrinks_the_panel() {
-        match panel_size_for_pool(7, 6, false) {
-            Err(EscrowError::InsufficientArbitrators { need, have }) => {
-                assert_eq!((need, have), (7, 6));
-            }
-            other => panic!("{other:?}"),
-        }
     }
 
     #[test]

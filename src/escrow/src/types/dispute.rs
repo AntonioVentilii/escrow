@@ -150,13 +150,6 @@ pub struct Dispute {
 /// possible submitters (the panel plus the two parties) stays bounded.
 pub const PANEL_SIZE_CEILING: u32 = 11;
 
-/// Smallest panel that can decide a dispute: the smallest odd jury
-/// with a majority that is not a single arbitrator. It bounds the
-/// panel sizes the controller may configure, and it is the floor a
-/// dispute opened at expiry may shrink to when fewer arbitrators are
-/// available than the deal's panel asks for.
-pub const MIN_PANEL_SIZE: u32 = 3;
-
 /// Admin-tunable dispute configuration. Lives nested in [`crate::types::state::Config`].
 ///
 /// All windows are nanoseconds (canister convention); fee bps follows the

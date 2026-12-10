@@ -45,7 +45,6 @@ use escrow::{
 use pocket_ic::{common::rest::RawMessageId, PocketIc, PocketIcBuilder};
 
 use crate::utils::{
-    arbitrators::register_default_panel,
     icrc_ledger::{IcrcLedger, IcrcLedgerBuilder},
     pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
 };
@@ -84,7 +83,6 @@ fn setup() -> (Arc<PocketIc>, PicCanister, IcrcLedger) {
         .with_initial_balance(recipient(), 1_000_000_000_000)
         .deploy_to(&pic);
     ledger.allow_in(&escrow, admin());
-    register_default_panel(&escrow, admin());
     (pic, escrow, ledger)
 }
 
@@ -419,7 +417,6 @@ fn setup_with_ledger_on_another_subnet() -> (Arc<PocketIc>, PicCanister, IcrcLed
         .on_subnet(ledger_subnet)
         .deploy_to(&pic);
     ledger.allow_in(&escrow, admin());
-    register_default_panel(&escrow, admin());
     (pic, escrow, ledger)
 }
 
@@ -926,19 +923,28 @@ fn sign_mixed_auto_opens_dispute() {
     let after_recipient = sign(&escrow, recipient(), deal.id, &Signature::Yes);
     assert_eq!(after_recipient.status, DealStatus::Funded);
 
-    // Payer signs No: a Mixed tally opens a dispute on the spot, with
-    // the panel the setup registered.
+    // Payer signs No → Mixed tally → auto-open dispute. The deal
+    // would land in `Disputed` if the eligible-arbitrator pool is
+    // non-empty; with no arbitrators registered in this test
+    // setup, the auto-open returns `InsufficientArbitrators` and
+    // the deal stays `Funded` with both signatures recorded —
+    // the caller can retry by signing again or registering
+    // arbitrators and calling `open_dispute` explicitly.
     let result: SignDealResult = escrow
         .update(payer(), "sign_no", (FundDealArgs { deal_id: deal.id },))
         .expect("sign_no call");
     match result {
-        SignDealResult::Ok(view) => {
+        SignDealResult::Err(EscrowError::InsufficientArbitrators { need, have }) => {
+            assert!(have < need, "want < need, got need={need} have={have}");
+            // Signature was still recorded under Phase 1 of sign().
+            let view = use_get_deal(&escrow, payer(), deal.id);
             assert_eq!(view.payer_signature, Signature::No);
             assert_eq!(view.recipient_signature, Signature::Yes);
-            assert_eq!(view.status, DealStatus::Disputed);
-            assert!(view.dispute.is_some(), "{view:?}");
+            assert_eq!(view.status, DealStatus::Funded);
         }
-        SignDealResult::Err(e) => panic!("sign_no: {e:?}"),
+        other => panic!(
+            "expected InsufficientArbitrators (no arbitrators registered in this test); got {other:?}"
+        ),
     }
 }
 
