@@ -33,6 +33,25 @@ Two distinct mechanisms gate funds across the lifecycle:
 - `accept_deal` for bound deals routes through `sign_yes` for the recipient: calling it records the recipient's `Yes` and only settles when the payer also signs `Yes`, or at expiry if the deal's `expiry_policy` counts the payer's silence as `Yes` (the default, `ReleaseToRecipient`).
 - Tips have no signatures: they're claimed unilaterally with `accept_deal` + `claim_code`.
 
+### What is public
+
+The ICRC-7 queries take any caller, the anonymous principal included. They expose:
+
+- `icrc7_token_metadata`: only what a wallet needs to show the token. The keys are `icrc7:name` (`"Escrow Deal #<id>"`), `escrow:status`, `escrow:asset_kind`, `escrow:asset`, `escrow:token_symbol` and, for ICRC deals, `escrow:token_ledger`. Nothing else.
+- `icrc7_tokens`, `icrc7_total_supply`: every deal id.
+- `icrc7_owner_of`, `icrc7_tokens_of`, `icrc7_balance_of`: the token owner, which is a party of the deal (the payer, or the recipient once the deal is `Settled` / `ArbitratedSettled`). ICRC-7 needs an owner per token, so this stays public.
+
+Parties, amount, title, note, claim code, fees, signatures, consents and timestamps are not in the ICRC-7 metadata. The full deal is served by `get_deal` and `list_my_deals`, which answer only the deal's creator, payer and recipient (and `get_deal` also the arbitrators on the panel of its dispute).
+
+`get_claimable_deal` (amount, asset, token, status, expiry, title and note, for the share-link preview) answers the deal's creator and parties, and anyone else only with the deal's claim code, which the share link carries. No payer, recipient or claim code in it.
+
+Other queries that any signed-in (non-anonymous) principal may call:
+
+- `get_public_dispute`: phase, deadlines, panel size, evidence count, and the tally and outcome once resolved. No principals, no evidence.
+- `get_reliability`, `get_arbitrator`, `list_arbitrators`, `get_fees`, `list_allowed_ledgers` (the last two also for the anonymous principal).
+
+The ledger is public too: each deal's escrow subaccount is derived from the deal id alone (`subaccounts.rs`), so the deposits into it and the payouts out of it, with their accounts and amounts, can be read from the ledger by anyone.
+
 ### Node provider visibility
 
 > **Important:** On the Internet Computer, node providers have access to the raw state of canisters running on their subnet. This means that any unencrypted data stored in a canister — including claim codes, deal amounts, and participant principals — is technically readable by node operators.
@@ -94,20 +113,20 @@ Two distinct mechanisms gate funds across the lifecycle:
 
 ### Escrow query methods
 
-| Method                           | Description                                                                                                                                        |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_deal(deal_id)`              | Full deal view including claim code. Caller must be payer or recipient.                                                                            |
-| `list_my_deals(ListMyDealsArgs)` | Paginated deals where caller is payer or recipient.                                                                                                |
-| `get_claimable_deal(deal_id)`    | Reduced public view for claim/share-link pages. No claim code, no payer. Any authenticated caller may query.                                       |
-| `get_escrow_account(deal_id)`    | Returns the escrow `Account` (canister principal + deal subaccount). Caller must be payer or recipient.                                            |
-| `get_fees()`                     | The fee schedule: escrow and creation fee as multiples of the deal ledger's `icrc1_fee`, arbitration bps and minimum, withdraw percentage. Public. |
-| `list_allowed_ledgers()`         | The ICRC ledgers `create_deal` accepts, as canister ids; symbol, decimals and fee are read from each ledger. Public.                               |
+| Method                                     | Description                                                                                                                                                                                             |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_deal(deal_id)`                        | Full deal view including claim code. Caller must be payer or recipient.                                                                                                                                 |
+| `list_my_deals(ListMyDealsArgs)`           | Paginated deals where caller is payer or recipient.                                                                                                                                                     |
+| `get_claimable_deal(deal_id, claim_code?)` | Reduced view for claim/share-link pages. No claim code, no payer. The deal's creator and parties may read it; anyone else must pass the claim code (`MissingClaimCode` / `InvalidClaimCode` otherwise). |
+| `get_escrow_account(deal_id)`              | Returns the escrow `Account` (canister principal + deal subaccount). Caller must be payer or recipient.                                                                                                 |
+| `get_fees()`                               | The fee schedule: escrow and creation fee as multiples of the deal ledger's `icrc1_fee`, arbitration bps and minimum, withdraw percentage. Public.                                                      |
+| `list_allowed_ledgers()`                   | The ICRC ledgers `create_deal` accepts, as canister ids; symbol, decimals and fee are read from each ledger. Public.                                                                                    |
 
 > **Note:** All escrow endpoints reject anonymous callers (`caller_is_not_anonymous` guard), except the two public fee queries.
 
 ### ICRC-7 NFT queries (open, no auth required)
 
-Every deal is a non-fungible token. Ownership follows deal lifecycle: the payer owns the token until `Settled`, at which point the recipient becomes the owner.
+Every deal is a non-fungible token. Ownership follows deal lifecycle: the payer owns the token until `Settled`, at which point the recipient becomes the owner. Token metadata carries no parties, amount, title or note: see [What is public](#what-is-public).
 
 | Method                                 | Description                                                   |
 | -------------------------------------- | ------------------------------------------------------------- |
@@ -118,7 +137,7 @@ Every deal is a non-fungible token. Ownership follows deal lifecycle: the payer 
 | `icrc7_total_supply()`                 | Total number of deal NFTs minted (one per deal).              |
 | `icrc7_supply_cap()`                   | Maximum supply cap (`None` = unlimited).                      |
 | `icrc7_collection_metadata()`          | Collection-level ICRC-16 metadata map.                        |
-| `icrc7_token_metadata(token_ids)`      | Per-token metadata (deal details as ICRC-16 key-value pairs). |
+| `icrc7_token_metadata(token_ids)`      | Per-token public metadata: name, status, asset, token symbol. |
 | `icrc7_owner_of(token_ids)`            | Owner account for each token ID.                              |
 | `icrc7_balance_of(accounts)`           | Number of deal NFTs owned by each account.                    |
 | `icrc7_tokens(prev, take)`             | Paginated token IDs in ascending order.                       |
@@ -389,6 +408,7 @@ Dispute resolution is fully implemented:
 - `compute_reliability_for` and `count_active_deals_for` treat the new arbitrated terminals symmetrically with their unilateral counterparts.
 - All knobs (`panel_size`, `min_panel_size`, `max_panel_size`, `evidence_window_ns`, `voting_window_ns`, `arbitration_fee_bps`, `arbitration_min_fee`, `withdraw_fee_pct`, `min_arbitrator_score`) live on `Config::dispute_config: DisputeConfig` and are admin-tunable via `update_config`. `max_panel_size` cannot exceed `PANEL_SIZE_CEILING` (in `types/dispute.rs`), which keeps the evidence of a dispute bounded.
 - **Per-deal panel-size override:** the deal creator can pin `CreateDealArgs.panel_size: Option<u32>` to lock a specific panel size into the deal terms, bounded by `[DisputeConfig.min_panel_size, DisputeConfig.max_panel_size]`. `None` falls back to the canister default at `open_dispute` time. The locked value persists across subsequent `update_config` changes — admin can't retroactively grow or shrink panels for existing deals. Out-of-range or even values return `EscrowError::PanelSizeOutOfRange { min, max, got }` carrying the offending value alongside the active range.
+- **Waiting for arbitrators:** when the expiry sweep cannot open a dispute because too few arbitrators can fill the deal's panel, the deal stays `Funded`, `Deal.awaiting_arbitrators_since_ns` records the first attempt, and the sweep retries on every round with the deal's panel size (its locked `panel_size`, or the canister default at that attempt when it has none) until enough arbitrators are registered. The panel is never shrunk below that.
 
 ### Multi-asset / multi-ledger
 
@@ -417,7 +437,7 @@ Direct `icrc7_transfer` calls are rejected — ownership transitions are managed
 | `create_deal`                                                      | `icrc7_mint` — mint a new NFT with deal metadata             |
 | `accept_deal` (tip) / `sign_yes` (bound deal both-yes tally)       | `icrc7_transfer` — transfer the NFT from payer to recipient  |
 | Terminal states (`Settled`, `Refunded`, `Aborted`, `Cancelled`, …) | `icrc7_burn` or metadata update marking the token as settled |
-| Deal details (amount, status, expiry, payer, recipient, sigs)      | Token metadata fields (ICRC-16 value map)                    |
+| Public deal details (name, status, asset, token symbol)            | Token metadata fields (ICRC-16 value map)                    |
 | Deal history / audit trail                                         | ICRC-3 transaction log (built into compliant ledgers)        |
 
 **Next steps:** extracting the deal ledger into a dedicated canister and adding ICRC-3 transaction logging. See Phase 2 and Phase 3 in the [scaling roadmap](#scaling-roadmap).

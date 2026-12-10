@@ -430,6 +430,7 @@ async fn open_locked(
     with_deal(deal.id, |d| {
         d.status = DealStatus::Disputed;
         d.dispute = Some(dispute.id);
+        d.awaiting_arbitrators_since_ns = None;
         d.updated_at_ns = Some(now_ns);
         d.updated_by = Some(caller);
         // Opening a dispute is conceptually a "No" vote: the
@@ -1506,6 +1507,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),
         })
     }

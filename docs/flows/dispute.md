@@ -103,19 +103,20 @@ stateDiagram-v2
 
 ## Endpoints
 
-| Step                  | Endpoint                                                                                                                                               |
+| Step | Endpoint |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------ |
-| Open (manual)         | `open_dispute(deal_id)` — caller-as-`No` recorded                                                                                                      |
-| Submit evidence       | `submit_evidence({ note?, artefact_url?, artefact_sha256? })` (party or panel member, up to `MAX_EVIDENCE_PER_SUBMITTER` each, else `TooMuchEvidence`) |
-| Vote (panel only)     | `cast_vote({ vote })` during the voting window; latest-wins                                                                                            |
-| Force-finalize        | `finalize_dispute(dispute_id)` — anyone after `voting_deadline_ns`; sweep auto-runs                                                                    |
+| Open (manual) | `open_dispute(deal_id)` — caller-as-`No` recorded |
+| Submit evidence | `submit_evidence({ note?, artefact_url?, artefact_sha256? })` (party or panel member, up to `MAX_EVIDENCE_PER_SUBMITTER` each, else `TooMuchEvidence`) |
+| Vote (panel only) | `cast_vote({ vote })` during the voting window; latest-wins |
+| Force-finalize | `finalize_dispute(dispute_id)` — anyone after `voting_deadline_ns`; sweep auto-runs |
 | Out-of-band agreement | `withdraw_dispute({ proposal: Some(vote)                                                                                                               | None })` — Evidence phase only |
-| Public read           | `get_public_dispute(dispute_id)` — no party / panel principals, no evidence URLs                                                                       |
+| Public read | `get_public_dispute(dispute_id)` — no party / panel principals, no evidence URLs |
 
 ## Notes
 
 - **Tip flows can't be disputed** — no bound counterparty. Returns `DisputeRequiresBoundRecipient`.
 - **Per-deal panel size** can be locked at `create_deal` time via `panel_size: Some(n)`, bounded by `[DisputeConfig.min_panel_size, DisputeConfig.max_panel_size]`. The locked value survives subsequent `update_config` changes.
+- **Waiting for arbitrators**: when a deal reaches expiry with a mixed tally and too few eligible arbitrators (active, the two parties excluded) to fill its panel, the deal stays `Funded` with its funds and `awaiting_arbitrators_since_ns` records the first attempt. The expiry sweep tries again on every round with the deal's panel size (its locked `panel_size`, or the canister default at that attempt when it has none), and opens the dispute as soon as enough arbitrators are registered, which clears the field. A party opening a dispute before expiry gets `InsufficientArbitrators` and can retry.
 - **Arbitrators must vote**: a round without a majority (too few votes, or a tie) decides nothing and moves no funds. Each arbitrator who did not vote or abstained is replaced by one drawn at random from the eligible pool, leaving out everyone who has already sat on this panel; the votes cast stay, and the panel votes again for one more voting window. The replaced arbitrators are listed in `replaced_arbitrators`. When nobody is left to draw, the silent ones keep their seat for the new round; the dispute stays open until a majority decides it.
 - **Reliability scoring**: arbitrators in the majority on a CC/IC outcome get `+1 disputes_voted` and `+1 disputes_with_majority`. Replaced arbitrators and `Withdrawn` outcomes only bump `disputes_assigned`.
 - **Auto-finalize timer** runs every 5 minutes; per-dispute errors are swallowed so a single ledger blip doesn't block the whole sweep.

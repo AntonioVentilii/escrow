@@ -132,6 +132,15 @@ pub fn is_default_subaccount(sub: &Option<Vec<u8>>) -> bool {
 // ---------------------------------------------------------------------------
 
 /// Builds the ICRC-7 metadata map for a single deal token.
+///
+/// The ICRC-7 queries are open to any caller, anonymous included, so the
+/// map carries only what a wallet needs to show the token: its name (with
+/// the deal id), the deal status and the settlement asset. The full deal
+/// (parties, amount, title, note, timestamps, escrow subaccount) is
+/// served by `get_deal` / `list_my_deals` to its creator and parties, and
+/// by `get_deal` to its dispute panel. The share-link preview
+/// `get_claimable_deal` also shows amount, title and note, to those same
+/// callers or to anyone holding the deal's claim code.
 #[must_use]
 pub fn deal_to_metadata(deal: &Deal) -> Vec<(String, Value)> {
     let mut meta = vec![
@@ -144,10 +153,6 @@ pub fn deal_to_metadata(deal: &Deal) -> Vec<(String, Value)> {
             Value::Text(format!("{:?}", deal.status)),
         ),
         (
-            "escrow:amount".to_owned(),
-            Value::Nat(Nat::from(deal.amount)),
-        ),
-        (
             "escrow:asset_kind".to_owned(),
             Value::Text(deal.asset.kind().to_owned()),
         ),
@@ -156,24 +161,8 @@ pub fn deal_to_metadata(deal: &Deal) -> Vec<(String, Value)> {
             Value::Text(deal.asset.to_string()),
         ),
         (
-            "escrow:expires_at_ns".to_owned(),
-            Value::Nat(Nat::from(deal.expires_at_ns)),
-        ),
-        (
-            "escrow:created_at_ns".to_owned(),
-            Value::Nat(Nat::from(deal.created_at_ns)),
-        ),
-        (
-            "escrow:escrow_subaccount".to_owned(),
-            Value::Blob(deal.escrow_subaccount.clone()),
-        ),
-        (
-            "escrow:payer_consent".to_owned(),
-            Value::Text(format!("{:?}", deal.payer_consent)),
-        ),
-        (
-            "escrow:recipient_consent".to_owned(),
-            Value::Text(format!("{:?}", deal.recipient_consent)),
+            "escrow:token_symbol".to_owned(),
+            Value::Text(deal.token.symbol.clone()),
         ),
     ];
 
@@ -196,47 +185,6 @@ pub fn deal_to_metadata(deal: &Deal) -> Vec<(String, Value)> {
             "escrow:token_ledger".to_owned(),
             Value::Text(ledger.to_text()),
         ));
-    }
-
-    if let Some(payer) = deal.payer {
-        meta.push(("escrow:payer".to_owned(), Value::Text(payer.to_text())));
-    }
-
-    if let Some(recipient) = deal.recipient {
-        meta.push((
-            "escrow:recipient".to_owned(),
-            Value::Text(recipient.to_text()),
-        ));
-    }
-
-    if let Some(funded) = deal.funded_at_ns {
-        meta.push((
-            "escrow:funded_at_ns".to_owned(),
-            Value::Nat(Nat::from(funded)),
-        ));
-    }
-
-    if let Some(settled) = deal.settled_at_ns {
-        meta.push((
-            "escrow:settled_at_ns".to_owned(),
-            Value::Nat(Nat::from(settled)),
-        ));
-    }
-
-    if let Some(refunded) = deal.refunded_at_ns {
-        meta.push((
-            "escrow:refunded_at_ns".to_owned(),
-            Value::Nat(Nat::from(refunded)),
-        ));
-    }
-
-    if let Some(ref metadata) = deal.metadata {
-        if let Some(ref title) = metadata.title {
-            meta.push(("escrow:title".to_owned(), Value::Text(title.clone())));
-        }
-        if let Some(ref note) = metadata.note {
-            meta.push(("escrow:note".to_owned(), Value::Text(note.clone())));
-        }
     }
 
     meta
@@ -321,6 +269,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),
         }
     }
@@ -487,59 +436,63 @@ mod tests {
 
     // --- deal_to_metadata ---
 
-    #[test]
-    fn metadata_contains_required_fields() {
-        let deal = make_deal(DealStatus::Funded, Some(test_principal(1)), None);
-        let meta = deal_to_metadata(&deal);
-        let keys: Vec<&str> = meta.iter().map(|(k, _)| k.as_str()).collect();
-        assert!(keys.contains(&"icrc7:name"));
-        assert!(keys.contains(&"escrow:status"));
-        assert!(keys.contains(&"escrow:payer"));
-        assert!(keys.contains(&"escrow:amount"));
-        assert!(keys.contains(&"escrow:asset_kind"));
-        assert!(keys.contains(&"escrow:asset"));
-        assert!(
-            keys.contains(&"escrow:token_ledger"),
-            "ICRC deals retain the legacy escrow:token_ledger key for indexer back-compat",
+    fn fully_populated_deal() -> Deal {
+        let mut deal = make_deal(
+            DealStatus::Settled,
+            Some(test_principal(1)),
+            Some(test_principal(2)),
         );
-        assert!(keys.contains(&"escrow:expires_at_ns"));
-        assert!(keys.contains(&"escrow:created_at_ns"));
-        assert!(keys.contains(&"escrow:escrow_subaccount"));
-        assert!(keys.contains(&"escrow:payer_consent"));
-        assert!(keys.contains(&"escrow:recipient_consent"));
-    }
-
-    #[test]
-    fn metadata_includes_optional_fields_when_present() {
-        let payer = test_principal(1);
-        let recip = test_principal(2);
-        let mut deal = make_deal(DealStatus::Settled, Some(payer), Some(recip));
+        deal.amount = 42_000;
+        deal.token.symbol = "ckUSDC".to_owned();
         deal.funded_at_ns = Some(150);
         deal.settled_at_ns = Some(180);
+        deal.refunded_at_ns = Some(190);
         deal.metadata = Some(DealMetadata {
             title: Some("Coffee tip".to_owned()),
             note: Some("Thanks!".to_owned()),
         });
-        let meta = deal_to_metadata(&deal);
-        let keys: Vec<&str> = meta.iter().map(|(k, _)| k.as_str()).collect();
-        assert!(keys.contains(&"escrow:recipient"));
-        assert!(keys.contains(&"escrow:funded_at_ns"));
-        assert!(keys.contains(&"escrow:settled_at_ns"));
-        assert!(keys.contains(&"escrow:title"));
-        assert!(keys.contains(&"escrow:note"));
+        deal
     }
 
     #[test]
-    fn metadata_omits_unset_optional_fields() {
-        let deal = make_deal(DealStatus::Created, Some(test_principal(1)), None);
-        let meta = deal_to_metadata(&deal);
+    fn metadata_has_exactly_the_public_keys() {
+        let meta = deal_to_metadata(&fully_populated_deal());
         let keys: Vec<&str> = meta.iter().map(|(k, _)| k.as_str()).collect();
-        assert!(!keys.contains(&"escrow:recipient"));
-        assert!(!keys.contains(&"escrow:funded_at_ns"));
-        assert!(!keys.contains(&"escrow:settled_at_ns"));
-        assert!(!keys.contains(&"escrow:refunded_at_ns"));
-        assert!(!keys.contains(&"escrow:title"));
-        assert!(!keys.contains(&"escrow:note"));
+        assert_eq!(
+            keys,
+            vec![
+                "icrc7:name",
+                "escrow:status",
+                "escrow:asset_kind",
+                "escrow:asset",
+                "escrow:token_symbol",
+                "escrow:token_ledger",
+            ],
+        );
+    }
+
+    #[test]
+    fn metadata_holds_no_party_amount_or_free_text() {
+        let deal = fully_populated_deal();
+        let meta = deal_to_metadata(&deal);
+        let private_texts = [
+            test_principal(1).to_text(),
+            test_principal(2).to_text(),
+            "Coffee tip".to_owned(),
+            "Thanks!".to_owned(),
+        ];
+        for (key, value) in &meta {
+            match value {
+                Value::Text(text) => assert!(
+                    !private_texts.iter().any(|p| text.contains(p.as_str())),
+                    "{key} leaks {text}",
+                ),
+                Value::Nat(n) => assert_ne!(n, &Nat::from(deal.amount), "{key} leaks the amount"),
+                Value::Int(_) | Value::Blob(_) | Value::Array(_) | Value::Map(_) => {
+                    panic!("{key} has an unexpected value type")
+                }
+            }
+        }
     }
 
     #[test]
@@ -551,15 +504,21 @@ mod tests {
     }
 
     #[test]
-    fn metadata_amount_as_nat() {
-        let mut deal = make_deal(DealStatus::Created, Some(test_principal(1)), None);
-        deal.amount = 42_000;
-        let meta = deal_to_metadata(&deal);
-        let amount_val = meta
-            .iter()
-            .find(|(k, _)| k == "escrow:amount")
-            .map(|(_, v)| v);
-        assert_eq!(amount_val, Some(&Value::Nat(Nat::from(42_000_u64))));
+    fn metadata_status_and_asset_values() {
+        let meta = deal_to_metadata(&fully_populated_deal());
+        let value_of = |key: &str| meta.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+        assert_eq!(
+            value_of("escrow:status"),
+            Some(Value::Text("Settled".to_owned()))
+        );
+        assert_eq!(
+            value_of("escrow:token_symbol"),
+            Some(Value::Text("ckUSDC".to_owned()))
+        );
+        assert_eq!(
+            value_of("escrow:token_ledger"),
+            Some(Value::Text(test_principal(99).to_text()))
+        );
     }
 
     // --- collection_metadata ---

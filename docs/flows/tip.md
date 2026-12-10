@@ -42,13 +42,13 @@ Tips skip `Created` entirely — the payer's deposit is the only obligation, and
 
 ## Endpoints
 
-| Step                   | Endpoint                                                  |
-| ---------------------- | --------------------------------------------------------- |
-| Create + fund (atomic) | `create_deal({ recipient: None, … })`                     |
-| Claim                  | `accept_deal(deal_id, claim_code)`                        |
-| Refund (manual)        | `reclaim_deal(deal_id)` (payer only, after expiry)        |
-| Refund (auto)          | `process_expired_deals(limit)` (or 5-min housekeeping)    |
-| Public preview for QR  | `get_claimable_deal(deal_id)` (no auth, hides claim code) |
+| Step                   | Endpoint                                                                                  |
+| ---------------------- | ----------------------------------------------------------------------------------------- |
+| Create + fund (atomic) | `create_deal({ recipient: None, … })`                                                     |
+| Claim                  | `accept_deal(deal_id, claim_code)`                                                        |
+| Refund (manual)        | `reclaim_deal(deal_id)` (payer only, after expiry)                                        |
+| Refund (auto)          | `process_expired_deals(limit)` (or 5-min housekeeping)                                    |
+| Preview for QR         | `get_claimable_deal(deal_id, claim_code)` (the code from the link; hides it in the reply) |
 
 ## Notes
 

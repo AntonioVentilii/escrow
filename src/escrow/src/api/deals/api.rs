@@ -206,14 +206,22 @@ pub fn list_my_deals(ListMyDealsArgs { offset, limit }: ListMyDealsArgs) -> Vec<
     services::deals::list_for_caller(msg_caller(), offset_usize, limit_usize)
 }
 
-/// Reduced public view for claim/share-link pages.
-/// Returns limited info (no payer, no claim code, no internal fields). Any
-/// authenticated caller may query this — authorization is intentionally open
-/// so a not-yet-bound recipient can preview the deal before accepting.
+/// Reduced view for claim/share-link pages: limited info (no payer, no
+/// claim code, no internal fields). The deal's creator and parties may
+/// read it; anyone else must pass the deal's claim code, which the share
+/// link carries, so a not-yet-bound recipient can preview the deal before
+/// accepting. Without it: `MissingClaimCode`; a wrong one:
+/// `InvalidClaimCode`. `claim_code` is a trailing `opt`, so callers that
+/// omit it still decode.
 #[query(guard = "caller_is_not_anonymous")]
 #[must_use]
-pub fn get_claimable_deal(deal_id: DealId) -> GetClaimableDealResult {
-    services::deals::get_claimable(deal_id).into()
+pub fn get_claimable_deal(deal_id: DealId, claim_code: Option<String>) -> GetClaimableDealResult {
+    let caller = msg_caller();
+    match claim_code {
+        Some(code) => services::deals::get_claimable(caller, deal_id, Some(&code)),
+        None => services::deals::get_claimable(caller, deal_id, None),
+    }
+    .into()
 }
 
 /// Returns the escrow `Account` (canister principal + deal subaccount) for a deal.
