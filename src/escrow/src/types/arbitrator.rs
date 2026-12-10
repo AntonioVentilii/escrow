@@ -39,13 +39,14 @@ pub enum ArbitratorStatus {
 /// | `Settled` / `Refunded` | non-abstain w/ majority | +1         | +1      | +1              |
 /// | `Settled` / `Refunded` | non-abstain vs majority | +1         | +1      | +0              |
 /// | `Settled` / `Refunded` | abstain                 | +1         | +0      | +0              |
-/// | `NoQuorum`             | any (incl. non-abstain) | +1         | +0      | +0              |
+/// | replaced (new round)   | silent or abstain       | +1         | +0      | +0              |
 /// | `Withdrawn`            | any                     | +1         | +0      | +0              |
 ///
-/// `NoQuorum` and `Withdrawn` deliberately don't update `voted` or
-/// `with_majority` — there's no on-canister verdict against which to
-/// score votes, and counting them would create a perverse incentive
-/// to abstain on hard-to-quorum disputes.
+/// A round that ends without a majority resolves nothing: the
+/// arbitrators who did not vote are replaced and the panel votes
+/// again, so `voted` and `with_majority` move only once a majority
+/// decides. `Withdrawn` doesn't update them either: there's no
+/// on-canister verdict against which to score votes.
 ///
 /// `score` is computed via [`ArbitratorProfile::compute_score`] and is
 /// `None` until `disputes_voted >= MIN_VOTES_FOR_SCORE`.
@@ -63,12 +64,12 @@ pub struct ArbitratorProfile {
     pub registered_by: Principal,
     /// Total disputes the arbitrator was selected for.
     pub disputes_assigned: u32,
-    /// Disputes the arbitrator submitted a non-abstain vote on, excluding
-    /// `NoQuorum` and `Withdrawn` outcomes.
+    /// Disputes the arbitrator submitted a non-abstain vote on and a
+    /// majority decided, excluding `Withdrawn` outcomes.
     pub disputes_voted: u32,
     /// Disputes where the arbitrator's non-abstain vote matched the
-    /// eventual majority. `NoQuorum` / `Withdrawn` outcomes never
-    /// increment this counter.
+    /// eventual majority. `Withdrawn` outcomes never increment this
+    /// counter.
     pub disputes_with_majority: u32,
     /// 0–100 reliability score, or `None` until enough scored votes
     /// accumulate (`disputes_voted >= MIN_VOTES_FOR_SCORE`).

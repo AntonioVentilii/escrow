@@ -174,7 +174,7 @@ All controller-only.
 | `Rejected`           | Counterparty refused the deal terms before funding. Terminal.                                                                                                                        |
 | `Disputed`           | A dispute is open on the deal. Funds remain in the escrow subaccount; expiry sweep skips it.                                                                                         |
 | `ArbitratedSettled`  | Dispute resolved with a `ConcludedCorrectly` outcome (panel majority CC, or out-of-band withdrawal agreement). Funds released to recipient. Terminal.                                |
-| `ArbitratedRefunded` | Dispute resolved with an `IncorrectlyConcluded` outcome or no-quorum fallback. Funds refunded to payer. Terminal.                                                                    |
+| `ArbitratedRefunded` | Dispute resolved with an `IncorrectlyConcluded` outcome (panel majority IC, or out-of-band withdrawal agreement). Funds refunded to payer. Terminal.                                 |
 
 `Aborted`, `Refunded`, and `ArbitratedRefunded` all return funds to
 the payer and share the same fee math, but the audit trail records
@@ -212,7 +212,7 @@ respectively.
                                                                 │
                                                                 ├─ majority CC ──▶ ArbitratedSettled
                                                                 ├─ majority IC ──▶ ArbitratedRefunded
-                                                                ├─ no quorum ────▶ ArbitratedRefunded
+                                                                ├─ no majority ──▶ Disputed (silent arbitrators replaced, new round)
                                                                 └─ withdrawn ────▶ ArbitratedSettled / ArbitratedRefunded
 
 EXPIRY (bound deal):     auto-YES rule applied → re-tally → Settled / Aborted / Disputed

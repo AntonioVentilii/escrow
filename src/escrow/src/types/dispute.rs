@@ -80,7 +80,6 @@ pub struct PanelMember {
 /// | ------------------------------------------------ | -------------------------- |
 /// | `Settled { … }`                                  | `ArbitratedSettled`        |
 /// | `Refunded { … }`                                 | `ArbitratedRefunded`       |
-/// | `NoQuorum { … }`                                 | `ArbitratedRefunded` (no-quorum fallback) |
 /// | `Withdrawn { agreed: ConcludedCorrectly }`       | `ArbitratedSettled`        |
 /// | `Withdrawn { agreed: IncorrectlyConcluded }`     | `ArbitratedRefunded`       |
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -89,8 +88,9 @@ pub enum DisputeOutcome {
     Settled { cc: u32, ic: u32, abstain: u32 },
     /// Majority IC — funds refunded to payer.
     Refunded { cc: u32, ic: u32, abstain: u32 },
-    /// Voting deadline reached without enough non-abstain votes.
-    /// Falls back to refunding the payer (status quo ante).
+    /// A voting round ended without a majority. Never the outcome of a
+    /// resolved dispute: the tally returns it to start a new round, in
+    /// which the arbitrators who did not vote are replaced.
     NoQuorum { cc: u32, ic: u32, abstain: u32 },
     /// Both parties agreed out-of-band on `agreed` via `withdraw_dispute`.
     /// Arbitrators receive the reduced `withdraw_fee_pct` slice of the fee.
@@ -111,10 +111,14 @@ pub struct Dispute {
     pub phase: DisputePhase,
     /// End of the Evidence window. Set once at `open_dispute` time.
     pub evidence_deadline_ns: u64,
-    /// End of the Voting window. Set once at `open_dispute` time.
+    /// End of the current voting round. Set at `open_dispute` time and
+    /// moved one voting window ahead each time a round ends without a
+    /// majority.
     pub voting_deadline_ns: u64,
-    /// Panel selected for this dispute. Committed once at `open_dispute`
-    /// time — no re-selection on tally.
+    /// Panel of this dispute, drawn at `open_dispute` time. When a
+    /// round ends without a majority, each arbitrator who did not vote
+    /// (or abstained) gives the seat to a newly drawn one; the votes
+    /// already cast stay.
     pub panel: Vec<PanelMember>,
     /// Evidence submissions in submission order.
     pub evidence: Vec<Evidence>,
@@ -134,6 +138,10 @@ pub struct Dispute {
     /// before the prevailing payout so a retried resolution never
     /// sends that share twice.
     pub unused_reserve_refund_tx: Option<u128>,
+    /// Arbitrators taken off the panel because they did not vote in a
+    /// round, in the order they were replaced. None of them is drawn
+    /// again for this dispute.
+    pub replaced_arbitrators: Vec<Principal>,
 }
 
 /// Largest `max_panel_size` the controller may configure. The evidence
@@ -327,6 +335,7 @@ mod tests {
             payer_withdraw_proposal: None,
             recipient_withdraw_proposal: None,
             unused_reserve_refund_tx: None,
+            replaced_arbitrators: vec![],
         };
         let bytes = Encode!(&dispute).expect("encode");
         let decoded: Dispute = Decode!(&bytes, Dispute).expect("decode");

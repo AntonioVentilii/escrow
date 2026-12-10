@@ -53,6 +53,7 @@ pub struct DisputeView {
     pub outcome: Option<DisputeOutcome>,
     pub payer_withdraw_proposal: Option<Vote>,
     pub recipient_withdraw_proposal: Option<Vote>,
+    pub replaced_arbitrators: Vec<Principal>,
 }
 
 impl From<&Dispute> for DisputeView {
@@ -71,6 +72,7 @@ impl From<&Dispute> for DisputeView {
             outcome: d.outcome.clone(),
             payer_withdraw_proposal: d.payer_withdraw_proposal.clone(),
             recipient_withdraw_proposal: d.recipient_withdraw_proposal.clone(),
+            replaced_arbitrators: d.replaced_arbitrators.clone(),
         }
     }
 }
@@ -183,6 +185,7 @@ mod tests {
             payer_withdraw_proposal: None,
             recipient_withdraw_proposal: None,
             unused_reserve_refund_tx: None,
+            replaced_arbitrators: vec![],
         }
     }
 

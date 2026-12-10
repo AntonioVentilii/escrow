@@ -332,15 +332,15 @@ The dispute-side state then advances inside `services/disputes.rs`
 without further `validate_can_*` entries (phase / deadline gates live
 in the service itself):
 
-| Service function             | Dispute phase before   | Dispute phase after | Deal status after          |
-| ---------------------------- | ---------------------- | ------------------- | -------------------------- |
-| `submit_evidence`            | `Evidence`             | `Evidence`          | `Disputed` (unchanged)     |
-| `cast_vote`                  | `Evidence` / `Voting`  | `Voting`            | `Disputed` (unchanged)     |
-| `finalize` (majority CC)     | `Voting` past deadline | `Resolved`          | `ArbitratedSettled`        |
-| `finalize` (majority IC)     | `Voting` past deadline | `Resolved`          | `ArbitratedRefunded`       |
-| `finalize` (no quorum / tie) | `Voting` past deadline | `Resolved`          | `ArbitratedRefunded` (Q9)  |
-| `withdraw` (matching CC)     | `Evidence`             | `Resolved`          | `ArbitratedSettled` (Q12)  |
-| `withdraw` (matching IC)     | `Evidence`             | `Resolved`          | `ArbitratedRefunded` (Q12) |
+| Service function         | Dispute phase before   | Dispute phase after  | Deal status after          |
+| ------------------------ | ---------------------- | -------------------- | -------------------------- |
+| `submit_evidence`        | `Evidence`             | `Evidence`           | `Disputed` (unchanged)     |
+| `cast_vote`              | `Evidence` / `Voting`  | `Voting`             | `Disputed` (unchanged)     |
+| `finalize` (majority CC) | `Voting` past deadline | `Resolved`           | `ArbitratedSettled`        |
+| `finalize` (majority IC) | `Voting` past deadline | `Resolved`           | `ArbitratedRefunded`       |
+| `finalize` (no majority) | `Voting` past deadline | `Voting` (new round) | `Disputed` (unchanged, Q9) |
+| `withdraw` (matching CC) | `Evidence`             | `Resolved`           | `ArbitratedSettled` (Q12)  |
+| `withdraw` (matching IC) | `Evidence`             | `Resolved`           | `ArbitratedRefunded` (Q12) |
 
 `submit_evidence` also caps each principal at `validation::MAX_EVIDENCE_PER_SUBMITTER`
 pieces per dispute (`validate_evidence_count`, `TooMuchEvidence`), so the dispute

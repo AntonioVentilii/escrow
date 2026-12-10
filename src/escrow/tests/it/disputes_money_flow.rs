@@ -28,7 +28,8 @@ use escrow::{
         disputes::{
             params::{CastVoteArgs, FinalizeDisputeArgs, SubmitEvidenceArgs, WithdrawDisputeArgs},
             results::{
-                CastVoteResult, FinalizeDisputeResult, SubmitEvidenceResult, WithdrawDisputeResult,
+                CastVoteResult, DisputeView, FinalizeDisputeResult, GetDisputeResult,
+                SubmitEvidenceResult, WithdrawDisputeResult,
             },
         },
     },
@@ -36,7 +37,7 @@ use escrow::{
         arbitrator::ArbitratorProfile,
         asset::Asset,
         deal::{DealStatus, ExpiryPolicy},
-        dispute::{DisputeId, Vote},
+        dispute::{DisputeId, DisputePhase, Vote},
         state::Config,
     },
     validation::MAX_EVIDENCE_PER_SUBMITTER,
@@ -76,6 +77,12 @@ fn arbitrators() -> [Principal; 3] {
     ]
 }
 
+/// Arbitrators registered on top of [`arbitrators`], so a new voting
+/// round has someone to draw.
+fn spare_arbitrators() -> [Principal; 2] {
+    [Principal::from_slice(&[23]), Principal::from_slice(&[24])]
+}
+
 struct Env {
     pic: Arc<PocketIc>,
     escrow: PicCanister,
@@ -93,23 +100,55 @@ impl Env {
             .with_initial_balance(recipient(), 1_000_000_000_000)
             .deploy_to(&pic);
         ledger.allow_in(&escrow, admin());
-        for arbitrator in arbitrators() {
-            let result: AdminRegisterArbitratorResult = escrow
-                .update(
-                    admin(),
-                    "admin_register_arbitrator",
-                    (AdminRegisterArbitratorArgs {
-                        principal: arbitrator,
-                    },),
-                )
-                .expect("admin_register_arbitrator call");
-            assert!(matches!(result, AdminRegisterArbitratorResult::Ok(_)));
-        }
-        Self {
+        let env = Self {
             pic,
             escrow,
             ledger,
+        };
+        for arbitrator in arbitrators() {
+            env.register_arbitrator(arbitrator);
         }
+        env
+    }
+
+    fn register_arbitrator(&self, principal: Principal) {
+        let result: AdminRegisterArbitratorResult = self
+            .escrow
+            .update(
+                admin(),
+                "admin_register_arbitrator",
+                (AdminRegisterArbitratorArgs { principal },),
+            )
+            .expect("admin_register_arbitrator call");
+        assert!(matches!(result, AdminRegisterArbitratorResult::Ok(_)));
+    }
+
+    fn dispute(&self, dispute_id: DisputeId) -> DisputeView {
+        let result: GetDisputeResult = self
+            .escrow
+            .query(payer(), "get_dispute", (dispute_id,))
+            .expect("get_dispute call");
+        match result {
+            GetDisputeResult::Ok(view) => *view,
+            GetDisputeResult::Err(e) => panic!("get_dispute: {e:?}"),
+        }
+    }
+
+    /// Moves past the current voting deadline and has the round closed,
+    /// by the housekeeping sweep or, if it has not got there, by
+    /// `finalize_dispute`.
+    fn close_round(&self, dispute_id: DisputeId) -> DisputeView {
+        let deadline_ns = self.dispute(dispute_id).voting_deadline_ns;
+        let now_ns = self.pic.get_time().as_nanos_since_unix_epoch();
+        self.pic.advance_time(Duration::from_nanos(
+            deadline_ns.saturating_sub(now_ns) + 60_000_000_000,
+        ));
+        self.settle_sweeps();
+        let swept = self.dispute(dispute_id);
+        if swept.phase != DisputePhase::Resolved && swept.voting_deadline_ns == deadline_ns {
+            self.finalize(dispute_id);
+        }
+        self.dispute(dispute_id)
     }
 
     /// Creates a 3a deal and has the recipient consent, leaving it `Funded`.
@@ -334,24 +373,111 @@ fn finalize_majority_pays_panel_from_reserves_and_winner_the_full_amount() {
 }
 
 #[test]
-fn finalize_without_quorum_returns_both_reserves() {
+fn a_round_without_a_majority_moves_no_funds_and_keeps_the_dispute_open() {
     let env = Env::new();
-    let lf = env.ledger.fee;
     let deal = env.funded_deal();
-    let reserve = deal.fees.dispute_reserve_per_party;
-
     let dispute_id = env.open_dispute(deal.id);
-    let recipient_before = env.balance(recipient());
-    let payer_before = env.balance(payer());
+    let held = env.subaccount_balance(&deal);
+    let first_deadline_ns = env.dispute(dispute_id).voting_deadline_ns;
 
     env.advance(PAST_EVIDENCE);
-    env.advance(PAST_VOTING);
-    env.finalize(dispute_id);
+    let round = env.close_round(dispute_id);
 
+    // Every registered arbitrator is already on the panel: nobody to
+    // draw, so the silent ones keep their seat for another round.
+    assert_eq!(env.deal(deal.id).status, DealStatus::Disputed);
+    assert_eq!(round.phase, DisputePhase::Voting);
+    assert!(round.voting_deadline_ns > first_deadline_ns);
+    assert!(round.replaced_arbitrators.is_empty());
+    assert_eq!(env.subaccount_balance(&deal), held);
+
+    // Closing again before the new deadline starts no further round.
+    let again: FinalizeDisputeResult = env
+        .escrow
+        .update(
+            payer(),
+            "finalize_dispute",
+            (FinalizeDisputeArgs { dispute_id },),
+        )
+        .expect("finalize_dispute call");
+    assert!(matches!(
+        again,
+        FinalizeDisputeResult::Err(EscrowError::InvalidDisputePhase { .. })
+    ));
+    assert_eq!(
+        env.dispute(dispute_id).voting_deadline_ns,
+        round.voting_deadline_ns
+    );
+
+    let [first, second, _] = arbitrators();
+    env.vote(first, dispute_id, Vote::IncorrectlyConcluded);
+    env.vote(second, dispute_id, Vote::IncorrectlyConcluded);
+    let resolved = env.close_round(dispute_id);
+
+    assert_eq!(resolved.phase, DisputePhase::Resolved);
     assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedRefunded);
-    assert_eq!(env.balance(payer()) - payer_before, AMOUNT + reserve - lf);
-    assert_eq!(env.balance(recipient()) - recipient_before, reserve - lf);
-    assert_eq!(env.subaccount_balance(&deal), 0);
+}
+
+#[test]
+fn a_new_round_replaces_the_silent_arbitrators_and_keeps_the_votes_cast() {
+    let env = Env::new();
+    for spare in spare_arbitrators() {
+        env.register_arbitrator(spare);
+    }
+    let lf = env.ledger.fee;
+    let deal = env.funded_deal();
+    let dispute_id = env.open_dispute(deal.id);
+    let drawn: Vec<Principal> = env
+        .dispute(dispute_id)
+        .panel
+        .iter()
+        .map(|m| m.principal)
+        .collect();
+    let [for_recipient, for_payer, silent] = [drawn[0], drawn[1], drawn[2]];
+
+    env.advance(PAST_EVIDENCE);
+    env.vote(for_recipient, dispute_id, Vote::ConcludedCorrectly);
+    env.vote(for_payer, dispute_id, Vote::IncorrectlyConcluded);
+    let round = env.close_round(dispute_id);
+
+    assert_eq!(env.deal(deal.id).status, DealStatus::Disputed);
+    assert_eq!(round.replaced_arbitrators, vec![silent]);
+    assert_eq!(round.panel[0].principal, for_recipient);
+    assert_eq!(round.panel[0].vote, Some(Vote::ConcludedCorrectly));
+    assert_eq!(round.panel[1].principal, for_payer);
+    assert_eq!(round.panel[1].vote, Some(Vote::IncorrectlyConcluded));
+    let newcomer = round.panel[2].principal;
+    assert!(!drawn.contains(&newcomer));
+    assert_eq!(round.panel[2].vote, None);
+    assert_eq!(env.arbitrator(newcomer).disputes_assigned, 1);
+
+    let late: CastVoteResult = env
+        .escrow
+        .update(
+            silent,
+            "cast_vote",
+            (CastVoteArgs {
+                dispute_id,
+                vote: Vote::IncorrectlyConcluded,
+            },),
+        )
+        .expect("cast_vote call");
+    assert!(matches!(
+        late,
+        CastVoteResult::Err(EscrowError::NotAssignedArbitrator)
+    ));
+
+    let recipient_before = env.balance(recipient());
+    env.vote(newcomer, dispute_id, Vote::ConcludedCorrectly);
+    let resolved = env.close_round(dispute_id);
+
+    assert_eq!(resolved.phase, DisputePhase::Resolved);
+    assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedSettled);
+    // The winner absorbs the ledger fees of the three panel transfers
+    // and of its own.
+    assert!(env.balance(recipient()) - recipient_before >= AMOUNT - 4 * lf);
+    assert_eq!(env.arbitrator(silent).disputes_voted, 0);
+    assert_eq!(env.arbitrator(newcomer).disputes_voted, 1);
 }
 
 #[test]

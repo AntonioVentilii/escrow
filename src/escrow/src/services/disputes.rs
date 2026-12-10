@@ -75,9 +75,8 @@ pub fn arbitration_fee_from_snapshot(fees: &DealFees) -> u128 {
 /// Splits the part of the dispute reserve the panel was not paid.
 ///
 /// The panel pool is the two parties' reserves, never the deal
-/// amount. Whatever the panel does not take (all of it on
-/// `NoQuorum`, most of it on a withdrawal, rounding dust on a
-/// verdict) goes back to the parties in equal halves, so nothing is
+/// amount. Whatever the panel does not take (most of it on a
+/// withdrawal, rounding dust on a verdict) goes back to the parties in equal halves, so nothing is
 /// stranded in the deal subaccount. The odd unit goes to the
 /// prevailing party, whose payout already absorbs the panel's ledger
 /// fees.
@@ -424,6 +423,7 @@ async fn open_locked(
         payer_withdraw_proposal: None,
         recipient_withdraw_proposal: None,
         unused_reserve_refund_tx: None,
+        replaced_arbitrators: vec![],
     });
 
     // Wire the dispute back to the deal + transition to Disputed.
@@ -451,7 +451,8 @@ async fn open_locked(
     });
 
     // Bump `disputes_assigned` for each panel member. The assigned counter
-    // tracks all panel selections, including future NoQuorum / Withdrawn —
+    // tracks all panel selections, including seats later replaced and
+    // Withdrawn disputes:
     // it's the only score-related counter that fires before resolution.
     for member in &panel {
         with_arbitrator(member.principal, |a| {
@@ -565,7 +566,8 @@ pub fn cast_vote(
 ///   silent arbitrators contribute no non-abstain vote).
 /// - Quorum = `floor(panel_size / 2) + 1` non-abstain votes.
 /// - If quorum is met: majority by greater of `cc` / `ic`. Ties resolve to `NoQuorum`.
-/// - Below quorum or on a tie: `NoQuorum`.
+/// - Below quorum or on a tie: `NoQuorum`, which ends the round without a decision: [`finalize`]
+///   then starts a new one ([`start_new_round`]).
 #[must_use]
 pub fn tally_votes(panel: &[PanelMember], panel_size: u32) -> DisputeOutcome {
     let mut cc: u32 = 0;
@@ -614,16 +616,16 @@ fn outcome_majority_vote(outcome: &DisputeOutcome) -> Option<Vote> {
 
 /// Maps a `DisputeOutcome` to the resulting `DealStatus`.
 ///
-/// Both arbitrated outcomes (`Settled` / `Refunded` / `NoQuorum`) and
+/// Both arbitrated outcomes (`Settled` / `Refunded`) and
 /// the out-of-band `Withdrawn` outcome funnel into the
 /// `ArbitratedSettled` / `ArbitratedRefunded` deal-status pair —
 /// callers can distinguish the resolution mechanism via `Dispute.outcome`.
 fn outcome_to_deal_status(outcome: &DisputeOutcome) -> DealStatus {
     match outcome {
         DisputeOutcome::Settled { .. } => DealStatus::ArbitratedSettled,
-        DisputeOutcome::Refunded { .. } | DisputeOutcome::NoQuorum { .. } => {
-            DealStatus::ArbitratedRefunded
-        }
+        DisputeOutcome::Refunded { .. } => DealStatus::ArbitratedRefunded,
+        // No majority decides nothing: the deal stays in dispute.
+        DisputeOutcome::NoQuorum { .. } => DealStatus::Disputed,
         DisputeOutcome::Withdrawn { agreed } => match agreed {
             Vote::ConcludedCorrectly => DealStatus::ArbitratedSettled,
             Vote::IncorrectlyConcluded | Vote::Abstain => DealStatus::ArbitratedRefunded,
@@ -643,20 +645,21 @@ fn outcome_to_deal_status(outcome: &DisputeOutcome) -> DealStatus {
 /// 1. Load + auth-free dispute / deal lookups.
 /// 2. Phase gate: must be past `voting_deadline_ns` (else `InvalidDisputePhase`). `Resolved`
 ///    returns the existing view.
-/// 3. Tally votes (`tally_votes`).
+/// 3. Tally votes (`tally_votes`). Without a majority the round ends here: [`start_new_round`]
+///    replaces the arbitrators who did not vote and opens a new voting window. No funds move and
+///    the dispute stays open, however many rounds it takes.
 /// 4. Per-arbitrator fan-out: for each non-abstain voter that hasn't been paid yet, transfer
 ///    `fee_per_arbitrator` from the escrow subaccount; record `paid_at_ns` + `payout_tx`.
-///    `NoQuorum` pays no arbitrator fees.
 /// 5. Reserve and prevailing party transfers: the reserve the panel was not paid is split between
 ///    the parties ([`split_unused_reserve`]); the other party's half goes out first and is recorded
 ///    on the dispute, then `prevailing_payout` (full amount plus its half, minus ledger fees) goes
-///    to recipient (`Settled`) or payer (`Refunded` / `NoQuorum`).
+///    to recipient (`Settled`) or payer (`Refunded`).
 /// 6. Mark deal as `ArbitratedSettled` / `ArbitratedRefunded`.
 /// 7. Mark dispute as `Resolved` with the outcome.
 /// 8. Update arbitrator score counters, only now that every payout succeeded: bump `disputes_voted`
 ///    for non-abstain voters; bump `disputes_with_majority` for those whose vote matched the
-///    outcome. `NoQuorum` / `Withdrawn` outcomes only updated `disputes_assigned` (already bumped
-///    at `open_dispute` time); they don't touch `voted` / `with_majority`.
+///    outcome. Arbitrators replaced in an earlier round only have `disputes_assigned` (bumped when
+///    they were drawn); they don't touch `voted` / `with_majority`.
 pub async fn finalize(dispute_id: DisputeId, now_ns: u64) -> Result<DisputeView, EscrowError> {
     let dispute = load_dispute(dispute_id).ok_or(EscrowError::DisputeNotFound)?;
     let deal = get_deal(dispute.deal_id).ok_or(EscrowError::NotFound)?;
@@ -688,25 +691,17 @@ async fn finalize_locked(
         &dispute.panel,
         u32::try_from(dispute.panel.len()).unwrap_or(0),
     );
+    if matches!(outcome, DisputeOutcome::NoQuorum { .. }) {
+        return start_new_round(&dispute, &deal, now_ns).await;
+    }
     let majority = outcome_majority_vote(&outcome);
 
-    // Compute the per-arbitrator slice. NoQuorum and Withdrawn pay no
-    // arbitrator fee. (`Withdrawn` has its own reduced-fee path in
-    // `withdraw_finalize_locked`; the tally-derived outcomes here never
-    // produce `Withdrawn`.)
-    let pays_arbitrators = !matches!(outcome, DisputeOutcome::NoQuorum { .. });
-    let non_abstain_count = dispute
-        .panel
-        .iter()
-        .filter(|m| {
-            matches!(
-                m.vote,
-                Some(Vote::ConcludedCorrectly | Vote::IncorrectlyConcluded)
-            )
-        })
-        .count();
+    // Compute the per-arbitrator slice. (`Withdrawn` has its own
+    // reduced-fee path in `withdraw_finalize_locked`; the tally-derived
+    // outcomes here never produce `Withdrawn`.)
+    let non_abstain_count = dispute.panel.iter().filter(|m| has_binding_vote(m)).count();
 
-    let fee_per_arbitrator = if pays_arbitrators && non_abstain_count > 0 {
+    let fee_per_arbitrator = if non_abstain_count > 0 {
         dispute.arbitration_fee / (non_abstain_count as u128)
     } else {
         0
@@ -719,7 +714,7 @@ async fn finalize_locked(
     let ledger_fee = ledger::fee(token_ledger).await?;
 
     // 4: per-arbitrator fan-out.
-    if pays_arbitrators && fee_per_arbitrator > 0 {
+    if fee_per_arbitrator > 0 {
         let escrow_account = deal.escrow_subaccount.clone();
         let dispute_id = dispute.id;
 
@@ -733,10 +728,7 @@ async fn finalize_locked(
                 continue;
             }
             // Pay only non-abstain voters.
-            if !matches!(
-                member.vote,
-                Some(Vote::ConcludedCorrectly | Vote::IncorrectlyConcluded)
-            ) {
+            if !has_binding_vote(&member) {
                 continue;
             }
             let arb_account = Account {
@@ -765,7 +757,7 @@ async fn finalize_locked(
     // ledger fees of the panel transfers and of its own transfer.
     let total_arbitrator_outflow = (non_abstain_count as u128).saturating_mul(fee_per_arbitrator);
     // Panel transfers only go out when each voter's slice is non-zero.
-    let total_ledger_fees = if pays_arbitrators && fee_per_arbitrator > 0 {
+    let total_ledger_fees = if fee_per_arbitrator > 0 {
         (non_abstain_count as u128).saturating_mul(ledger_fee)
     } else {
         0
@@ -791,8 +783,12 @@ async fn finalize_locked(
         DisputeOutcome::Settled { .. } => deal.recipient.ok_or(EscrowError::ValidationError(
             "Settled outcome but no recipient bound".to_owned(),
         ))?,
-        DisputeOutcome::Refunded { .. } | DisputeOutcome::NoQuorum { .. } => {
-            deal.payer.ok_or(EscrowError::PayerNotSet)?
+        DisputeOutcome::Refunded { .. } => deal.payer.ok_or(EscrowError::PayerNotSet)?,
+        DisputeOutcome::NoQuorum { .. } => {
+            return Err(EscrowError::InvalidDisputePhase {
+                expected: "Voting (a majority)".to_owned(),
+                actual: "Voting (no majority)".to_owned(),
+            });
         }
         DisputeOutcome::Withdrawn { .. } => {
             return Err(EscrowError::ValidationError(
@@ -858,6 +854,95 @@ async fn finalize_locked(
     Ok(DisputeView::from(&resolved))
 }
 
+/// Whether `member` cast a vote that counts toward a majority.
+fn has_binding_vote(member: &PanelMember) -> bool {
+    matches!(
+        member.vote,
+        Some(Vote::ConcludedCorrectly | Vote::IncorrectlyConcluded)
+    )
+}
+
+/// Seats `newcomers` on the panel, in order, in place of the members
+/// without a binding vote (silent or abstaining). Members who voted
+/// keep their seat and their vote. Returns the arbitrators who left
+/// the panel. Seats left over when there are fewer newcomers than
+/// silent members keep their arbitrator, who can still vote in the
+/// new round.
+fn refill_silent_seats(panel: &mut [PanelMember], newcomers: &[Principal]) -> Vec<Principal> {
+    let mut replaced = Vec::with_capacity(newcomers.len());
+    let silent_seats = panel.iter_mut().filter(|m| !has_binding_vote(m));
+    for (seat, newcomer) in silent_seats.zip(newcomers) {
+        replaced.push(seat.principal);
+        *seat = PanelMember {
+            principal: *newcomer,
+            vote: None,
+            paid_at_ns: None,
+            payout_tx: None,
+        };
+    }
+    replaced
+}
+
+/// Starts a new voting round on a dispute whose round ended without a
+/// majority.
+///
+/// Arbitrators must vote: each one who did not (or abstained) is
+/// replaced by an arbitrator drawn at random, as at `open_dispute`,
+/// from the eligible pool minus everyone who has sat on this panel.
+/// The votes already cast stay. The new round lasts one voting window.
+/// When the pool has nobody left to draw, the silent arbitrators keep
+/// their seat for the new round; the dispute stays open until a
+/// majority decides it, and never falls back to an outcome no one
+/// voted for.
+async fn start_new_round(
+    dispute: &Dispute,
+    deal: &Deal,
+    now_ns: u64,
+) -> Result<DisputeView, EscrowError> {
+    let cfg = load_dispute_config();
+    let silent = dispute
+        .panel
+        .iter()
+        .filter(|m| !has_binding_vote(m))
+        .count();
+    let has_sat = |p: &Principal| {
+        dispute.panel.iter().any(|m| m.principal == *p) || dispute.replaced_arbitrators.contains(p)
+    };
+    let pool: Vec<(Principal, u32)> = eligible_arbitrators(deal, &cfg)
+        .into_iter()
+        .filter(|(p, _)| !has_sat(p))
+        .collect();
+
+    let newcomers = if silent == 0 || pool.is_empty() {
+        Vec::new()
+    } else {
+        let (random_bytes,): (Vec<u8>,) = ledger::raw_rand().await?;
+        select_panel(
+            pool,
+            u32::try_from(silent).unwrap_or(u32::MAX),
+            &random_bytes,
+        )
+    };
+
+    let voting_deadline_ns = now_ns.saturating_add(cfg.voting_window_ns);
+    let updated = with_dispute(dispute.id, |d| {
+        let replaced = refill_silent_seats(&mut d.panel, &newcomers);
+        d.replaced_arbitrators.extend(replaced);
+        d.phase = DisputePhase::Voting;
+        d.voting_deadline_ns = voting_deadline_ns;
+        d.clone()
+    })
+    .ok_or(EscrowError::DisputeNotFound)?;
+
+    for newcomer in &newcomers {
+        with_arbitrator(*newcomer, |a| {
+            a.disputes_assigned = a.disputes_assigned.saturating_add(1);
+        });
+    }
+
+    Ok(DisputeView::from(&updated))
+}
+
 /// Applies score-counter updates after finalize. The rule table:
 ///
 /// | Outcome class                | Voter type            | `voted` | `with_majority` |
@@ -865,20 +950,17 @@ async fn finalize_locked(
 /// | Majority outcome (CC or IC)  | non-abstain w/ majority | +1      | +1              |
 /// | Majority outcome (CC or IC)  | non-abstain vs majority | +1      | +0              |
 /// | Majority outcome (CC or IC)  | abstain / not voted   | +0      | +0              |
-/// | `NoQuorum` / `Withdrawn`     | any                   | +0      | +0              |
+/// | `Withdrawn`                  | any                   | +0      | +0              |
 ///
 /// `disputes_assigned` is bumped at `open_dispute` time; this function
 /// only updates the post-finalize counters.
 fn apply_score_updates(panel: &[PanelMember], majority: Option<&Vote>) {
     let Some(majority_vote) = majority else {
-        // NoQuorum / Withdrawn — no signal, no updates.
+        // Withdrawn: no signal, no updates.
         return;
     };
     for member in panel {
-        if !matches!(
-            member.vote,
-            Some(Vote::ConcludedCorrectly | Vote::IncorrectlyConcluded)
-        ) {
+        if !has_binding_vote(member) {
             continue;
         }
         let voted_with_majority = member.vote.as_ref() == Some(majority_vote);
@@ -1038,8 +1120,8 @@ async fn withdraw_finalize_locked(
     // All panel members receive an equal share of the reduced pool
     // (regardless of vote — they were all assigned the work; the
     // reduced fee compensates for their time before the parties made
-    // peace). NoQuorum-style score impact (only `disputes_assigned`
-    // updated, no `voted` / `with_majority` change) — `outcome_majority_vote`
+    // peace). Only `disputes_assigned` moves (no `voted` /
+    // `with_majority` change): `outcome_majority_vote`
     // returns None for Withdrawn, so `apply_score_updates` is a no-op.
     let panel_count = u128::try_from(dispute.panel.len()).unwrap_or(0);
     let fee_per_arbitrator = total_arbitrator_pool.checked_div(panel_count).unwrap_or(0);
@@ -1174,7 +1256,7 @@ pub fn due_for_finalization(limit: u32, now_ns: u64) -> Vec<DisputeId> {
 }
 
 /// Auto-finalizes up to `limit` disputes whose voting deadline has
-/// passed. Returns the IDs that resolved successfully.
+/// passed. Returns the IDs it resolved or moved to a new voting round.
 ///
 /// The sweep scans `due_for_finalization` for eligible disputes and
 /// then calls `finalize(dispute_id, now_ns)` per ID. `finalize`
@@ -1713,6 +1795,7 @@ mod tests {
             payer_withdraw_proposal: None,
             recipient_withdraw_proposal: None,
             unused_reserve_refund_tx: None,
+            replaced_arbitrators: vec![],
         });
         let view = get(payer, dispute.id).unwrap();
         assert_eq!(view.id, dispute.id);
@@ -1744,6 +1827,7 @@ mod tests {
             payer_withdraw_proposal: None,
             recipient_withdraw_proposal: None,
             unused_reserve_refund_tx: None,
+            replaced_arbitrators: vec![],
         });
         assert!(get(arbitrator, dispute.id).is_ok());
     }
@@ -1769,6 +1853,7 @@ mod tests {
             payer_withdraw_proposal: None,
             recipient_withdraw_proposal: None,
             unused_reserve_refund_tx: None,
+            replaced_arbitrators: vec![],
         });
         let err = get(stranger, dispute.id).unwrap_err();
         assert_eq!(err, EscrowError::NotAuthorised);
@@ -1800,6 +1885,7 @@ mod tests {
             payer_withdraw_proposal: None,
             recipient_withdraw_proposal: None,
             unused_reserve_refund_tx: None,
+            replaced_arbitrators: vec![],
         });
         let stranger = principal(200);
         let view = get_public(dispute.id).unwrap();
@@ -1831,6 +1917,7 @@ mod tests {
             payer_withdraw_proposal: None,
             recipient_withdraw_proposal: None,
             unused_reserve_refund_tx: None,
+            replaced_arbitrators: vec![],
         });
         let mine = list_for_caller(payer, &ListMyDisputesArgs::default());
         assert!(mine.iter().any(|d| d.deal_id == deal.id));
@@ -1889,6 +1976,7 @@ mod tests {
             payer_withdraw_proposal: None,
             recipient_withdraw_proposal: None,
             unused_reserve_refund_tx: None,
+            replaced_arbitrators: vec![],
         });
         with_deal(deal.id, |d| {
             d.dispute = Some(dispute.id);
@@ -2161,6 +2249,7 @@ mod tests {
             payer_withdraw_proposal: None,
             recipient_withdraw_proposal: None,
             unused_reserve_refund_tx: None,
+            replaced_arbitrators: vec![],
         });
         (payer, arbitrators, dispute.id)
     }
@@ -2275,6 +2364,76 @@ mod tests {
             paid_at_ns: None,
             payout_tx: None,
         }
+    }
+
+    fn seat(id: u8, vote: Option<super::Vote>) -> PanelMember {
+        PanelMember {
+            principal: principal(id),
+            ..pm(vote)
+        }
+    }
+
+    #[test]
+    fn new_round_replaces_only_the_arbitrators_without_a_vote() {
+        let mut panel = vec![
+            seat(1, Some(super::Vote::ConcludedCorrectly)),
+            seat(2, None),
+            seat(3, Some(super::Vote::Abstain)),
+        ];
+        let replaced = super::refill_silent_seats(&mut panel, &[principal(7), principal(8)]);
+
+        assert_eq!(replaced, vec![principal(2), principal(3)]);
+        let seats: Vec<(Principal, Option<super::Vote>)> = panel
+            .iter()
+            .map(|m| (m.principal, m.vote.clone()))
+            .collect();
+        assert_eq!(
+            seats,
+            vec![
+                (principal(1), Some(super::Vote::ConcludedCorrectly)),
+                (principal(7), None),
+                (principal(8), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn new_round_keeps_silent_arbitrators_when_nobody_can_replace_them() {
+        let mut panel = vec![
+            seat(1, Some(super::Vote::ConcludedCorrectly)),
+            seat(2, Some(super::Vote::IncorrectlyConcluded)),
+            seat(3, None),
+            seat(4, None),
+            seat(5, None),
+        ];
+        let replaced = super::refill_silent_seats(&mut panel, &[principal(9)]);
+
+        assert_eq!(replaced, vec![principal(3)]);
+        let principals: Vec<Principal> = panel.iter().map(|m| m.principal).collect();
+        assert_eq!(
+            principals,
+            vec![
+                principal(1),
+                principal(2),
+                principal(9),
+                principal(4),
+                principal(5)
+            ]
+        );
+        assert!(super::refill_silent_seats(&mut panel, &[]).is_empty());
+    }
+
+    #[test]
+    fn no_majority_keeps_the_deal_in_dispute() {
+        let outcome = DisputeOutcome::NoQuorum {
+            cc: 1,
+            ic: 1,
+            abstain: 1,
+        };
+        assert_eq!(
+            super::outcome_to_deal_status(&outcome),
+            DealStatus::Disputed
+        );
     }
 
     #[test]

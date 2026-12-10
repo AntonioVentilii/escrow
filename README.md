@@ -28,7 +28,7 @@ stateDiagram-v2
     Funded --> Aborted: both sign No
     Funded --> Disputed: one Yes, one No
     Disputed --> ArbitratedSettled: panel releases
-    Disputed --> ArbitratedRefunded: panel refunds or no quorum
+    Disputed --> ArbitratedRefunded: panel refunds
 ```
 
 **Tips** are the one-sided variant: the payer locks funds behind a random claim code, whoever holds the code can claim them, and an unclaimed tip goes back to the payer after expiry.
