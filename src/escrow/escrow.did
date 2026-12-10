@@ -1114,11 +1114,14 @@ service : () -> {
 	// principal hasn't been registered. Public read; any non-anonymous
 	// caller may query any principal.
 	get_arbitrator : (principal) -> (opt ArbitratorProfile) query;
-	// Reduced public view for claim/share-link pages.
-	// Returns limited info (no payer, no claim code, no internal fields). Any
-	// authenticated caller may query this — authorization is intentionally open
-	// so a not-yet-bound recipient can preview the deal before accepting.
-	get_claimable_deal : (nat64) -> (GetClaimableDealResult) query;
+	// Reduced view for claim/share-link pages: limited info (no payer, no
+	// claim code, no internal fields). The deal's creator and parties may
+	// read it; anyone else must pass the deal's claim code, which the share
+	// link carries, so a not-yet-bound recipient can preview the deal before
+	// accepting. Without it: `MissingClaimCode`; a wrong one:
+	// `InvalidClaimCode`. `claim_code` is a trailing `opt`, so callers that
+	// omit it still decode.
+	get_claimable_deal : (nat64, opt text) -> (GetClaimableDealResult) query;
 	// Returns the full deal view for an authorised participant.
 	//
 	// Only the payer or the bound recipient may query a deal's full details.
@@ -1207,11 +1210,14 @@ service : () -> {
 	icrc7_symbol : () -> (text) query;
 	// Returns per-token metadata for each requested token ID.
 	//
-	// Each deal's metadata includes `icrc7:name`, `escrow:status`,
-	// `escrow:payer`, `escrow:amount`, `escrow:asset_kind`,
-	// `escrow:asset`, and other deal-specific fields. ICRC deals
-	// additionally surface the bare ledger principal under the
-	// legacy `escrow:token_ledger` key for indexer back-compat.
+	// Open to any caller, so each deal's metadata holds only what a wallet
+	// needs to show the token: `icrc7:name`, `escrow:status`,
+	// `escrow:asset_kind`, `escrow:asset`, `escrow:token_symbol` and, for
+	// ICRC deals, the legacy `escrow:token_ledger` key. The full deal,
+	// parties included, is served by `get_deal` / `list_my_deals` to its
+	// creator and parties (and `get_deal` to its dispute panel). The
+	// share-link preview `get_claimable_deal` also shows amount, title and
+	// note, to those same callers or to anyone holding the claim code.
 	// Unknown IDs produce `None` in the result vector.
 	icrc7_token_metadata : (vec nat) -> (
 		vec opt vec record { text; Value }
