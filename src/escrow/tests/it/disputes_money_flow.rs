@@ -900,3 +900,48 @@ fn an_expired_deal_waits_for_arbitrators_and_keeps_its_panel_size() {
     let dispute = env.dispute(disputed.dispute.expect("dispute id"));
     assert_eq!(dispute.panel.len(), 5);
 }
+
+#[test]
+fn only_the_parties_and_the_panel_may_finalize_a_dispute() {
+    let env = Env::new();
+    let deal = env.funded_deal();
+    let dispute_id = env.open_dispute(deal.id);
+    env.advance(PAST_EVIDENCE);
+    for arbitrator in arbitrators() {
+        env.vote(arbitrator, dispute_id, Vote::ConcludedCorrectly);
+    }
+    env.advance(PAST_VOTING);
+    env.settle_sweeps();
+
+    // A stranger learns nothing about the dispute, whatever its phase.
+    let stranger = Principal::from_slice(&[77]);
+    let refused: FinalizeDisputeResult = env
+        .escrow
+        .update(
+            stranger,
+            "finalize_dispute",
+            (FinalizeDisputeArgs { dispute_id },),
+        )
+        .expect("finalize_dispute call");
+    assert!(
+        matches!(
+            refused,
+            FinalizeDisputeResult::Err(EscrowError::NotAuthorised)
+        ),
+        "{refused:?}"
+    );
+
+    // An arbitrator on the panel may.
+    let finalized: FinalizeDisputeResult = env
+        .escrow
+        .update(
+            arbitrators()[0],
+            "finalize_dispute",
+            (FinalizeDisputeArgs { dispute_id },),
+        )
+        .expect("finalize_dispute call");
+    match finalized {
+        FinalizeDisputeResult::Ok(view) => assert_eq!(view.phase, DisputePhase::Resolved),
+        FinalizeDisputeResult::Err(e) => panic!("finalize_dispute: {e:?}"),
+    }
+}

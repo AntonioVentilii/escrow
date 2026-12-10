@@ -62,8 +62,10 @@ pub fn cast_vote(CastVoteArgs { dispute_id, vote }: CastVoteArgs) -> CastVoteRes
     services::disputes::cast_vote(msg_caller(), dispute_id, vote, time()).into()
 }
 
-/// Force-finalises a dispute past its `voting_deadline_ns`. Anyone
-/// (non-anonymous) can call. Idempotent — replays after a successful
+/// Force-finalises a dispute past its `voting_deadline_ns`. Only a
+/// party of the deal or an arbitrator on the panel may call it (else
+/// `NotAuthorised`); the housekeeping sweep finalizes every due
+/// dispute anyway. Idempotent — replays after a successful
 /// finalize return the resolved view; partial replays (some
 /// arbitrator transfers succeeded, others trapped) skip already-paid
 /// panel members. Triggers tally + outcome propagation + ledger

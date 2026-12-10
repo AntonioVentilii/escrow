@@ -108,7 +108,7 @@ stateDiagram-v2
 | Open (manual)         | `open_dispute(deal_id)` — caller-as-`No` recorded                                                                                                      |
 | Submit evidence       | `submit_evidence({ note?, artefact_url?, artefact_sha256? })` (party or panel member, up to `MAX_EVIDENCE_PER_SUBMITTER` each, else `TooMuchEvidence`) |
 | Vote (panel only)     | `cast_vote({ vote })` during the voting window; latest-wins                                                                                            |
-| Force-finalize        | `finalize_dispute(dispute_id)` — anyone after `voting_deadline_ns`; sweep auto-runs                                                                    |
+| Force-finalize        | `finalize_dispute(dispute_id)`: a party or panel member after `voting_deadline_ns`; sweep auto-runs                                                    |
 | Out-of-band agreement | `withdraw_dispute({ proposal: Some(vote)                                                                                                               | None })` — Evidence phase only |
 | Public read           | `get_public_dispute(dispute_id)` — no party / panel principals, no evidence URLs                                                                       |
 

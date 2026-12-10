@@ -662,14 +662,21 @@ fn outcome_to_deal_status(outcome: &DisputeOutcome) -> DealStatus {
 ///    outcome. Arbitrators replaced in an earlier round only have `disputes_assigned` (bumped when
 ///    they were drawn); they don't touch `voted` / `with_majority`.
 ///
-/// The view is built for `caller`, who may be anyone: when the round
-/// ends without a majority the dispute is still open and its votes stay
-/// hidden from them.
+/// Only a party of the deal or an arbitrator on the panel may call it
+/// (`NotAuthorised` otherwise), the same callers `get_dispute` answers:
+/// the reply carries the parties, the evidence and, once resolved, the
+/// votes. Nobody else needs to: the housekeeping sweep finalizes every
+/// dispute past its deadline on its own. The view is built for
+/// `caller`: when the round ends without a majority the dispute is
+/// still open and its votes stay hidden from them.
 pub async fn finalize(
     caller: Principal,
     dispute_id: DisputeId,
     now_ns: u64,
 ) -> Result<DisputeView, EscrowError> {
+    let dispute = load_dispute(dispute_id).ok_or(EscrowError::DisputeNotFound)?;
+    let deal = get_deal(dispute.deal_id).ok_or(EscrowError::NotFound)?;
+    authorize_dispute_view(&dispute, &deal, caller)?;
     finalize_inner(dispute_id, now_ns)
         .await
         .map(|dispute| DisputeView::for_viewer(&dispute, caller))

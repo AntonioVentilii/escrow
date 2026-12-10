@@ -1110,8 +1110,10 @@ service : () -> {
 	// via `admin_register_arbitrator` — the curated registration model
 	// (admin chooses who's in) does not allow self-resurrection.
 	deregister_arbitrator : () -> (AdminRegisterArbitratorResult);
-	// Force-finalises a dispute past its `voting_deadline_ns`. Anyone
-	// (non-anonymous) can call. Idempotent — replays after a successful
+	// Force-finalises a dispute past its `voting_deadline_ns`. Only a
+	// party of the deal or an arbitrator on the panel may call it (else
+	// `NotAuthorised`); the housekeeping sweep finalizes every due
+	// dispute anyway. Idempotent — replays after a successful
 	// finalize return the resolved view; partial replays (some
 	// arbitrator transfers succeeded, others trapped) skip already-paid
 	// panel members. Triggers tally + outcome propagation + ledger
