@@ -1,5 +1,6 @@
-//! Integration tests for the controller-only treasury endpoints
-//! and the create-time `creation_fee → treasury` deposit.
+//! Integration tests for the controller-only treasury endpoints,
+//! the create-time `creation_fee → treasury` deposit and the
+//! collection of the `escrow_fee` concluded deals leave behind.
 
 use core::time::Duration;
 use std::sync::Arc;
@@ -8,15 +9,20 @@ use candid::Principal;
 use escrow::{
     api::{
         admin::{
-            params::{AdminTreasuryBalanceArgs, AdminTreasuryWithdrawArgs},
-            results::{AdminTreasuryBalanceResult, AdminTreasuryWithdrawResult, FeesView},
+            params::{
+                AdminCollectEscrowFeesArgs, AdminTreasuryBalanceArgs, AdminTreasuryWithdrawArgs,
+            },
+            results::{
+                AdminCollectEscrowFeesResult, AdminTreasuryBalanceResult,
+                AdminTreasuryWithdrawResult, CollectedEscrowFee, EscrowFeeCollection, FeesView,
+            },
         },
         deals::{
-            params::CreateDealArgs,
-            results::{CreateDealResult, DealView},
+            params::{AcceptDealArgs, CreateDealArgs},
+            results::{AcceptDealResult, CreateDealResult, DealView},
         },
     },
-    types::{asset::Asset, ledger_types::Account},
+    types::{asset::Asset, deal::DealStatus, ledger_types::Account},
 };
 use pocket_ic::PocketIc;
 
@@ -37,6 +43,10 @@ fn payer() -> Principal {
 
 fn recipient() -> Principal {
     Principal::from_slice(&[2])
+}
+
+fn claimer() -> Principal {
+    Principal::from_slice(&[3])
 }
 
 fn drain_target() -> Principal {
@@ -297,6 +307,210 @@ fn admin_treasury_withdraw_rejects_non_controller() {
         },),
     );
     let err = result.expect_err("non-controller call must be rejected by guard");
+    assert!(
+        err.contains("not a controller"),
+        "expected guard rejection, got: {err}",
+    );
+}
+
+// --- admin_collect_escrow_fees ---
+
+const TIP_AMOUNT: u128 = 1_000_000_000;
+
+/// Creates a tip on `ledger` and returns it still `Funded`. A tip pays
+/// no creation fee, so the treasury only sees what the collection moves.
+fn create_tip(pic: &PocketIc, escrow: &PicCanister, ledger: &IcrcLedger) -> DealView {
+    ledger.approve(payer(), escrow.canister_id(), TIP_AMOUNT + ledger.fee);
+    let args = CreateDealArgs {
+        amount: TIP_AMOUNT,
+        asset: Asset::Icrc(ledger.principal()),
+        expires_at_ns: far_future(pic),
+        payer: None,
+        recipient: None,
+        title: None,
+        note: None,
+        panel_size: None,
+        expiry_policy: None,
+    };
+    let result: CreateDealResult = escrow
+        .update(payer(), "create_deal", (args,))
+        .expect("create_deal call");
+    match result {
+        CreateDealResult::Ok(view) => *view,
+        CreateDealResult::Err(e) => panic!("create_deal: {e:?}"),
+    }
+}
+
+/// Creates a tip and has it claimed, which leaves its `escrow_fee` in
+/// the deal subaccount.
+fn settled_tip(pic: &PocketIc, escrow: &PicCanister, ledger: &IcrcLedger) -> DealView {
+    let tip = create_tip(pic, escrow, ledger);
+    let result: AcceptDealResult = escrow
+        .update(
+            claimer(),
+            "accept_deal",
+            (AcceptDealArgs {
+                deal_id: tip.id,
+                claim_code: tip.claim_code.clone(),
+            },),
+        )
+        .expect("accept_deal call");
+    match result {
+        AcceptDealResult::Ok(view) => {
+            assert_eq!(view.status, DealStatus::Settled);
+            assert_eq!(deal_balance(escrow, ledger, &view), view.fees.escrow_fee);
+            *view
+        }
+        AcceptDealResult::Err(e) => panic!("accept_deal: {e:?}"),
+    }
+}
+
+fn deal_balance(escrow: &PicCanister, ledger: &IcrcLedger, deal: &DealView) -> u128 {
+    ledger.balance_of_subaccount(escrow.canister_id(), deal.escrow_subaccount.clone())
+}
+
+fn treasury_balance(escrow: &PicCanister, ledger: &IcrcLedger) -> u128 {
+    ledger.balance_of_subaccount(escrow.canister_id(), treasury_subaccount())
+}
+
+fn try_collect(
+    escrow: &PicCanister,
+    caller: Principal,
+    limit: u32,
+) -> Result<AdminCollectEscrowFeesResult, String> {
+    escrow.update(
+        caller,
+        "admin_collect_escrow_fees",
+        (AdminCollectEscrowFeesArgs { limit },),
+    )
+}
+
+fn collect(escrow: &PicCanister, limit: u32) -> EscrowFeeCollection {
+    match try_collect(escrow, admin(), limit).expect("admin_collect_escrow_fees call") {
+        AdminCollectEscrowFeesResult::Ok(collection) => *collection,
+        AdminCollectEscrowFeesResult::Err(e) => panic!("admin_collect_escrow_fees: {e:?}"),
+    }
+}
+
+#[test]
+fn admin_collect_escrow_fees_moves_a_settled_deal_fee_to_the_treasury() {
+    let (pic, escrow, ledger) = setup();
+    let tip = settled_tip(&pic, &escrow, &ledger);
+
+    let collection = collect(&escrow, 50);
+
+    let collected = tip.fees.escrow_fee - ledger.fee;
+    assert_eq!(collection.checked, 1);
+    assert!(collection.failed.is_empty(), "{:?}", collection.failed);
+    assert_eq!(collection.collected.len(), 1);
+    let CollectedEscrowFee {
+        deal_id,
+        ref asset,
+        amount,
+        ..
+    } = collection.collected[0];
+    assert_eq!(deal_id, tip.id);
+    assert_eq!(*asset, Asset::Icrc(ledger.principal()));
+    assert_eq!(amount, collected);
+    assert_eq!(treasury_balance(&escrow, &ledger), collected);
+    assert_eq!(
+        admin_treasury_balance(&escrow, admin(), ledger.principal()),
+        collected
+    );
+    assert_eq!(deal_balance(&escrow, &ledger, &tip), 0);
+}
+
+#[test]
+fn admin_collect_escrow_fees_twice_moves_nothing_more() {
+    let (pic, escrow, ledger) = setup();
+    let tip = settled_tip(&pic, &escrow, &ledger);
+    let _ = collect(&escrow, 50);
+    let treasury_after_first = treasury_balance(&escrow, &ledger);
+
+    let second = collect(&escrow, 50);
+
+    assert_eq!(second.checked, 1, "the settled deal is checked again");
+    assert!(second.collected.is_empty(), "{:?}", second.collected);
+    assert!(second.failed.is_empty(), "{:?}", second.failed);
+    assert_eq!(treasury_balance(&escrow, &ledger), treasury_after_first);
+    assert_eq!(deal_balance(&escrow, &ledger, &tip), 0);
+}
+
+#[test]
+fn admin_collect_escrow_fees_skips_deals_that_are_not_concluded() {
+    let (pic, escrow, ledger) = setup();
+    let funded_tip = create_tip(&pic, &escrow, &ledger);
+    let created = create_3a_bound(&escrow, &ledger, TIP_AMOUNT, far_future(&pic));
+    let funded_before = deal_balance(&escrow, &ledger, &funded_tip);
+    let created_before = deal_balance(&escrow, &ledger, &created);
+    let treasury_before = treasury_balance(&escrow, &ledger);
+
+    let collection = collect(&escrow, 50);
+
+    assert_eq!(collection.checked, 0);
+    assert!(collection.collected.is_empty());
+    assert_eq!(deal_balance(&escrow, &ledger, &funded_tip), funded_before);
+    assert_eq!(deal_balance(&escrow, &ledger, &created), created_before);
+    assert_eq!(treasury_balance(&escrow, &ledger), treasury_before);
+}
+
+#[test]
+fn admin_collect_escrow_fees_pays_each_ledger_treasury() {
+    let (pic, escrow, ledger) = setup();
+    let other = IcrcLedgerBuilder::new()
+        .with_transfer_fee(1_000)
+        .with_initial_balance(payer(), 1_000_000_000_000)
+        .deploy_to(&pic);
+    other.allow_in(&escrow, admin());
+    let tip = settled_tip(&pic, &escrow, &ledger);
+    let other_tip = settled_tip(&pic, &escrow, &other);
+
+    let collection = collect(&escrow, 50);
+
+    assert_eq!(collection.collected.len(), 2);
+    assert_eq!(
+        treasury_balance(&escrow, &ledger),
+        tip.fees.escrow_fee - ledger.fee
+    );
+    assert_eq!(
+        treasury_balance(&escrow, &other),
+        other_tip.fees.escrow_fee - other.fee
+    );
+    assert_eq!(deal_balance(&escrow, &ledger, &tip), 0);
+    assert_eq!(deal_balance(&escrow, &other, &other_tip), 0);
+}
+
+#[test]
+fn admin_collect_escrow_fees_takes_deals_in_bounded_batches() {
+    let (pic, escrow, ledger) = setup();
+    let tips: Vec<DealView> = (0..3)
+        .map(|_| settled_tip(&pic, &escrow, &ledger))
+        .collect();
+
+    let first = collect(&escrow, 2);
+    let second = collect(&escrow, 2);
+
+    let ids = |c: &EscrowFeeCollection| c.collected.iter().map(|f| f.deal_id).collect::<Vec<_>>();
+    assert_eq!(first.checked, 2);
+    assert_eq!(ids(&first), vec![tips[0].id, tips[1].id]);
+    // The second call starts after the first batch, collects the third
+    // deal and wraps around to the first, which is already empty.
+    assert_eq!(second.checked, 2);
+    assert_eq!(ids(&second), vec![tips[2].id]);
+    for tip in &tips {
+        assert_eq!(deal_balance(&escrow, &ledger, tip), 0);
+    }
+    assert_eq!(
+        treasury_balance(&escrow, &ledger),
+        3 * (tips[0].fees.escrow_fee - ledger.fee)
+    );
+}
+
+#[test]
+fn admin_collect_escrow_fees_rejects_non_controller() {
+    let (_pic, escrow, _ledger) = setup();
+    let err = try_collect(&escrow, payer(), 50)
+        .expect_err("non-controller call must be rejected by guard");
     assert!(
         err.contains("not a controller"),
         "expected guard rejection, got: {err}",

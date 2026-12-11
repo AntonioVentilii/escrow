@@ -26,7 +26,7 @@ src/escrow/src/
 │
 ├── services/               Core business logic. Pure of `ic_cdk::api` for testability.
 │   ├── mod.rs
-│   ├── admin.rs            Treasury subaccount wrappers (balance / withdraw) for controller-only admin endpoints.
+│   ├── admin.rs            Treasury subaccount wrappers (balance / withdraw / escrow fee collection) for controller-only admin endpoints.
 │   ├── arbitrators.rs      Curated arbitrator registry (register, status changes, eligibility).
 │   ├── deals.rs            create / accept / reclaim / cancel / consent / reject / sign. Money flows on first action.
 │   ├── disputes.rs         Dispute lifecycle: panel draw, evidence, votes, finalize / withdraw payouts, auto-finalize.

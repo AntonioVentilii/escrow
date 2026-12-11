@@ -2,7 +2,7 @@ use candid::{CandidType, Deserialize};
 
 use crate::{
     api::deals::errors::EscrowError,
-    types::{arbitrator::ArbitratorProfile, state::Config},
+    types::{arbitrator::ArbitratorProfile, asset::Asset, deal::DealId, state::Config},
 };
 
 /// Public, read-only snapshot of the canister's current fee schedule.
@@ -81,6 +81,43 @@ candid_result!(AdminRegisterArbitratorResult, ArbitratorProfile);
 candid_result!(AdminSetArbitratorStatusResult, ArbitratorProfile);
 candid_result!(AdminTreasuryBalanceResult, u128);
 candid_result!(AdminTreasuryWithdrawResult, u128);
+candid_result!(AdminCollectEscrowFeesResult, EscrowFeeCollection);
+
+/// What one `admin_collect_escrow_fees` call did.
+#[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct EscrowFeeCollection {
+    /// How many concluded deals the call looked at. Fewer than the
+    /// `limit` (once capped) means every concluded deal was looked at.
+    pub checked: u32,
+    /// The deals whose leftover went to the treasury.
+    pub collected: Vec<CollectedEscrowFee>,
+    /// The deals the call could not finish, with the reason. Nothing
+    /// was moved for them; a later call tries them again.
+    pub failed: Vec<EscrowFeeCollectionError>,
+}
+
+/// One deal whose leftover `admin_collect_escrow_fees` moved to the
+/// treasury subaccount.
+#[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct CollectedEscrowFee {
+    pub deal_id: DealId,
+    /// The deal's asset: the transfer went to the treasury subaccount
+    /// on this asset's ledger, so `admin_treasury_balance` and
+    /// `admin_treasury_withdraw` take it as is.
+    pub asset: Asset,
+    /// What the treasury received, in the ledger's base units: the
+    /// subaccount balance minus the ledger fee of the transfer.
+    pub amount: u128,
+    /// Ledger block index of the transfer.
+    pub block_index: u128,
+}
+
+/// A deal `admin_collect_escrow_fees` could not collect from.
+#[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct EscrowFeeCollectionError {
+    pub deal_id: DealId,
+    pub error: EscrowError,
+}
 
 /// Outcome of `update_config`. `Ok` on successful validation +
 /// persistence; `Err` carries the validation failure.

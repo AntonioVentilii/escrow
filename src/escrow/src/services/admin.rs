@@ -1,23 +1,35 @@
 //! Controller-only admin service. Wraps the canister-owned
 //! treasury subaccount where every bound deal's `creation_fee`
-//! accumulates.
+//! accumulates, and where `admin_collect_escrow_fees` moves the
+//! `escrow_fee` each concluded deal leaves in its own subaccount.
 //!
 //! The treasury subaccount itself is constant
 //! ([`crate::subaccounts::treasury_subaccount`]); the canister
 //! never auto-drains it. Only the controller — via
 //! `admin_treasury_withdraw` — can move funds out.
 
+use std::collections::BTreeMap;
+
 use candid::Principal;
 use ic_cdk::api::canister_self;
 
 use crate::{
-    api::deals::errors::EscrowError,
+    api::{
+        admin::results::{CollectedEscrowFee, EscrowFeeCollection, EscrowFeeCollectionError},
+        deals::errors::EscrowError,
+    },
     ledger,
-    memory::CONFIG,
+    memory::{get_deal, lock_deal, next_fee_batch, CONFIG},
     subaccounts::treasury_subaccount,
-    types::{asset::Asset, ledger_types::Account},
-    validation,
+    types::{asset::Asset, deal::DealId, ledger_types::Account},
+    validation::{self, is_fee_collectable},
 };
+
+/// Most concluded deals one `admin_collect_escrow_fees` call checks: a
+/// larger `limit` is lowered to this. Each deal costs up to three ledger
+/// calls (balance, fee, transfer), so the cap keeps one call well inside
+/// the instruction and message limits.
+pub const MAX_FEE_COLLECTION_BATCH: u32 = 50;
 
 /// Adds `ledger` to the ICRC ledgers a deal may settle in. Idempotent.
 ///
@@ -81,4 +93,86 @@ pub async fn treasury_withdraw(
 ) -> Result<u128, EscrowError> {
     let ledger = asset.as_icrc()?;
     ledger::transfer(ledger, Some(treasury_subaccount()), to, amount).await
+}
+
+/// Moves what concluded deals left in their subaccounts to the treasury
+/// subaccount on each deal's own ledger, checking up to `limit` (at most
+/// [`MAX_FEE_COLLECTION_BATCH`]) deals per call. Each call starts after
+/// the last deal of the previous one, so successive calls go through all
+/// concluded deals and then start over.
+///
+/// The ledger balance of the deal subaccount is the only record: a deal
+/// is collected when it holds more than the ledger fee, and the transfer
+/// sends the balance minus that fee, which leaves the subaccount empty.
+/// A second pass finds nothing to move, so the call is safe to repeat.
+/// A deal that fails (lock held, ledger error) is reported in `failed`
+/// and does not stop the others.
+pub async fn collect_escrow_fees(limit: u32) -> EscrowFeeCollection {
+    let batch = next_fee_batch(limit.min(MAX_FEE_COLLECTION_BATCH), is_fee_collectable);
+    let mut collection = EscrowFeeCollection {
+        checked: u32::try_from(batch.len()).unwrap_or(u32::MAX),
+        collected: Vec::new(),
+        failed: Vec::new(),
+    };
+    let mut ledger_fees = BTreeMap::new();
+    for deal_id in batch {
+        match collect_escrow_fee(deal_id, &mut ledger_fees).await {
+            Ok(Some(collected)) => collection.collected.push(collected),
+            Ok(None) => {}
+            Err(error) => collection
+                .failed
+                .push(EscrowFeeCollectionError { deal_id, error }),
+        }
+    }
+    collection
+}
+
+/// Moves the leftover of one concluded deal to the treasury. `None` when
+/// there is nothing above the ledger fee to move. `ledger_fees` keeps the
+/// fee of each ledger already asked during this call.
+async fn collect_escrow_fee(
+    deal_id: DealId,
+    ledger_fees: &mut BTreeMap<Principal, u128>,
+) -> Result<Option<CollectedEscrowFee>, EscrowError> {
+    // Held across the ledger calls so no payout of this deal can run
+    // between the balance read and the transfer.
+    let _lock = lock_deal(deal_id)?;
+    // The batch was taken before the lock: read the deal again.
+    let deal = get_deal(deal_id).ok_or(EscrowError::NotFound)?;
+    if !is_fee_collectable(&deal) {
+        return Ok(None);
+    }
+    let ledger = deal.asset.as_icrc()?;
+    let deal_account = Account {
+        owner: canister_self(),
+        subaccount: Some(deal.escrow_subaccount.clone()),
+    };
+    let balance = ledger::balance_of(ledger, deal_account).await?;
+    if balance == 0 {
+        return Ok(None);
+    }
+    let ledger_fee = if let Some(fee) = ledger_fees.get(&ledger) {
+        *fee
+    } else {
+        let fee = ledger::fee(ledger).await?;
+        ledger_fees.insert(ledger, fee);
+        fee
+    };
+    if balance <= ledger_fee {
+        return Ok(None);
+    }
+    let amount = balance.saturating_sub(ledger_fee);
+    let block_index = ledger::transfer(
+        ledger,
+        Some(deal.escrow_subaccount.clone()),
+        treasury_account(),
+        amount,
+    )
+    .await?;
+    Ok(Some(CollectedEscrowFee {
+        deal_id,
+        asset: deal.asset,
+        amount,
+        block_index,
+    }))
 }
