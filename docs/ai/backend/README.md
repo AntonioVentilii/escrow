@@ -35,8 +35,9 @@ Read it once per session.
 
 - **Rust + `ic-cdk` + `candid`.** Single canister, single workspace.
   Toolchain pinned via `rust-toolchain.toml`.
-- **Storage:** `BTreeMap<DealId, Deal>` in a thread-local `RefCell`,
-  serialised to stable memory on `pre_upgrade` / `post_upgrade`. The
+- **Storage:** deals, disputes and arbitrators in `ic-stable-structures`
+  `StableBTreeMap`s, so upgrades copy nothing but the small `Config`
+  (see [`patterns.md`](./patterns.md#stable-storage-and-upgrades)). The
   `memory.rs` accessor API (`with_deal`, `with_deals`) is the single
   legal way to touch storage.
 - **Standards compliance:** ICRC-1 / ICRC-2 (token transfers via the

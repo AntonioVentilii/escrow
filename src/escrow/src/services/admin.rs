@@ -22,7 +22,7 @@ use crate::{
     memory::{get_deal, lock_deal, next_fee_batch, CONFIG},
     subaccounts::treasury_subaccount,
     types::{asset::Asset, deal::DealId, ledger_types::Account},
-    validation::is_fee_collectable,
+    validation::{self, is_fee_collectable},
 };
 
 /// Most concluded deals one `admin_collect_escrow_fees` call checks: a
@@ -35,7 +35,8 @@ pub const MAX_FEE_COLLECTION_BATCH: u32 = 50;
 ///
 /// Only the canister id is stored: the token's symbol, decimals and
 /// fee are read from the ledger when needed, so a new token needs no
-/// release. Refuses the anonymous principal, which no ledger can be.
+/// release. Refuses the anonymous principal, which no ledger can be,
+/// and a ledger past `validation::MAX_ALLOWED_LEDGERS`.
 pub fn add_allowed_ledger(ledger: Principal) -> Result<(), EscrowError> {
     if ledger == Principal::anonymous() {
         return Err(EscrowError::ValidationError(
@@ -44,11 +45,13 @@ pub fn add_allowed_ledger(ledger: Principal) -> Result<(), EscrowError> {
     }
     CONFIG.with(|c| {
         let mut config = c.borrow_mut();
-        if !config.allowed_ledgers.contains(&ledger) {
-            config.allowed_ledgers.push(ledger);
+        if config.allowed_ledgers.contains(&ledger) {
+            return Ok(());
         }
-    });
-    Ok(())
+        validation::validate_allowed_ledger_count(config.allowed_ledgers.len().saturating_add(1))?;
+        config.allowed_ledgers.push(ledger);
+        Ok(())
+    })
 }
 
 /// Removes `ledger` from the ICRC ledgers a deal may settle in.

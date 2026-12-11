@@ -1439,7 +1439,7 @@ pub fn list_for_caller(caller: Principal, args: &ListMyDisputesArgs) -> Vec<Disp
                 });
                 on_panel || party
             })
-            .map(|d| DisputeView::for_viewer(d, caller))
+            .map(|d| DisputeView::for_viewer(&d, caller))
             .collect();
         matched.sort_by_key(|d| Reverse(d.opened_at_ns));
         matched.into_iter().skip(offset).take(limit).collect()

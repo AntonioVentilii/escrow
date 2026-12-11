@@ -50,7 +50,7 @@ pub fn compute(principal: Principal) -> ReliabilityScore {
                     .dispute
                     .and_then(memory::get_dispute)
                     .is_some_and(|d| matches!(d.outcome, Some(DisputeOutcome::Withdrawn { .. })));
-                counts_for(deal, principal, withdrawn)
+                counts_for(&deal, principal, withdrawn)
             })
             .fold((0_u32, 0_u32), |(positive, concluded), in_favour| {
                 (

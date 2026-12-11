@@ -142,7 +142,6 @@ pub fn list(args: &ListArbitratorsArgs) -> Vec<ArbitratorProfile> {
             })
             .skip(offset)
             .take(limit)
-            .cloned()
             .collect()
     })
 }

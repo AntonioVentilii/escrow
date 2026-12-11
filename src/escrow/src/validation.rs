@@ -245,15 +245,33 @@ pub fn validate_config(cfg: &Config) -> Result<(), EscrowError> {
     validate_allowed_ledgers(cfg)
 }
 
+/// Most ledgers `Config.allowed_ledgers` may list. `Config` is the one
+/// piece of state `pre_upgrade` still serialises, so it must stay
+/// bounded: an upgrade's cost may not grow with what a controller adds.
+pub const MAX_ALLOWED_LEDGERS: usize = 100;
+
 /// Refuses a ledger listed twice in `Config.allowed_ledgers`, so
-/// removing it once really removes it.
+/// removing it once really removes it, and a list longer than
+/// [`MAX_ALLOWED_LEDGERS`].
 fn validate_allowed_ledgers(cfg: &Config) -> Result<(), EscrowError> {
+    validate_allowed_ledger_count(cfg.allowed_ledgers.len())?;
     for (i, ledger) in cfg.allowed_ledgers.iter().enumerate() {
         if cfg.allowed_ledgers[..i].contains(ledger) {
             return Err(EscrowError::ValidationError(format!(
                 "ledger {ledger} is listed twice in allowed_ledgers",
             )));
         }
+    }
+    Ok(())
+}
+
+/// Refuses an allowed-ledger list of `count` entries when it is longer
+/// than [`MAX_ALLOWED_LEDGERS`].
+pub fn validate_allowed_ledger_count(count: usize) -> Result<(), EscrowError> {
+    if count > MAX_ALLOWED_LEDGERS {
+        return Err(EscrowError::ValidationError(format!(
+            "allowed_ledgers may list at most {MAX_ALLOWED_LEDGERS} ledgers, got {count}",
+        )));
     }
     Ok(())
 }
@@ -2375,8 +2393,14 @@ mod evidence_count_tests {
 mod allowed_ledger_tests {
     use candid::Principal;
 
-    use super::validate_allowed_ledger;
+    use super::{validate_allowed_ledger, validate_allowed_ledger_count, MAX_ALLOWED_LEDGERS};
     use crate::api::deals::errors::EscrowError;
+
+    #[test]
+    fn allowed_ledgers_may_reach_the_cap_but_not_pass_it() {
+        assert!(validate_allowed_ledger_count(MAX_ALLOWED_LEDGERS).is_ok());
+        assert!(validate_allowed_ledger_count(MAX_ALLOWED_LEDGERS + 1).is_err());
+    }
 
     fn ledger(id: u8) -> Principal {
         Principal::from_slice(&[id])

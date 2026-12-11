@@ -481,6 +481,14 @@ backward-compat (the existing precedent on `StableState.deals` /
 pattern). The current required-field choice is a "dev-mode now,
 add `Option` wrappers when there's anything to migrate" stance.
 
+**Update (issue #91).** Deals, disputes and arbitrators have since
+moved to `ic-stable-structures` maps, so there is no `StableState`
+snapshot any more: each entry is decoded when it is read. A new
+required field still breaks the entries written before it, so new
+fields on stored types are `Option<T>` unless the change ships with a
+reinstall. The rule now lives in
+[`docs/ai/backend/patterns.md`](../ai/backend/patterns.md#stable-storage-and-upgrades).
+
 ## Out of scope
 
 - Per-token `escrow_fee` (one knob serves all tokens; non-ICP tokens

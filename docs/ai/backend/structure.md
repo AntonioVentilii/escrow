@@ -43,10 +43,11 @@ src/escrow/src/
 │   ├── dispute.rs          `Dispute`, `DisputeConfig`, `DisputePhase`, `DisputeOutcome`, `Vote`, `PanelMember`, `Evidence`.
 │   ├── icrc7.rs            ICRC-7 / ICRC-16 `Value`, ownership helpers, metadata builders.
 │   ├── ledger_types.rs     ICRC-1 / -2 `Account` + transfer types (re-exported to api).
-│   └── state.rs            Canister `Config` + `StableState` for persistence.
+│   └── state.rs            Canister `Config` + the default allowed ledgers.
 │
-├── memory.rs               Thread-local `STATE` cell, atomic ID alloc,
-│                           save/restore on upgrade, processing locks.
+├── memory.rs               Stable-memory layout (`MemoryId`s), stable maps of deals /
+│                           disputes / arbitrators, atomic ID alloc, `Config` save/restore
+│                           on upgrade, processing locks.
 ├── ledger.rs               ICRC-1 / -2 inter-canister call helpers; `raw_rand` wrapper.
 ├── subaccounts.rs          Deterministic per-deal subaccount derivation.
 ├── validation.rs           State-machine + consent + input validation.

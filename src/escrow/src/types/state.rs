@@ -1,12 +1,6 @@
-use std::collections::BTreeMap;
-
 use candid::{CandidType, Deserialize, Principal};
 
-use super::{
-    arbitrator::ArbitratorProfile,
-    deal::{Deal, DealId},
-    dispute::{Dispute, DisputeConfig, DisputeId},
-};
+use super::dispute::DisputeConfig;
 
 /// Default escrow service fee, as a multiple of the deal ledger's own
 /// transfer fee. The fee in tokens is computed from the live ledger
@@ -113,17 +107,6 @@ impl Default for Config {
                 .collect(),
         }
     }
-}
-
-/// Complete state of the Escrow canister for persistence.
-#[derive(CandidType, Deserialize, Clone, Debug)]
-pub struct StableState {
-    pub config: Config,
-    pub deals: BTreeMap<DealId, Deal>,
-    pub next_deal_id: DealId,
-    pub disputes: BTreeMap<DisputeId, Dispute>,
-    pub next_dispute_id: DisputeId,
-    pub arbitrators: BTreeMap<Principal, ArbitratorProfile>,
 }
 
 #[cfg(test)]
