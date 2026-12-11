@@ -30,7 +30,7 @@ src/escrow/src/
 │   ├── arbitrators.rs      Curated arbitrator registry (register, status changes, eligibility).
 │   ├── deals.rs            create / accept / reclaim / cancel / consent / reject / sign. Money flows on first action.
 │   ├── disputes.rs         Dispute lifecycle: panel draw, evidence, votes, finalize / withdraw payouts, auto-finalize.
-│   ├── expiry.rs           Expired-deal dispatcher: tip → refund payer; bound → auto-YES tally.
+│   ├── expiry.rs           Expired-deal dispatcher: tip → refund payer; bound → expiry policy, then tally.
 │   ├── housekeeping.rs     Two repeating timers (every 5 minutes): the expiry sweep and the dispute auto-finalize.
 │   ├── icrc7.rs            ICRC-7 service logic (token metadata, ownership, transfer rejection).
 │   └── reliability.rs      Reliability score (deals as payer or recipient) + open-deal limit checked at create.
@@ -135,8 +135,9 @@ See [`patterns.md#errors`](./patterns.md#errors) for the full taxonomy.
 `DealStatus` transitions are gated by the `validate_can_*` family in
 `validation.rs`. The current valid edges (RFC-001 added the `Disputed`,
 `ArbitratedSettled`, `ArbitratedRefunded` triple; the two-signature
-tally + `Aborted` + auto-YES expiry rule landed in PR #41 without a
-preceding RFC; PR #41 also restructured the create / consent flow into
+tally + `Aborted` + a fixed auto-YES expiry rule landed in PR #41
+without a preceding RFC, and PR #113 replaced that rule with the
+per-deal `expiry_policy`; PR #41 also restructured the create / consent flow into
 the **commit-at-first-action** model — `fund_deal` was removed and
 money now moves on each party's first interaction with the deal):
 
@@ -163,7 +164,7 @@ money now moves on each party's first interaction with the deal):
                                                                 ├─ no majority ──▶ Disputed (silent arbitrators replaced, new round, Q9)
                                                                 └─ Q12 withdrawn ─▶ ArbitratedSettled / ArbitratedRefunded
 
-EXPIRY (bound deal):     auto-YES rule applied → re-tally → Settled / Aborted / Disputed
+EXPIRY (bound deal):     expiry_policy fills in Empty signatures → re-tally → Settled / Aborted / Disputed
 EXPIRY (tip):            refund payer → Refunded (also via manual reclaim_deal)
 ```
 

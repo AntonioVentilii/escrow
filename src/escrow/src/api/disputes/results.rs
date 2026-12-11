@@ -37,7 +37,8 @@ candid_result!(GetPublicDisputeResult, PublicDisputeView);
 
 /// Full dispute view returned to authorised callers (parties of the
 /// parent deal + arbitrators on the panel). Mirrors the shape of
-/// [`crate::types::dispute::Dispute`] one-to-one for simplicity.
+/// [`crate::types::dispute::Dispute`], built for the caller: see
+/// `panel` for which votes they see.
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub struct DisputeView {
     pub id: DisputeId,
@@ -47,6 +48,10 @@ pub struct DisputeView {
     pub phase: DisputePhase,
     pub evidence_deadline_ns: u64,
     pub voting_deadline_ns: u64,
+    /// Every seat of the panel. Until the dispute is `Resolved`, through
+    /// every voting round, the vote of each seat is `None` for everyone
+    /// but the arbitrator who cast it: the parties see no vote at all.
+    /// Once `Resolved`, everyone sees every vote.
     pub panel: Vec<PanelMember>,
     pub evidence: Vec<Evidence>,
     pub arbitration_fee: u128,
@@ -56,8 +61,25 @@ pub struct DisputeView {
     pub replaced_arbitrators: Vec<Principal>,
 }
 
-impl From<&Dispute> for DisputeView {
-    fn from(d: &Dispute) -> Self {
+impl DisputeView {
+    /// Builds the view `viewer` may see. There is deliberately no
+    /// unmasked conversion from [`Dispute`], so no reply can carry the
+    /// votes of an open dispute by mistake.
+    #[must_use]
+    pub fn for_viewer(d: &Dispute, viewer: Principal) -> Self {
+        let disclosed = d.results_disclosed();
+        let panel = d
+            .panel
+            .iter()
+            .map(|m| PanelMember {
+                vote: if disclosed || m.principal == viewer {
+                    m.vote.clone()
+                } else {
+                    None
+                },
+                ..m.clone()
+            })
+            .collect();
         Self {
             id: d.id,
             deal_id: d.deal_id,
@@ -66,7 +88,7 @@ impl From<&Dispute> for DisputeView {
             phase: d.phase.clone(),
             evidence_deadline_ns: d.evidence_deadline_ns,
             voting_deadline_ns: d.voting_deadline_ns,
-            panel: d.panel.clone(),
+            panel,
             evidence: d.evidence.clone(),
             arbitration_fee: d.arbitration_fee,
             outcome: d.outcome.clone(),
@@ -128,7 +150,7 @@ impl From<&Dispute> for PublicDisputeView {
         // before the canister has finished applying it. Gating both
         // fields on `phase == Resolved` keeps the public view
         // monotonic with the dispute's externally-visible state.
-        let resolved = matches!(d.phase, DisputePhase::Resolved);
+        let resolved = d.results_disclosed();
         let outcome = if resolved { d.outcome.clone() } else { None };
         let tally = if resolved {
             d.outcome.as_ref().map(|o| match o {
@@ -166,8 +188,8 @@ impl From<&Dispute> for PublicDisputeView {
 mod tests {
     use candid::Principal;
 
-    use super::PublicDisputeView;
-    use crate::types::dispute::{Dispute, DisputeOutcome, DisputePhase, Vote};
+    use super::{DisputeView, PublicDisputeView};
+    use crate::types::dispute::{Dispute, DisputeOutcome, DisputePhase, PanelMember, Vote};
 
     fn make_dispute(phase: DisputePhase, outcome: Option<DisputeOutcome>) -> Dispute {
         Dispute {
@@ -237,5 +259,69 @@ mod tests {
         let view = PublicDisputeView::from(&dispute);
         assert!(matches!(view.outcome, Some(DisputeOutcome::Settled { .. })));
         assert!(view.tally.is_some());
+    }
+
+    fn arbitrator(id: u8) -> Principal {
+        Principal::from_slice(&[20 + id])
+    }
+
+    /// Three seats: the first voted CC, the second IC, the third is silent.
+    fn with_votes(phase: DisputePhase) -> Dispute {
+        let votes = [
+            Some(Vote::ConcludedCorrectly),
+            Some(Vote::IncorrectlyConcluded),
+            None,
+        ];
+        let mut dispute = make_dispute(phase, None);
+        dispute.panel = votes
+            .into_iter()
+            .zip(0_u8..)
+            .map(|(vote, i)| PanelMember {
+                principal: arbitrator(i),
+                vote,
+                paid_at_ns: None,
+                payout_tx: None,
+            })
+            .collect();
+        dispute
+    }
+
+    fn votes(view: &DisputeView) -> Vec<Option<Vote>> {
+        view.panel.iter().map(|m| m.vote.clone()).collect()
+    }
+
+    #[test]
+    fn an_arbitrator_sees_only_their_own_vote_before_resolution() {
+        for phase in [DisputePhase::Evidence, DisputePhase::Voting] {
+            let dispute = with_votes(phase);
+            let view = DisputeView::for_viewer(&dispute, arbitrator(1));
+            assert_eq!(
+                votes(&view),
+                vec![None, Some(Vote::IncorrectlyConcluded), None]
+            );
+            let seats: Vec<Principal> = view.panel.iter().map(|m| m.principal).collect();
+            assert_eq!(seats, vec![arbitrator(0), arbitrator(1), arbitrator(2)]);
+        }
+    }
+
+    #[test]
+    fn a_party_sees_no_vote_before_resolution() {
+        let dispute = with_votes(DisputePhase::Voting);
+        let view = DisputeView::for_viewer(&dispute, dispute.opened_by);
+        assert_eq!(votes(&view), vec![None, None, None]);
+        assert_eq!(view.panel.len(), 3, "the panel itself stays visible");
+    }
+
+    #[test]
+    fn everyone_sees_every_vote_once_resolved() {
+        let dispute = with_votes(DisputePhase::Resolved);
+        let all = vec![
+            Some(Vote::ConcludedCorrectly),
+            Some(Vote::IncorrectlyConcluded),
+            None,
+        ];
+        for viewer in [dispute.opened_by, arbitrator(1), arbitrator(2)] {
+            assert_eq!(votes(&DisputeView::for_viewer(&dispute, viewer)), all);
+        }
     }
 }

@@ -766,11 +766,12 @@ fn assert_no_deal_stored(escrow: &PicCanister) {
 }
 
 // ---------------------------------------------------------------------------
-// Auto-YES expiry: bound deals where neither party signed default to
-// `Yes` for both parties at expiry → settle to recipient (silence =
-// release). Both `reclaim_deal` (manual, payer-initiated) and the
-// `process_expired_deals` housekeeping sweep dispatch through the
-// same `services::expiry::dispatch_one_expired` path so they produce
+// Default expiry policy (`ReleaseToRecipient`): bound deals where
+// neither party signed count as `Yes` for both parties at expiry →
+// settle to recipient (silence = release). Both `reclaim_deal`
+// (manual, payer-initiated) and the `process_expired_deals`
+// housekeeping sweep dispatch through the same
+// `services::expiry::dispatch_one_expired` path so they produce
 // identical settlement money flow.
 // ---------------------------------------------------------------------------
 
@@ -794,7 +795,7 @@ fn reclaim_deal_auto_settles_bound_deal_when_both_silent_at_expiry() {
 
     // Manual reclaim by the payer on a bound deal AFTER expiry now
     // routes through the expiry auto-tally dispatcher. With both
-    // signatures `Empty`, the auto-YES rule upgrades both to `Yes`,
+    // signatures `Empty`, the default expiry policy counts both as `Yes`,
     // tally is BothYes → settle to recipient. The payer does NOT
     // get a refund — this is the diagram's "silence = release"
     // behaviour, opposite to the legacy `reclaim → Refunded`.
