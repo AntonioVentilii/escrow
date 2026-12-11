@@ -896,12 +896,15 @@ type PublicDisputeView = record {
 };
 // Public view of a principal's reliability score.
 type ReliabilityView = record {
-	// Total concluded deals (positive + counterparty rejections).
+	// Concluded deals, as payer or recipient, that count for the
+	// principal: `positive` plus lost disputes and invitations the
+	// counterparty rejected.
 	concluded : nat32;
 	// Reliability percentage (0–100), or `None` when there is not enough
 	// deal history to produce a meaningful score.
 	score : opt nat32;
-	// Deals that ended positively (Settled or Refunded).
+	// Concluded deals, as payer or recipient, that count in the
+	// principal's favour.
 	positive : nat32
 };
 // Per-party feedback signature recorded on a `Funded` bound deal.

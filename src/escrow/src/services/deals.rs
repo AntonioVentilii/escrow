@@ -89,7 +89,6 @@ pub async fn create(
 ) -> Result<DealView, EscrowError> {
     validation::validate_create(args.amount, args.expires_at_ns, now)?;
     validation::validate_metadata(args.title.as_deref(), args.note.as_deref())?;
-    validation::validate_caller_deal_limit(caller)?;
     reliability::validate(caller)?;
 
     // Per-deal panel_size override — validate against the active
@@ -151,6 +150,12 @@ pub async fn create(
     }
 
     let claim_code = generate_claim_code().await?;
+
+    // Checked again after the last await, so the check and the insert
+    // below run in one message: two concurrent creates by the same
+    // caller both passed the first check while the other was waiting
+    // on the ledger or `raw_rand`, and only one may take the last slot.
+    reliability::validate(caller)?;
 
     let metadata = if args.title.is_some() || args.note.is_some() {
         Some(DealMetadata {

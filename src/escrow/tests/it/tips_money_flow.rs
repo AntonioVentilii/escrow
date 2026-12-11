@@ -260,21 +260,26 @@ fn tip_without_approval_reports_the_ledger_error() {
 
 #[test]
 fn process_expired_deals_handles_at_most_one_batch_per_call() {
-    // One more expired tip than a batch holds. Two payers, because one
-    // principal may only have 50 active deals.
+    // One more expired tip than a batch holds, three per payer: a
+    // principal without history may only have three open deals.
+    let creators: Vec<Principal> = (0..17_u8)
+        .map(|i| Principal::from_slice(&[50, i]))
+        .collect();
     let pic = Arc::new(PocketIc::new());
     let escrow = PicCanisterBuilder::new("escrow")
         .with_controllers(vec![admin()])
         .deploy_to(&pic);
-    let ledger = IcrcLedgerBuilder::new()
-        .with_initial_balance(payer(), 1_000_000_000_000)
-        .with_initial_balance(claimer(), 1_000_000_000_000)
+    let ledger = creators
+        .iter()
+        .fold(IcrcLedgerBuilder::new(), |builder, creator| {
+            builder.with_initial_balance(*creator, 1_000_000_000_000)
+        })
         .deploy_to(&pic);
     ledger.allow_in(&escrow, admin());
     let expires_at_ns = pic.get_time().as_nanos_since_unix_epoch()
         + u64::try_from(Duration::from_mins(1).as_nanos()).expect("1m fits in u64 ns");
     for i in 0..51 {
-        let creator = if i < 26 { payer() } else { claimer() };
+        let creator = creators[i / 3];
         ledger.approve(creator, escrow.canister_id(), AMOUNT + ledger.fee);
         let args = CreateDealArgs {
             amount: AMOUNT,
