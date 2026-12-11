@@ -7,7 +7,7 @@
 use core::cmp::{Ordering, Reverse};
 
 use candid::Principal;
-use ic_cdk::api::{canister_self, time};
+use ic_cdk::api::canister_self;
 
 use crate::{
     api::{
@@ -17,11 +17,11 @@ use crate::{
             results::{DisputeView, PublicDisputeView},
         },
     },
-    ledger::{self, TransferLeg},
+    ledger::{self, send_deal_transfer},
     memory::{
-        deal_transfer_key, get_arbitrator, get_deal, get_dispute as load_dispute,
-        insert_new_dispute, lock_deal, next_dispute_batch, with_arbitrator, with_arbitrators,
-        with_deal, with_dispute, with_disputes, CONFIG,
+        get_arbitrator, get_deal, get_dispute as load_dispute, insert_new_dispute, lock_deal,
+        next_dispute_batch, with_arbitrator, with_arbitrators, with_deal, with_dispute,
+        with_disputes, CONFIG,
     },
     types::{
         arbitrator::{ArbitratorProfile, ArbitratorStatus},
@@ -30,7 +30,7 @@ use crate::{
             Dispute, DisputeConfig, DisputeId, DisputeOutcome, DisputePhase, Evidence, PanelMember,
             Vote,
         },
-        ledger_types::Account,
+        ledger_types::{Account, TransferLeg},
     },
     validation,
 };
@@ -96,7 +96,6 @@ pub fn split_unused_reserve(arbitration_fee: u128, paid_to_panel: u128) -> (u128
 /// twice. A share that does not cover the ledger fee stays in the
 /// subaccount as dust.
 async fn refund_unused_reserve(
-    token_ledger: Principal,
     deal: &Deal,
     dispute_id: DisputeId,
     prevailing: Principal,
@@ -116,16 +115,15 @@ async fn refund_unused_reserve(
     } else {
         deal.payer.ok_or(EscrowError::PayerNotSet)?
     };
-    let key = deal_transfer_key(deal.id, TransferLeg::UnusedReserveReturn, time())?;
-    let block_index = ledger::transfer(
-        token_ledger,
-        Some(deal.escrow_subaccount.clone()),
+    let block_index = send_deal_transfer(
+        deal.id,
+        TransferLeg::UnusedReserveReturn,
+        None,
         Account {
             owner: other,
             subaccount: None,
         },
         refund,
-        key,
     )
     .await?;
     with_dispute(dispute_id, |d| {
@@ -739,7 +737,6 @@ async fn finalize_locked(
 
     // 4: per-arbitrator fan-out.
     if fee_per_arbitrator > 0 {
-        let escrow_account = deal.escrow_subaccount.clone();
         let dispute_id = dispute.id;
 
         // We can't borrow `dispute.panel` across an await — clone the slice
@@ -759,13 +756,12 @@ async fn finalize_locked(
                 owner: member.principal,
                 subaccount: None,
             };
-            let key = deal_transfer_key(deal.id, TransferLeg::ArbitratorFee, time())?;
-            let block_index = ledger::transfer(
-                token_ledger,
-                Some(escrow_account.clone()),
+            let block_index = send_deal_transfer(
+                deal.id,
+                TransferLeg::ArbitratorFee,
+                None,
                 arb_account,
                 fee_per_arbitrator,
-                key,
             )
             .await?;
             with_dispute(dispute_id, |d| {
@@ -823,7 +819,6 @@ async fn finalize_locked(
         }
     };
     refund_unused_reserve(
-        token_ledger,
         &deal,
         dispute.id,
         prevailing_principal,
@@ -836,13 +831,12 @@ async fn finalize_locked(
         owner: prevailing_principal,
         subaccount: None,
     };
-    let key = deal_transfer_key(deal.id, TransferLeg::DisputePayout, time())?;
-    let prevailing_block_index = ledger::transfer(
-        token_ledger,
-        Some(deal.escrow_subaccount.clone()),
+    let prevailing_block_index = send_deal_transfer(
+        deal.id,
+        TransferLeg::DisputePayout,
+        None,
         prevailing_account,
         prevailing_payout,
-        key,
     )
     .await?;
 
@@ -1161,7 +1155,6 @@ async fn withdraw_finalize_locked(
     let ledger_fee = ledger::fee(token_ledger).await?;
 
     if fee_per_arbitrator > 0 {
-        let escrow_account = deal.escrow_subaccount.clone();
         let dispute_id = dispute.id;
         let panel_snapshot: Vec<PanelMember> = dispute.panel.clone();
         for member in panel_snapshot {
@@ -1172,13 +1165,12 @@ async fn withdraw_finalize_locked(
                 owner: member.principal,
                 subaccount: None,
             };
-            let key = deal_transfer_key(deal.id, TransferLeg::ArbitratorFee, time())?;
-            let block_index = ledger::transfer(
-                token_ledger,
-                Some(escrow_account.clone()),
+            let block_index = send_deal_transfer(
+                deal.id,
+                TransferLeg::ArbitratorFee,
+                None,
                 arb_account,
                 fee_per_arbitrator,
-                key,
             )
             .await?;
             with_dispute(dispute_id, |d| {
@@ -1229,7 +1221,6 @@ async fn withdraw_finalize_locked(
         }
     };
     refund_unused_reserve(
-        token_ledger,
         &deal,
         dispute.id,
         prevailing_principal,
@@ -1242,13 +1233,12 @@ async fn withdraw_finalize_locked(
         owner: prevailing_principal,
         subaccount: None,
     };
-    let key = deal_transfer_key(deal.id, TransferLeg::DisputePayout, time())?;
-    let prevailing_block_index = ledger::transfer(
-        token_ledger,
-        Some(deal.escrow_subaccount.clone()),
+    let prevailing_block_index = send_deal_transfer(
+        deal.id,
+        TransferLeg::DisputePayout,
+        None,
         prevailing_account,
         prevailing_payout,
-        key,
     )
     .await?;
 
@@ -1542,7 +1532,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
-            transfer_created_at_ns: None,
+            pending_transfer: None,
             awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),
         })

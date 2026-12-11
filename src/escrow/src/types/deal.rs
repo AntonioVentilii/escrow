@@ -1,6 +1,6 @@
 use candid::{CandidType, Deserialize, Principal};
 
-use crate::types::{asset::Asset, dispute::DisputeId};
+use crate::types::{asset::Asset, dispute::DisputeId, ledger_types::PendingTransfer};
 
 pub type DealId = u64;
 
@@ -224,14 +224,13 @@ pub struct Deal {
     /// same payout: a retry skips the transfer already made, and
     /// signing or opening a dispute is refused. `None` otherwise.
     pub pending_payout: Option<PendingPayout>,
-    /// The `created_at_time` the deal's ledger transfers carry,
-    /// recorded before the first of them is sent and reused while the
-    /// ledger still deduplicates it (`ledger::reusable_created_at_time`),
-    /// so a retried transfer is the same transaction and cannot pay
-    /// twice. Bookkeeping for the ledger rather than a change of the
-    /// deal, so recording it does not move `updated_at_ns`. `None`
-    /// until the first transfer, and on deals stored before it existed.
-    pub transfer_created_at_ns: Option<u64>,
+    /// A transfer of the deal that was sent but whose outcome is not
+    /// stored yet, recorded before it goes out so a retry resends the
+    /// exact same transaction (`ledger::send_deal_transfer`). Cleared
+    /// once the outcome is known. Bookkeeping for the ledger rather
+    /// than a change of the deal, so it does not move `updated_at_ns`.
+    /// `None` otherwise, and on deals stored before it existed.
+    pub pending_transfer: Option<PendingTransfer>,
     /// When the expiry sweep first found too few eligible arbitrators
     /// to open this deal's dispute. The deal stays `Funded`, its funds
     /// untouched, and the sweep tries again on every round with the

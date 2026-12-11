@@ -18,10 +18,14 @@ use crate::{
         admin::results::{CollectedEscrowFee, EscrowFeeCollection, EscrowFeeCollectionError},
         deals::errors::EscrowError,
     },
-    ledger::{self, TransferKey, TransferLeg},
+    ledger::{self, TransferKey},
     memory::{get_deal, lock_deal, next_fee_batch, CONFIG},
     subaccounts::treasury_subaccount,
-    types::{asset::Asset, deal::DealId, ledger_types::Account},
+    types::{
+        asset::Asset,
+        deal::DealId,
+        ledger_types::{Account, TransferLeg},
+    },
     validation::{self, is_fee_collectable},
 };
 

@@ -236,13 +236,19 @@ struct InitArgs {
     feature_flags: Option<FeatureFlags>,
 }
 
+/// The part of the ledger's upgrade arguments the tests set; every
+/// field left out keeps its value.
+#[derive(CandidType, Clone, Debug)]
+struct UpgradeArgs {
+    transfer_fee: Option<Nat>,
+}
+
 #[derive(CandidType, Clone, Debug)]
 enum LedgerArg {
     // Box the large `InitArgs` (~400 B) so the variants stay
     // roughly balanced in size — pedantic clippy flags otherwise.
     Init(Box<InitArgs>),
-    #[expect(dead_code)] // Reserved for future upgrade-path tests.
-    Upgrade(Option<()>),
+    Upgrade(Option<UpgradeArgs>),
 }
 
 #[derive(CandidType, Clone, Debug)]
@@ -435,11 +441,34 @@ impl IcrcLedger {
         memo: Vec<u8>,
         created_at_time: u64,
     ) -> Result<u128, TransferError> {
+        self.transfer_with_fee_as(
+            caller,
+            from_subaccount,
+            to,
+            amount,
+            None,
+            memo,
+            created_at_time,
+        )
+    }
+
+    /// [`Self::transfer_as`] with an explicit `fee` argument.
+    #[expect(clippy::too_many_arguments)]
+    pub fn transfer_with_fee_as(
+        &self,
+        caller: Principal,
+        from_subaccount: Option<Vec<u8>>,
+        to: Account,
+        amount: u128,
+        fee: Option<u128>,
+        memo: Vec<u8>,
+        created_at_time: u64,
+    ) -> Result<u128, TransferError> {
         let arg = TransferArg {
             from_subaccount,
             to,
             amount: Nat::from(amount),
-            fee: None,
+            fee: fee.map(Nat::from),
             memo: Some(memo),
             created_at_time: Some(created_at_time),
         };
@@ -473,6 +502,36 @@ impl IcrcLedger {
             .update_call(caller, "icrc2_transfer_from", (arg,))
             .expect("ledger icrc2_transfer_from call");
         result.map(|block| nat_to_u128(&block))
+    }
+
+    /// Upgrades the ledger with a new transfer fee, the way a token's
+    /// fee can change while deals are open. `fee` keeps the old value:
+    /// tests compute the amounts of transfers made before the change.
+    pub fn change_transfer_fee(&self, fee: u128) {
+        let wasm_path = icrc1_ledger_wasm_path();
+        let wasm_bytes = fs::read(&wasm_path)
+            .unwrap_or_else(|e| panic!("read icrc1 ledger wasm at {}: {e}", wasm_path.display()));
+        let arg = encode_one(LedgerArg::Upgrade(Some(UpgradeArgs {
+            transfer_fee: Some(Nat::from(fee)),
+        })))
+        .expect("encode ledger upgrade arg");
+        self.pic
+            .upgrade_canister(self.canister_id, wasm_bytes, arg, Some(LEDGER_CONTROLLER))
+            .expect("upgrade ledger");
+    }
+
+    /// Stops the ledger, so every call to it is rejected until
+    /// [`Self::start`].
+    pub fn stop(&self) {
+        self.pic
+            .stop_canister(self.canister_id, Some(LEDGER_CONTROLLER))
+            .expect("stop ledger");
+    }
+
+    pub fn start(&self) {
+        self.pic
+            .start_canister(self.canister_id, Some(LEDGER_CONTROLLER))
+            .expect("start ledger");
     }
 
     /// Returns the transfer recorded in the latest block of the ledger.
@@ -533,6 +592,9 @@ impl IcrcLedger {
     }
 }
 
+/// The controller every test ledger is installed with.
+const LEDGER_CONTROLLER: Principal = Principal::from_slice(&[10, 0, 1]);
+
 /// Builder for installing an ICRC-1 / ICRC-2 ledger in a pocket-ic
 /// instance. Defaults:
 ///   - Symbol = `TEST`, name = `Test Token`, decimals = 8
@@ -559,7 +621,7 @@ impl IcrcLedgerBuilder {
             decimals: 8,
             minter: Principal::from_slice(&[10, 0, 0]),
             initial_balances: Vec::new(),
-            controllers: vec![Principal::from_slice(&[10, 0, 1])],
+            controllers: vec![LEDGER_CONTROLLER],
             subnet: None,
         }
     }

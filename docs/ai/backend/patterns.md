@@ -192,13 +192,16 @@ lands, and a retry skips what is already recorded:
   signing and opening a dispute.
 - Dispute payouts mark each panel member with `paid_at_ns`.
 
-These records cover a transfer whose reply came back. One that landed
-while its reply was lost (the canister trapped after the call) is
-covered by the ledger's deduplication instead: the retry carries the
-same `TransferKey` (see [ICRC ledger calls](#icrc-ledger-calls)). Test
-it by sending that exact transaction to the ledger as the escrow
-canister before the escrow's own attempt (`IcrcLedger::transfer_as`,
-see `tests/it/ledger_dedup.rs`).
+These records cover a transfer whose reply came back. One whose
+outcome is unknown (the canister trapped after the call, a reject that
+may have left the ledger changed, an unreadable reply) is covered by
+`Deal.pending_transfer` and the ledger's deduplication instead (see
+[ICRC ledger calls](#icrc-ledger-calls)). Test it with the ledger on a
+subnet that runs before the escrow's in each round (the NNS subnet in
+`tests/it/ledger_dedup.rs`): stop it once the record appears, so the
+transfer meets a stopped ledger, then send the recorded transaction to
+the ledger as the escrow canister (`IcrcLedger::transfer_as`) before
+the escrow's own retry.
 
 Test the stop between two transfers with the ledger on a second
 subnet (`IcrcLedgerBuilder::on_subnet`): on one subnet both transfers
@@ -288,29 +291,45 @@ pub async fn transfer_from(
 - Two-step error mapping: `LedgerError` for transport / decoding
   failures, `TransferFailed` for ledger-accepted-but-failed responses.
 - Every outgoing transfer carries a `TransferKey`: a `created_at_time`
-  and a memo (the `TransferLeg` code, then the deal id big-endian).
-  The ledger deduplicates a transaction sent again with the same
-  arguments inside its window and answers `Duplicate`, which the
-  helpers return as the block index of the first attempt. A deal's
-  transfers take their key from `memory::deal_transfer_key(deal_id,
-leg, time())`, called right before the transfer: it records
-  `Deal.transfer_created_at_ns` on the first transfer and reuses it
-  while it is younger than `ledger::CREATED_AT_TIME_REUSE_NS` (an hour
-  short of `ledger::LEDGER_TX_WINDOW_NS`), so a retry after a lost
-  reply is the same transaction. Past that a fresh time is taken, as
-  the ledger would refuse the old one as `TooOld`; dedup then cannot
-  cover the earlier attempt, which is why every leg that lands is
-  still recorded (`pending_payout`, `paid_at_ns`, …).
+  and a memo (the `TransferLeg` code, then the deal id big-endian),
+  and leaves the fee to the ledger (`fee: None`). The ledger
+  deduplicates a transaction sent again with exactly the same
+  arguments inside its transaction window and answers `Duplicate`,
+  which the helpers return as the block index of the first attempt.
+  An explicit fee would defeat that: the ledger checks it before it
+  looks for a duplicate, so after a fee change a resend gets `BadFee`
+  even when the first attempt landed.
+- A deal's retryable legs (deposits at `consent_deal`, payouts,
+  refunds, returns, dispute payouts) go through
+  `ledger::send_deal_transfer(deal_id, leg, from, to, amount)`, under
+  the deal's lock, storing the returned block in the same message. It
+  records the leg on `Deal.pending_transfer` before sending: accounts,
+  amount, the `created_at_time` taken at that first attempt (per leg,
+  not per deal) and the subaccount balance read just before. A retry
+  of the same leg resends that record exactly, whatever amount the
+  flow computes now. The record is dropped when the leg landed, or
+  when a reply proves it did not (a refusal on the first attempt, or
+  `InsufficientFunds` / `InsufficientAllowance`, which the ledger
+  gives only after its duplicate check).
+- The transaction window is the ledger's own: nothing assumes 24
+  hours. When a resend gets `TooOld`, or a different leg finds a record
+  left behind, the deal subaccount balance against the recorded one
+  decides (`ledger::recorded_transfer_landed`): not landed, the record
+  is dropped and the leg sent anew with a fresh time; landed, nothing
+  is sent and the record stays for a check by hand. The escrow fee
+  collection skips a deal with a record, so only the recorded leg can
+  have lowered the canister's own balance of that deal in between.
 - A new leg gets its own `TransferLeg` variant with the next free
   code. The same economic leg sent by two flows (a refund by the
-  expiry sweep or by `reclaim_deal`) shares one variant, so the
-  ledger deduplicates it across them. Never renumber a code.
-- A transfer whose own record is the ledger balance (the escrow fee
-  collection) takes a fresh `TransferKey::for_deal(id, leg, time())`
-  instead: a reused time would make the ledger mistake a later
-  transfer of the same amount for a retry. A controller-triggered
-  transfer with no deal (treasury withdrawal) takes the time from its
-  caller, so the caller can retry it.
+  expiry sweep or by `reclaim_deal`) shares one variant, so either
+  flow resends the other's record. Never renumber a code.
+- One-shot transfers keep a fresh `TransferKey::for_deal(id, leg,
+time())` and no record: the deposits of `create_deal` (never retried
+  as such), and the escrow fee collection, whose record is the
+  subaccount balance (a reused time would make the ledger mistake a
+  later collection of the same amount for a retry). A
+  controller-triggered transfer with no deal (treasury withdrawal)
+  takes the time from its caller, so the caller can retry it.
 - `Nat` always decoded via `nat_to_u128` (not direct `as u128`).
 - New ICRC method? Add a new helper in `ledger.rs`. Don't inline `Call`
   construction in a service.

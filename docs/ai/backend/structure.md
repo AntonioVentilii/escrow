@@ -48,7 +48,8 @@ src/escrow/src/
 ├── memory.rs               Stable-memory layout (`MemoryId`s), stable maps of deals /
 │                           disputes / arbitrators, atomic ID alloc, `Config` save/restore
 │                           on upgrade, processing locks.
-├── ledger.rs               ICRC-1 / -2 inter-canister call helpers; `raw_rand` wrapper.
+├── ledger.rs               ICRC-1 / -2 inter-canister call helpers (`send_deal_transfer` records
+│                           a deal's in-flight transfer for retries); `raw_rand` wrapper.
 ├── subaccounts.rs          Deterministic per-deal subaccount derivation.
 ├── validation.rs           State-machine + consent + input validation.
 └── guards.rs               Caller authentication guards (`caller_is_not_anonymous`).
