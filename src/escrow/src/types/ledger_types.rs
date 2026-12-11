@@ -155,4 +155,11 @@ pub struct PendingTransfer {
     /// tells whether that attempt landed
     /// (`ledger::recorded_transfer_landed`).
     pub deal_balance_before: u128,
+    /// The ledger fee read for the first attempt, kept for a leg whose
+    /// flow accounts for the fee each transfer paid (the panel
+    /// payouts of a dispute): a resend that the ledger answers with
+    /// `Duplicate` paid the fee of that attempt, not the one read
+    /// for the resend. `None` for the other legs, and for a record
+    /// written before the field existed.
+    pub ledger_fee: Option<u128>,
 }

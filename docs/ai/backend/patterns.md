@@ -194,18 +194,28 @@ lands, and a retry skips what is already recorded:
   `payout_ledger_fee` the transfer cost. A later transfer that
   depends on the earlier ones (the prevailing payout) deducts the
   recorded fees, never the current fee times the number of
-  transfers: the ledger fee can change between two attempts.
+  transfers: the ledger fee can change between two attempts. The
+  panel transfers go through `ledger::send_deal_payout`, which keeps
+  the fee read for the first attempt on the pending transfer and
+  returns it when a resend is answered `Duplicate`, so the fee
+  recorded on the seat is the one the landed transfer paid. The
+  prevailing payout (`PayoutSize::AtMostBalance`) never asks for more
+  than the subaccount holds less one ledger fee, so a wrong record
+  cannot leave the dispute unable to close.
 
 These records cover a transfer whose reply came back. One whose
 outcome is unknown (the canister trapped after the call, a reject that
 may have left the ledger changed, an unreadable reply) is covered by
 `Deal.pending_transfer` and the ledger's deduplication instead (see
 [ICRC ledger calls](#icrc-ledger-calls)). Test it with the ledger on a
-subnet that runs before the escrow's in each round (the NNS subnet in
-`tests/it/ledger_dedup.rs`): stop it once the record appears, so the
-transfer meets a stopped ledger, then send the recorded transaction to
-the ledger as the escrow canister (`IcrcLedger::transfer_as`) before
-the escrow's own retry.
+subnet that runs before the escrow's in each round (the NNS subnet, as
+in `tests/it/ledger_dedup.rs` and
+`Env::with_ledger_on_the_nns_subnet` in
+`tests/it/disputes_money_flow.rs`), with the helpers of
+`tests/it/utils/unanswered.rs`: `leave_unanswered` stops the ledger
+once the record appears, so the transfer meets a stopped ledger, then
+`land_as_escrow` sends the recorded transaction to the ledger as the
+escrow canister before the escrow's own retry.
 
 Test the stop between two transfers with the ledger on a second
 subnet (`IcrcLedgerBuilder::on_subnet`): on one subnet both transfers
@@ -311,7 +321,11 @@ pub async fn transfer_from(
   amount, the `created_at_time` taken at that first attempt (per leg,
   not per deal) and the subaccount balance read just before. A retry
   of the same leg resends that record exactly, whatever amount the
-  flow computes now. The record is dropped when the leg landed, or
+  flow computes now. A flow that accounts for the fee each transfer
+  paid (the panel payouts) uses `ledger::send_deal_payout` instead,
+  which also records the ledger fee read for the first attempt and
+  returns it with the block, and can cap the first attempt at the
+  subaccount balance less one fee (`PayoutSize::AtMostBalance`). The record is dropped when the leg landed, or
   when a reply proves it did not (a refusal on the first attempt, or
   `InsufficientFunds` / `InsufficientAllowance`, which the ledger
   gives only after its duplicate check).
