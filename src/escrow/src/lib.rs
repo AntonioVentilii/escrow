@@ -5,13 +5,13 @@ use crate::{
     api::{
         admin::{
             params::{
-                AdminAllowedLedgerArgs, AdminRegisterArbitratorArgs, AdminSetArbitratorStatusArgs,
-                AdminTreasuryBalanceArgs, AdminTreasuryWithdrawArgs,
+                AdminAllowedLedgerArgs, AdminCollectEscrowFeesArgs, AdminRegisterArbitratorArgs,
+                AdminSetArbitratorStatusArgs, AdminTreasuryBalanceArgs, AdminTreasuryWithdrawArgs,
             },
             results::{
-                AdminRegisterArbitratorResult, AdminSetArbitratorStatusResult,
-                AdminTreasuryBalanceResult, AdminTreasuryWithdrawResult, FeesView,
-                UpdateConfigResult,
+                AdminCollectEscrowFeesResult, AdminRegisterArbitratorResult,
+                AdminSetArbitratorStatusResult, AdminTreasuryBalanceResult,
+                AdminTreasuryWithdrawResult, FeesView, UpdateConfigResult,
             },
         },
         arbitrators::{params::ListArbitratorsArgs, results::DeregisterArbitratorResult},
