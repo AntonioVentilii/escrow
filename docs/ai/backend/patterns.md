@@ -277,6 +277,9 @@ pub async fn transfer_from(
 - Two-step error mapping: `LedgerError` for transport / decoding
   failures, `TransferFailed` for ledger-accepted-but-failed responses.
 - `Nat` always decoded via `nat_to_u128` (not direct `as u128`).
+- Sending what a subaccount holds (escrow fee collection, the recorded deposit of a deal
+  `create_deal` cancelled) reads its balance and sends `ledger::amount_after_fee(..)` of it:
+  the transfer leaves nothing of that amount behind, so a retry moves nothing.
 - New ICRC method? Add a new helper in `ledger.rs`. Don't inline `Call`
   construction in a service.
 - Token metadata (symbol, name, decimals, fee) belongs to the ledger and can
@@ -336,11 +339,20 @@ The current map (in `validation.rs`):
 | --------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `validate_can_accept`       | `Funded` (tip) / `Funded` (bound) | tip → `Settled`; bound → routes through sign-tally (records recipient `Yes`)                                                   |
 | `validate_can_reclaim`      | `Funded` + expired                | tip → `Refunded`; bound → routes through expiry auto-tally dispatcher                                                          |
-| `validate_can_cancel`       | `Created`                         | `Cancelled` (refunds creator's create-time deposit minus 1 LF)                                                                 |
+| `validate_can_cancel`       | `Created` / `Cancelled`           | `Cancelled` (refunds creator's create-time deposit minus 1 LF); see below for `Cancelled`                                      |
 | `validate_can_consent`      | `Created` / `Funded`              | `Created` → `Funded` (counterparty deposits THEIR obligation; auto-flip when both consents `Accepted`); `Funded` is idempotent |
 | `validate_can_reject`       | `Created`                         | `Rejected` (refunds creator's create-time deposit minus 1 LF)                                                                  |
 | `validate_can_sign`         | `Funded` + bound + within expiry  | (records signature; tally then dispatches to `Settled` / `Aborted` / `Disputed` — see below)                                   |
 | `validate_can_open_dispute` | `Funded` + bound                  | `Disputed` (returns `Ok(true)` if already `Disputed`) — RFC-001 + PR #41                                                       |
+
+`validate_can_cancel` returns `Ok(true)` on a `Cancelled` deal, and
+`cancel_deal` then runs `return_cancelled_deposit`: when `create_deal`
+cancelled the deal itself (creation fee failed, or the deposit's
+outcome was uncertain) it recorded the creator's deposit in
+`Deal.unreturned_create_deposit`, and the retry sends the creator at
+most that much, then clears it. Money is only ever sent to a party the
+deal records it for: anything else left in a subaccount (such as a
+counterparty deposit whose consent reply was lost) stays there.
 
 `validate_can_fund` was removed in PR #41 alongside the `fund_deal`
 endpoint — funding now happens inside `create_deal` (creator's

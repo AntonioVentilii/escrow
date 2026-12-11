@@ -257,6 +257,28 @@ pub struct ApproveArgs {
     pub created_at_time: Option<u64>,
 }
 
+#[derive(CandidType, Clone, Debug)]
+pub struct TransferArg {
+    pub from_subaccount: Option<Vec<u8>>,
+    pub to: Account,
+    pub amount: Nat,
+    pub fee: Option<Nat>,
+    pub memo: Option<Vec<u8>>,
+    pub created_at_time: Option<u64>,
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug)]
+pub enum TransferError {
+    BadFee { expected_fee: Nat },
+    BadBurn { min_burn_amount: Nat },
+    InsufficientFunds { balance: Nat },
+    TooOld,
+    CreatedInFuture { ledger_time: u64 },
+    Duplicate { duplicate_of: Nat },
+    TemporarilyUnavailable,
+    GenericError { error_code: Nat, message: String },
+}
+
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub enum ApproveError {
     BadFee { expected_fee: Nat },
@@ -331,6 +353,23 @@ impl IcrcLedger {
             .update_call(from_owner, "icrc2_approve", (arg,))
             .expect("ledger approve call");
         result.expect("ledger approve succeeded");
+    }
+
+    /// Sends `amount` from `from_owner`'s default subaccount to `to`
+    /// with `icrc1_transfer`; the ledger fee comes on top.
+    pub fn transfer(&self, from_owner: Principal, to: Account, amount: u128) {
+        let arg = TransferArg {
+            from_subaccount: None,
+            to,
+            amount: Nat::from(amount),
+            fee: None,
+            memo: None,
+            created_at_time: None,
+        };
+        let result: Result<Nat, TransferError> = self
+            .update_call(from_owner, "icrc1_transfer", (arg,))
+            .expect("ledger transfer call");
+        result.expect("ledger transfer succeeded");
     }
 
     /// Reads `icrc1_balance_of(account)` and returns the value as
