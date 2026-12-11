@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.0.10](https://github.com/AntonioVentilii/escrow/compare/v0.0.9...v0.0.10) (2026-12-11)
+
+
+### Features
+
+* **admin:** collect the escrow fee of concluded deals into the treasury ([#123](https://github.com/AntonioVentilii/escrow/issues/123)) ([cb33194](https://github.com/AntonioVentilii/escrow/commit/cb331949c678d5d52a7870d80643c42ad50ca0da))
+* **deals:** let each two-party deal choose what silence at expiry means ([#113](https://github.com/AntonioVentilii/escrow/issues/113)) ([f46592f](https://github.com/AntonioVentilii/escrow/commit/f46592fa9e56eee9d92427e271c5ca96b8c34360))
+* **disputes:** hide arbitrator votes until the dispute is resolved ([#121](https://github.com/AntonioVentilii/escrow/issues/121)) ([c492570](https://github.com/AntonioVentilii/escrow/commit/c492570d43d5702513cb750fb21a6fa6f341eaf7))
+* **disputes:** replace the arbitrators who do not vote instead of refunding the payer ([#115](https://github.com/AntonioVentilii/escrow/issues/115)) ([f69a529](https://github.com/AntonioVentilii/escrow/commit/f69a529da08efda11a971311d461d5d1de6bcb64))
+* **memory:** keep deals, disputes and arbitrators in stable structures ([#124](https://github.com/AntonioVentilii/escrow/issues/124)) ([3afd037](https://github.com/AntonioVentilii/escrow/commit/3afd0376bae87c900bc4ef32137d42ff7297bfba))
+* **reliability:** count deals as either party and limit new principals ([#122](https://github.com/AntonioVentilii/escrow/issues/122)) ([5f9b071](https://github.com/AntonioVentilii/escrow/commit/5f9b07104236173e4e79372d10b17600dff6655b))
+
+
+### Bug Fixes
+
+* **disputes:** let an expired deal wait for arbitrators, marked as such ([#116](https://github.com/AntonioVentilii/escrow/issues/116)) ([019c01f](https://github.com/AntonioVentilii/escrow/commit/019c01f23e22fd374c69f08d15ba198dbc8d1807))
+* **icrc7:** keep parties, amount, title and note out of public token metadata ([#119](https://github.com/AntonioVentilii/escrow/issues/119)) ([6b0b094](https://github.com/AntonioVentilii/escrow/commit/6b0b0942ac738a30a0d9fbd483da77ce0ad2c9c7))
+
+
+### Documentation
+
+* describe the per-deal expiry policy instead of auto-YES ([#120](https://github.com/AntonioVentilii/escrow/issues/120)) ([5c9f0df](https://github.com/AntonioVentilii/escrow/commit/5c9f0df182b8e2579b7d7d6a11152ab16c1c9c99))
+
+
+### Continuous Integration
+
+* **checks:** commit formatting fixes in the format job ([#117](https://github.com/AntonioVentilii/escrow/issues/117)) ([84d0637](https://github.com/AntonioVentilii/escrow/commit/84d0637f2a6423bf753082802826bfd1b335dec8))
+
+
+### Miscellaneous Chores
+
+* **cargo-deps:** Bump candid from 0.10.27 to 0.10.40 ([#112](https://github.com/AntonioVentilii/escrow/issues/112)) ([bdefe79](https://github.com/AntonioVentilii/escrow/commit/bdefe79980afd3b8c5490e7e3d6f2aae4d57728b))
+* **cargo-deps:** Bump the ic-cdk-kit group with 2 updates ([#110](https://github.com/AntonioVentilii/escrow/issues/110)) ([f334129](https://github.com/AntonioVentilii/escrow/commit/f33412950bd956ad029971808028f25ff82dd568))
+* **github-actions:** Bump actions/checkout from 6.0.2 to 7.0.1 ([#107](https://github.com/AntonioVentilii/escrow/issues/107)) ([3529c81](https://github.com/AntonioVentilii/escrow/commit/3529c812311c4754f632b71c6576137670327b07))
+* **github-actions:** Bump actions/download-artifact from 8.0.1 to 8.0.2 ([#105](https://github.com/AntonioVentilii/escrow/issues/105)) ([8fbdb09](https://github.com/AntonioVentilii/escrow/commit/8fbdb09937afc0df5245a3c7820993949c8d69ea))
+* **github-actions:** Bump actions/upload-artifact from 7.0.1 to 7.0.2 ([#106](https://github.com/AntonioVentilii/escrow/issues/106)) ([d63c2d5](https://github.com/AntonioVentilii/escrow/commit/d63c2d5bd51bf5d6f30fe82f2141ba2a8cce5d31))
+* **npm-deps-dev:** Bump prettier from 3.8.2 to 3.9.10 ([#108](https://github.com/AntonioVentilii/escrow/issues/108)) ([a279780](https://github.com/AntonioVentilii/escrow/commit/a279780a91b066a2ef43b7906c666d6eb16ca874))
+
 ## [0.0.9](https://github.com/AntonioVentilii/escrow/compare/v0.0.8...v0.0.9) (2026-12-08)
 
 
