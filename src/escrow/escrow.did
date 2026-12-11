@@ -1316,10 +1316,10 @@ service : () -> {
 	// (`recipient = None`) reject with `DisputeRequiresBoundRecipient`
 	// — use `accept_deal` (with the claim code) to claim a tip.
 	// While the deal is still `Funded`, re-signing overwrites the
-	// previous vote (latest-wins). At expiry the auto-YES rule (run by
-	// the housekeeping sweep) upgrades any unsigned party to `Yes`
-	// automatically; calling `sign_yes` after expiry returns `Expired`
-	// to make the transition explicit.
+	// previous vote (latest-wins). At expiry the housekeeping sweep
+	// fills in any unsigned party as the deal's `expiry_policy` says
+	// (`Yes` under the default `ReleaseToRecipient`); calling `sign_yes`
+	// after expiry returns `Expired` to make the transition explicit.
 	//
 	// Paired with [`sign_no`] — split into two endpoints (instead of
 	// a single `sign_deal(vote)`) to match the canister's

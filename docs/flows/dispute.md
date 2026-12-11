@@ -1,6 +1,6 @@
 # Dispute flow
 
-A dispute opens on a `Funded` bound deal — manually via `open_dispute`, automatically when a sign-tally produces a mixed outcome, or automatically when the deal's expiry policy produces a mixed tally on an expired deal (auto-YES by default). A randomly-weighted panel of curated arbitrators votes; majority decides the outcome. Either party can also resolve out-of-band via matched `withdraw_dispute` proposals.
+A dispute opens on a `Funded` bound deal: manually via `open_dispute`, automatically when a sign-tally produces a mixed outcome, or automatically when the deal's expiry policy produces a mixed tally on an expired deal (by default a missing signature counts as `Yes`, so one `No` against silence is mixed). A randomly-weighted panel of curated arbitrators votes; majority decides the outcome. Either party can also resolve out-of-band via matched `withdraw_dispute` proposals.
 
 ## How a dispute opens
 
