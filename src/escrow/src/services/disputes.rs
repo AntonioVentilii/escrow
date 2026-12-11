@@ -246,12 +246,12 @@ pub async fn open(
 /// System-only entry point for the expiry sweep's auto-dispute
 /// path. Identical to [`open`] except it bypasses the `Expired`
 /// rejection — the sweep is the canonical post-expiry dispatcher
-/// and may legally open a dispute when the auto-YES tally rule
-/// produces a `Mixed` outcome on an expired deal (one party
-/// explicitly signed `No`, the other was upgraded from `Empty` to
-/// `Yes` by the auto-YES rule). `caller` should be the dissenting
-/// party (the `No`-signer) so the dispute audit trail records who
-/// triggered arbitration.
+/// and may legally open a dispute when the tally after the deal's
+/// expiry policy produces a `Mixed` outcome on an expired deal (one
+/// effective signature `Yes`, the other `No`, once the policy has
+/// filled in any `Empty` one). `caller` should be the party whose
+/// effective signature is `No` so the dispute audit trail records
+/// who triggered arbitration.
 pub(crate) async fn open_post_expiry(
     caller: Principal,
     deal_id: DealId,
@@ -273,7 +273,7 @@ async fn open_inner(
         // Idempotent: deal is already Disputed; load and return the existing dispute.
         let existing_id = deal.dispute.ok_or(EscrowError::DisputeNotFound)?;
         let dispute = load_dispute(existing_id).ok_or(EscrowError::DisputeNotFound)?;
-        return Ok(DisputeView::from(&dispute));
+        return Ok(DisputeView::for_viewer(&dispute, caller));
     }
 
     let cfg = load_dispute_config();
@@ -332,7 +332,7 @@ async fn open_with_lock(
     if already_done {
         let existing_id = deal.dispute.ok_or(EscrowError::DisputeNotFound)?;
         let dispute = load_dispute(existing_id).ok_or(EscrowError::DisputeNotFound)?;
-        return Ok(DisputeView::from(&dispute));
+        return Ok(DisputeView::for_viewer(&dispute, caller));
     }
 
     // Re-evaluate the eligible pool inside the lock so we don't open
@@ -461,7 +461,7 @@ async fn open_locked(
         });
     }
 
-    Ok(DisputeView::from(&dispute))
+    Ok(DisputeView::for_viewer(&dispute, caller))
 }
 
 /// Casts an arbitrator's vote on a dispute.
@@ -553,7 +553,7 @@ pub fn cast_vote(
     })
     .ok_or(EscrowError::DisputeNotFound)?;
 
-    Ok(DisputeView::from(&updated))
+    Ok(DisputeView::for_viewer(&updated, caller))
 }
 
 // ---------------------------------------------------------------------------
@@ -661,13 +661,34 @@ fn outcome_to_deal_status(outcome: &DisputeOutcome) -> DealStatus {
 ///    for non-abstain voters; bump `disputes_with_majority` for those whose vote matched the
 ///    outcome. Arbitrators replaced in an earlier round only have `disputes_assigned` (bumped when
 ///    they were drawn); they don't touch `voted` / `with_majority`.
-pub async fn finalize(dispute_id: DisputeId, now_ns: u64) -> Result<DisputeView, EscrowError> {
+///
+/// Only a party of the deal or an arbitrator on the panel may call it
+/// (`NotAuthorised` otherwise), the same callers `get_dispute` answers:
+/// the reply carries the parties, the evidence and, once resolved, the
+/// votes. Nobody else needs to: the housekeeping sweep finalizes every
+/// dispute past its deadline on its own. The view is built for
+/// `caller`: when the round ends without a majority the dispute is
+/// still open and its votes stay hidden from them.
+pub async fn finalize(
+    caller: Principal,
+    dispute_id: DisputeId,
+    now_ns: u64,
+) -> Result<DisputeView, EscrowError> {
+    let dispute = load_dispute(dispute_id).ok_or(EscrowError::DisputeNotFound)?;
+    let deal = get_deal(dispute.deal_id).ok_or(EscrowError::NotFound)?;
+    authorize_dispute_view(&dispute, &deal, caller)?;
+    finalize_inner(dispute_id, now_ns)
+        .await
+        .map(|dispute| DisputeView::for_viewer(&dispute, caller))
+}
+
+async fn finalize_inner(dispute_id: DisputeId, now_ns: u64) -> Result<Dispute, EscrowError> {
     let dispute = load_dispute(dispute_id).ok_or(EscrowError::DisputeNotFound)?;
     let deal = get_deal(dispute.deal_id).ok_or(EscrowError::NotFound)?;
 
-    // Idempotent: already resolved → just return the view.
+    // Idempotent: already resolved → just return it.
     if matches!(dispute.phase, DisputePhase::Resolved) {
-        return Ok(DisputeView::from(&dispute));
+        return Ok(dispute);
     }
 
     if now_ns < dispute.voting_deadline_ns {
@@ -687,7 +708,7 @@ async fn finalize_locked(
     dispute: Dispute,
     deal: Deal,
     now_ns: u64,
-) -> Result<DisputeView, EscrowError> {
+) -> Result<Dispute, EscrowError> {
     let outcome = tally_votes(
         &dispute.panel,
         u32::try_from(dispute.panel.len()).unwrap_or(0),
@@ -852,7 +873,7 @@ async fn finalize_locked(
     // weigh the panel draw.
     apply_score_updates(&dispute.panel, majority.as_ref());
 
-    Ok(DisputeView::from(&resolved))
+    Ok(resolved)
 }
 
 /// Whether `member` cast a vote that counts toward a majority.
@@ -899,7 +920,7 @@ async fn start_new_round(
     dispute: &Dispute,
     deal: &Deal,
     now_ns: u64,
-) -> Result<DisputeView, EscrowError> {
+) -> Result<Dispute, EscrowError> {
     let cfg = load_dispute_config();
     let silent = dispute
         .panel
@@ -941,7 +962,7 @@ async fn start_new_round(
         });
     }
 
-    Ok(DisputeView::from(&updated))
+    Ok(updated)
 }
 
 /// Applies score-counter updates after finalize. The rule table:
@@ -1051,7 +1072,9 @@ pub async fn withdraw(
     // as the losing party and then pay it again as the winner.
     if let Some(DisputeOutcome::Withdrawn { agreed }) = dispute.outcome.clone() {
         let _lock = lock_deal(deal.id)?;
-        return withdraw_finalize_locked(deal, dispute, agreed, now_ns).await;
+        return withdraw_finalize_locked(deal, dispute, agreed, now_ns)
+            .await
+            .map(|resolved| DisputeView::for_viewer(&resolved, caller));
     }
 
     // Update the proposal record. Idempotent (same value twice = no-op).
@@ -1097,10 +1120,12 @@ pub async fn withdraw(
         .ok_or(EscrowError::DisputeNotFound)?;
 
         let _lock = lock_deal(deal.id)?;
-        return withdraw_finalize_locked(deal, snapshot, agreed_outcome, now_ns).await;
+        return withdraw_finalize_locked(deal, snapshot, agreed_outcome, now_ns)
+            .await
+            .map(|resolved| DisputeView::for_viewer(&resolved, caller));
     }
 
-    Ok(DisputeView::from(&snapshot))
+    Ok(DisputeView::for_viewer(&snapshot, caller))
 }
 
 async fn withdraw_finalize_locked(
@@ -1108,7 +1133,7 @@ async fn withdraw_finalize_locked(
     dispute: Dispute,
     agreed: Vote,
     now_ns: u64,
-) -> Result<DisputeView, EscrowError> {
+) -> Result<Dispute, EscrowError> {
     // Reduced fee: `arbitration_fee * withdraw_fee_pct / 100`.
     // `withdraw_fee_pct` comes from the deal's snapshot (captured
     // at `create_deal` time), NOT the live `DisputeConfig` — a
@@ -1242,7 +1267,7 @@ async fn withdraw_finalize_locked(
     })
     .ok_or(EscrowError::DisputeNotFound)?;
 
-    Ok(DisputeView::from(&resolved))
+    Ok(resolved)
 }
 
 /// Returns up to `limit` IDs of open disputes whose `voting_deadline_ns`
@@ -1260,11 +1285,11 @@ pub fn due_for_finalization(limit: u32, now_ns: u64) -> Vec<DisputeId> {
 /// passed. Returns the IDs it resolved or moved to a new voting round.
 ///
 /// The sweep scans `due_for_finalization` for eligible disputes and
-/// then calls `finalize(dispute_id, now_ns)` per ID. `finalize`
+/// then calls `finalize_inner(dispute_id, now_ns)` per ID, which
 /// acquires the per-deal lock internally — the sweep itself does
 /// not take a lock; serialisation against concurrent
 /// `finalize_dispute` / `withdraw_dispute` calls is delegated to
-/// the lock acquired inside `finalize`. Errors per-dispute are
+/// the lock acquired inside `finalize_inner`. Errors per-dispute are
 /// swallowed so a single failed dispute (e.g. ledger temporarily
 /// unreachable) doesn't block the sweep — failed disputes are
 /// retried on a later cycle. Each cycle starts after the last dispute
@@ -1275,11 +1300,11 @@ pub async fn auto_finalize_due(limit: u32, now_ns: u64) -> Vec<DisputeId> {
     let mut processed = Vec::new();
 
     for dispute_id in due {
-        // `finalize` itself acquires the per-deal lock; we call it and
+        // `finalize_inner` itself acquires the per-deal lock; we call it and
         // swallow the per-dispute error so a single failed dispute (e.g.
         // ledger is temporarily unreachable) doesn't block the sweep —
         // it gets retried on the next cycle.
-        if finalize(dispute_id, now_ns).await.is_ok() {
+        if finalize_inner(dispute_id, now_ns).await.is_ok() {
             processed.push(dispute_id);
         }
     }
@@ -1360,7 +1385,7 @@ pub fn submit_evidence(
     })
     .ok_or(EscrowError::DisputeNotFound)?;
 
-    Ok(DisputeView::from(&updated))
+    Ok(DisputeView::for_viewer(&updated, caller))
 }
 
 // ---------------------------------------------------------------------------
@@ -1373,7 +1398,7 @@ pub fn get(caller: Principal, dispute_id: DisputeId) -> Result<DisputeView, Escr
     let dispute = load_dispute(dispute_id).ok_or(EscrowError::DisputeNotFound)?;
     let deal = get_deal(dispute.deal_id).ok_or(EscrowError::NotFound)?;
     authorize_dispute_view(&dispute, &deal, caller)?;
-    Ok(DisputeView::from(&dispute))
+    Ok(DisputeView::for_viewer(&dispute, caller))
 }
 
 /// Returns the reduced public dispute view. Any non-anonymous caller
@@ -1414,7 +1439,7 @@ pub fn list_for_caller(caller: Principal, args: &ListMyDisputesArgs) -> Vec<Disp
                 });
                 on_panel || party
             })
-            .map(|d| DisputeView::from(&d))
+            .map(|d| DisputeView::for_viewer(&d, caller))
             .collect();
         matched.sort_by_key(|d| Reverse(d.opened_at_ns));
         matched.into_iter().skip(offset).take(limit).collect()
@@ -2282,6 +2307,50 @@ mod tests {
         let view2 = cast_vote(arbs[0], dispute_id, super::Vote::IncorrectlyConcluded, 300).unwrap();
         let member = view2.panel.iter().find(|m| m.principal == arbs[0]).unwrap();
         assert_eq!(member.vote, Some(super::Vote::IncorrectlyConcluded));
+    }
+
+    #[test]
+    fn votes_stay_hidden_from_everyone_but_their_author_while_open() {
+        let (payer, arbs, dispute_id) =
+            make_dispute_with_panel(45, 46, &[47, 48, 49], DisputePhase::Voting, 100, 1_000);
+        let first = cast_vote(arbs[0], dispute_id, super::Vote::ConcludedCorrectly, 200).unwrap();
+        let second =
+            cast_vote(arbs[1], dispute_id, super::Vote::IncorrectlyConcluded, 300).unwrap();
+
+        let votes = |view: &super::DisputeView| -> Vec<Option<super::Vote>> {
+            view.panel.iter().map(|m| m.vote.clone()).collect()
+        };
+        assert_eq!(
+            votes(&first),
+            vec![Some(super::Vote::ConcludedCorrectly), None, None]
+        );
+        assert_eq!(
+            votes(&second),
+            vec![None, Some(super::Vote::IncorrectlyConcluded), None]
+        );
+        assert_eq!(
+            votes(&get(arbs[2], dispute_id).unwrap()),
+            vec![None, None, None]
+        );
+        assert_eq!(
+            votes(&get(payer, dispute_id).unwrap()),
+            vec![None, None, None]
+        );
+
+        let args = ListMyDisputesArgs {
+            offset: None,
+            limit: None,
+            phase: None,
+        };
+        let listed = list_for_caller(payer, &args);
+        let mine = listed.iter().find(|d| d.id == dispute_id).unwrap();
+        assert_eq!(votes(mine), vec![None, None, None]);
+        let listed = list_for_caller(arbs[0], &args);
+        let mine = listed.iter().find(|d| d.id == dispute_id).unwrap();
+        assert_eq!(
+            votes(mine),
+            vec![Some(super::Vote::ConcludedCorrectly), None, None]
+        );
     }
 
     #[test]

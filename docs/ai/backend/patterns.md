@@ -349,7 +349,7 @@ deposit) and `consent_deal` (counterparty's deposit) under the
 
 `validate_can_open_dispute` takes an `allow_expired: bool` flag — `false` for direct callers
 (`open_dispute`), `true` for the system-only `disputes::open_post_expiry` path used by the
-expiry sweep when the auto-YES tally produces a `Mixed` outcome on an already-expired deal.
+expiry sweep when the tally after the deal's expiry policy produces a `Mixed` outcome on an already-expired deal.
 
 The two-signature tally (driven by `validation::tally_signatures`) maps
 `(payer_signature, recipient_signature)` to a dispatch:
@@ -390,6 +390,12 @@ in the service itself):
 `submit_evidence` also caps each principal at `validation::MAX_EVIDENCE_PER_SUBMITTER`
 pieces per dispute (`validate_evidence_count`, `TooMuchEvidence`), so the dispute
 record stays well under the reply size limit and one party cannot use up the other's room.
+
+Every `DisputeView` is built for the caller it goes to, with `DisputeView::for_viewer(&dispute, caller)`;
+there is no `From<&Dispute>`. Until `Dispute::results_disclosed()` (phase `Resolved`) it keeps only the
+caller's own vote, so services that end a flow (`finalize_inner`, `start_new_round`,
+`withdraw_finalize_locked`) return the `Dispute` and the public service function builds the view.
+`PublicDisputeView` gates its tally and outcome on the same `results_disclosed()`.
 
 **Adding a new transition** requires an [RFC](../governance.md#rfc-workflow).
 The accepted RFC dictates the transition table; the implementation PR
