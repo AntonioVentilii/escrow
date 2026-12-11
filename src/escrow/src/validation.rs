@@ -12,16 +12,18 @@ use crate::{
 
 const MAX_TITLE_LEN: u32 = 200;
 const MAX_NOTE_LEN: u32 = 1000;
-const MAX_ACTIVE_DEALS_PER_PRINCIPAL: u32 = 50;
+/// Open deals any principal may have, whatever its history. The
+/// reliability service lowers it for principals without a score yet.
+pub const MAX_ACTIVE_DEALS_PER_PRINCIPAL: u32 = 50;
 
 /// ~500 years in nanoseconds — the practical u64 ceiling.
 const MAX_EXPIRY_WINDOW_NS: u64 = 500 * 365 * 24 * 60 * 60 * 1_000_000_000;
 
-pub fn validate_caller_deal_limit(caller: Principal) -> Result<(), EscrowError> {
-    if memory::count_active_deals_for(caller) >= MAX_ACTIVE_DEALS_PER_PRINCIPAL {
-        return Err(EscrowError::TooManyActiveDeals {
-            max: MAX_ACTIVE_DEALS_PER_PRINCIPAL,
-        });
+/// Refuses a new deal when `caller` already has `max` open (non-terminal)
+/// deals that it created. `max` comes from `services::reliability::validate`.
+pub fn validate_caller_deal_limit(caller: Principal, max: u32) -> Result<(), EscrowError> {
+    if memory::count_active_deals_for(caller) >= max {
+        return Err(EscrowError::TooManyActiveDeals { max });
     }
     Ok(())
 }
@@ -1428,7 +1430,7 @@ mod tests {
     fn deal_limit_allows_under_cap() {
         let creator = test_principal(200);
         store_active_deal(creator);
-        assert!(validate_caller_deal_limit(creator).is_ok());
+        assert!(validate_caller_deal_limit(creator, MAX_ACTIVE_DEALS_PER_PRINCIPAL).is_ok());
     }
 
     #[test]
@@ -1438,7 +1440,7 @@ mod tests {
             store_active_deal(creator);
         }
         assert!(matches!(
-            validate_caller_deal_limit(creator),
+            validate_caller_deal_limit(creator, MAX_ACTIVE_DEALS_PER_PRINCIPAL),
             Err(EscrowError::TooManyActiveDeals { max }) if max == MAX_ACTIVE_DEALS_PER_PRINCIPAL
         ));
     }
@@ -1449,7 +1451,7 @@ mod tests {
         for _ in 0..MAX_ACTIVE_DEALS_PER_PRINCIPAL {
             store_active_deal(creator);
         }
-        assert!(validate_caller_deal_limit(creator).is_err());
+        assert!(validate_caller_deal_limit(creator, MAX_ACTIVE_DEALS_PER_PRINCIPAL).is_err());
 
         let first_id = with_deals(|deals| {
             deals
@@ -1459,7 +1461,20 @@ mod tests {
                 .id
         });
         with_deal(first_id, |d| d.status = DealStatus::Cancelled);
-        assert!(validate_caller_deal_limit(creator).is_ok());
+        assert!(validate_caller_deal_limit(creator, MAX_ACTIVE_DEALS_PER_PRINCIPAL).is_ok());
+    }
+
+    #[test]
+    fn deal_limit_applies_the_given_max() {
+        let creator = test_principal(203);
+        for _ in 0..2 {
+            store_active_deal(creator);
+        }
+        assert!(validate_caller_deal_limit(creator, 3).is_ok());
+        assert!(matches!(
+            validate_caller_deal_limit(creator, 2),
+            Err(EscrowError::TooManyActiveDeals { max: 2 })
+        ));
     }
 
     // --- validate_dispute_config ---

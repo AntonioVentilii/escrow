@@ -10,5 +10,6 @@ mod disputes_vote;
 mod disputes_withdraw;
 mod housekeeping;
 mod icrc7_metadata;
+mod reliability;
 mod tips_money_flow;
 mod utils;
