@@ -774,6 +774,18 @@ fixed-fee-in-separate-token rejected (no such token).
    for tally and for replay-safe fan-out payouts (skip members
    where `paid_at_ns.is_some()`).
 
+**Revised 2026-12-11 (#101):** `sum_of_arbitrator_ledger_fees` is
+what the panel transfers actually cost, not the number of transfers
+times the current ledger fee. Each `PanelMember` records the fee of
+its payout transfer in `payout_ledger_fee: Option<u128>` next to
+`payout_tx`. A finalize or withdrawal retried after a partial panel
+payout prices the transfers an earlier attempt made at their recorded
+fee and the rest at the current one, so a change of the ledger fee
+between the attempts neither leaves the prevailing payout larger than
+the subaccount (the dispute never closed) nor leaves a residue in it.
+A payout recorded before the field existed is priced at the current
+fee.
+
 **Schema rider:** new `EscrowError::AmountTooSmallForArbitration {
 min: u128 }` emitted at `open_dispute` when the deal's amount
 cannot cover `MIN_FEE + N * estimated_ledger_fee`. New

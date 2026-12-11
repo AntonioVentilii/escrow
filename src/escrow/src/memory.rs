@@ -715,6 +715,7 @@ mod tests {
                 vote: None,
                 paid_at_ns: None,
                 payout_tx: None,
+                payout_ledger_fee: None,
             }],
             evidence: vec![],
             arbitration_fee: 1_000,
