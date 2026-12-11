@@ -209,7 +209,8 @@ type CollectedEscrowFee = record {
 // Global configuration for the Escrow canister.
 type Config = record {
 	// Per-deal escrow service fee, as a multiple of the deal ledger's
-	// transfer fee. Charged on every terminal state. Defaults to
+	// transfer fee. Charged when a funded deal ends without arbitration
+	// (see `DealFees::escrow_fee`). Defaults to
 	// [`DEFAULT_ESCROW_FEE_MULTIPLIER`]. The fee in tokens is
 	// snapshotted into each `Deal.fees.escrow_fee` at `create_deal`
 	// time; subsequent changes do not retroactively alter in-flight
@@ -293,12 +294,16 @@ type CreateDealArgs = record {
 // `Default` is implemented for test ergonomics — production code
 // always builds a `DealFees` via `services::deals::compute_deal_fees`.
 type DealFees = record {
-	// Escrow service fee in the deal's token. Charged on every
-	// terminal state (`Settled`, `Refunded`, `Cancelled` with a
-	// committed reserve, `Rejected` with a committed reserve,
-	// `ArbitratedSettled`, `ArbitratedRefunded`). Snapshot, in tokens,
-	// of `Config.escrow_fee_multiplier` times the ledger's transfer fee
-	// at `create_deal` time.
+	// Escrow service fee in the deal's token. Charged on the terminal
+	// states reached after funding without arbitration (`Settled`,
+	// `Refunded`, `Aborted`): the payout leaves it in the deal
+	// subaccount until `admin_collect_escrow_fees` moves it to the
+	// treasury. Not charged before funding (`Cancelled`, `Rejected`),
+	// nor on an arbitrated outcome (`ArbitratedSettled`,
+	// `ArbitratedRefunded`), where the parties already pay the panel
+	// out of their dispute reserves. Snapshot, in tokens, of
+	// `Config.escrow_fee_multiplier` times the ledger's transfer fee at
+	// `create_deal` time.
 	escrow_fee : nat;
 	// Anti-spam creation fee in the deal's token. Pulled from the
 	// creator at `create_deal` time and routed to the canister's
@@ -348,8 +353,8 @@ type DealStatus = variant {
 	// unilateral settlement. Terminal.
 	ArbitratedSettled;
 	// Dispute panel voted majority IC, OR both parties agreed
-	// out-of-band on an IC outcome, OR the panel reached no quorum.
-	// Funds refunded to payer. Distinct from `Refunded`. Terminal.
+	// out-of-band on an IC outcome. Funds refunded to payer. Distinct
+	// from `Refunded`. Terminal.
 	ArbitratedRefunded;
 	Rejected;
 	Funded;
@@ -777,7 +782,8 @@ type ExpiryPolicy = variant {
 // `update_config` calls never retroactively alter in-flight deals.
 type FeesView = record {
 	// Per-deal escrow service fee, as a multiple of the deal ledger's
-	// `icrc1_fee`. Charged on every terminal state. Mirrors
+	// `icrc1_fee`. Charged when a funded deal ends without
+	// arbitration (see `DealFees::escrow_fee`). Mirrors
 	// [`Config::escrow_fee_multiplier`].
 	escrow_fee_multiplier : nat32;
 	// Minimum arbitration fee in the deal's token. The effective

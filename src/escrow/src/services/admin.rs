@@ -158,10 +158,9 @@ async fn collect_escrow_fee(
         ledger_fees.insert(ledger, fee);
         fee
     };
-    if balance <= ledger_fee {
+    let Some(amount) = ledger::amount_after_fee(balance, ledger_fee) else {
         return Ok(None);
-    }
-    let amount = balance.saturating_sub(ledger_fee);
+    };
     let block_index = ledger::transfer(
         ledger,
         Some(deal.escrow_subaccount.clone()),

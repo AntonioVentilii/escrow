@@ -20,7 +20,8 @@ use crate::{
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub struct FeesView {
     /// Per-deal escrow service fee, as a multiple of the deal ledger's
-    /// `icrc1_fee`. Charged on every terminal state. Mirrors
+    /// `icrc1_fee`. Charged when a funded deal ends without
+    /// arbitration (see `DealFees::escrow_fee`). Mirrors
     /// [`Config::escrow_fee_multiplier`].
     pub escrow_fee_multiplier: u32,
     /// Per-deal anti-spam creation fee, as a multiple of the deal
