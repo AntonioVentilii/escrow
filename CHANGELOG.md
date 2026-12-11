@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.0.11](https://github.com/AntonioVentilii/escrow/compare/v0.0.10...v0.0.11) (2026-12-11)
+
+
+### Bug Fixes
+
+* **deals:** let cancel_deal return a deposit a failed create could not refund ([#128](https://github.com/AntonioVentilii/escrow/issues/128)) ([a605f4d](https://github.com/AntonioVentilii/escrow/commit/a605f4d7c114add374cfbfbf5039d63871800067))
+* **disputes:** deduct the ledger fees the panel transfers actually cost ([#129](https://github.com/AntonioVentilii/escrow/issues/129)) ([6d15dbf](https://github.com/AntonioVentilii/escrow/commit/6d15dbf5eedcbe74185ad6b50aef5aa902886f93)), closes [#101](https://github.com/AntonioVentilii/escrow/issues/101)
+* **ledger:** deduplicate retried transfers with created_at_time and a memo ([#130](https://github.com/AntonioVentilii/escrow/issues/130)) ([61c2f07](https://github.com/AntonioVentilii/escrow/commit/61c2f0730cbfff9e91e1d97523ce60ab75168801)), closes [#102](https://github.com/AntonioVentilii/escrow/issues/102)
+
+
+### Documentation
+
+* **fees:** say the escrow fee is charged only when a funded deal ends without arbitration ([#126](https://github.com/AntonioVentilii/escrow/issues/126)) ([4b476c2](https://github.com/AntonioVentilii/escrow/commit/4b476c2cba08d4157e30c46d33198aab75fb28d9))
+
+
+### Tests
+
+* integration` (128) pass. ([d3cc454](https://github.com/AntonioVentilii/escrow/commit/d3cc454dc13ab69edbce4cfcb86e7512eee74ebc))
+
+
+### Miscellaneous Chores
+
+* **cargo-deps-dev:** bump quinn-proto from 0.11.14 to 0.11.15 ([#133](https://github.com/AntonioVentilii/escrow/issues/133)) ([71e6174](https://github.com/AntonioVentilii/escrow/commit/71e6174ba3baa7e9580bb5aa304ffff609c1197a))
+* **memory:** drop the guard against the layout from before stable structures ([#127](https://github.com/AntonioVentilii/escrow/issues/127)) ([d3cc454](https://github.com/AntonioVentilii/escrow/commit/d3cc454dc13ab69edbce4cfcb86e7512eee74ebc))
+
 ## [0.0.10](https://github.com/AntonioVentilii/escrow/compare/v0.0.9...v0.0.10) (2026-12-11)
 
 
