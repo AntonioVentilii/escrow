@@ -87,6 +87,8 @@ Note that `Funded` is now reached **at consent time** for bound deals (when the 
 
 If the payer cancels (or the recipient rejects) BEFORE the recipient consents, the payer's create-time deposit (`amount + DC/2`) is refunded back to them minus one outgoing ledger fee. The `creation_fee` is already in the treasury and stays there (forfeited by design — it's the cost of having created a deal that consumed system resources).
 
+If the `creation_fee` pull fails at create, `create_deal` returns `CreationFeeRequired`, cancels the deal and refunds the deposit. When that refund fails too, the deposit waits in the subaccount of the cancelled deal: `cancel_deal` on it sends it back to the payer minus one ledger fee, and a second call moves nothing.
+
 ## At expiry
 
 The 5-min housekeeping sweep (or a manual `reclaim_deal`) fills in any missing signature as the deal's `expiry_policy` says, then re-runs the tally. A signature a party gave always stands. `ReleaseToRecipient` (the default) counts a missing signature as `Yes`, `RefundToPayer` as `No`, and `OpenDispute` as the opposite of the other signature, so any silence opens a dispute.

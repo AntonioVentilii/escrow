@@ -504,6 +504,10 @@ pub fn validate_can_reclaim(
     Ok(false)
 }
 
+/// Validates that `caller` (a party) can cancel the deal. Returns
+/// `Ok(true)` when it is already `Cancelled`: the deal is not cancelled
+/// again, but the service still returns any deposit left in its
+/// subaccount to the creator.
 pub fn validate_can_cancel(deal: &Deal, caller: Principal) -> Result<bool, EscrowError> {
     let caller_is_party = deal.payer == Some(caller) || deal.recipient == Some(caller);
     if !caller_is_party {
@@ -1224,6 +1228,35 @@ mod tests {
         let payer = test_principal(1);
         let deal = make_deal(DealStatus::Funded, Some(payer), None);
         assert!(validate_can_cancel(&deal, payer).is_err());
+    }
+
+    #[test]
+    fn cancel_on_a_cancelled_deal_lets_either_party_retry_the_refund() {
+        let payer = test_principal(1);
+        let recipient = test_principal(2);
+        let deal = make_deal(DealStatus::Cancelled, Some(payer), Some(recipient));
+        assert_eq!(validate_can_cancel(&deal, payer), Ok(true));
+        assert_eq!(validate_can_cancel(&deal, recipient), Ok(true));
+    }
+
+    #[test]
+    fn cancel_on_a_cancelled_deal_refuses_a_stranger() {
+        let payer = test_principal(1);
+        let deal = make_deal(DealStatus::Cancelled, Some(payer), Some(test_principal(2)));
+        assert_eq!(
+            validate_can_cancel(&deal, test_principal(3)),
+            Err(EscrowError::NotAuthorised)
+        );
+    }
+
+    #[test]
+    fn cancel_rejects_a_rejected_deal() {
+        let payer = test_principal(1);
+        let deal = make_deal(DealStatus::Rejected, Some(payer), None);
+        assert!(matches!(
+            validate_can_cancel(&deal, payer),
+            Err(EscrowError::InvalidState { .. })
+        ));
     }
 
     // --- consent ---
