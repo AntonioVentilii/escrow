@@ -1,6 +1,6 @@
 use candid::{CandidType, Deserialize, Principal};
 
-use crate::types::{asset::Asset, dispute::DisputeId};
+use crate::types::{asset::Asset, dispute::DisputeId, ledger_types::PendingTransfer};
 
 pub type DealId = u64;
 
@@ -228,6 +228,13 @@ pub struct Deal {
     /// same payout: a retry skips the transfer already made, and
     /// signing or opening a dispute is refused. `None` otherwise.
     pub pending_payout: Option<PendingPayout>,
+    /// A transfer of the deal that was sent but whose outcome is not
+    /// stored yet, recorded before it goes out so a retry resends the
+    /// exact same transaction (`ledger::send_deal_transfer`). Cleared
+    /// once the outcome is known. Bookkeeping for the ledger rather
+    /// than a change of the deal, so it does not move `updated_at_ns`.
+    /// `None` otherwise, and on deals stored before it existed.
+    pub pending_transfer: Option<PendingTransfer>,
     /// The creator's create-time deposit on a deal that `create_deal`
     /// itself cancelled (its creation fee failed, or the outcome of
     /// the deposit was uncertain), until it is returned. `cancel_deal`

@@ -8,7 +8,7 @@ use crate::types::{
         TokenSnapshot,
     },
     dispute::DisputeId,
-    ledger_types::Account,
+    ledger_types::{Account, PendingTransfer},
 };
 
 macro_rules! candid_result {
@@ -123,6 +123,10 @@ pub struct DealView {
     /// progress": any retry of `accept_deal`, `reclaim_deal` or the
     /// expiry sweep finishes it.
     pub pending_payout: Option<PendingPayout>,
+    /// A transfer that was sent and whose outcome is not stored yet;
+    /// see [`Deal::pending_transfer`]. The next attempt of the same
+    /// step resends exactly this transaction, so it cannot pay twice.
+    pub pending_transfer: Option<PendingTransfer>,
     /// Set while an expired deal waits for enough arbitrators to open
     /// its dispute; see [`Deal::awaiting_arbitrators_since_ns`]. A
     /// client shows it as "looking for arbitrators".
@@ -163,6 +167,7 @@ impl From<&Deal> for DealView {
             payer_signature: deal.payer_signature.clone(),
             recipient_signature: deal.recipient_signature.clone(),
             pending_payout: deal.pending_payout.clone(),
+            pending_transfer: deal.pending_transfer.clone(),
             awaiting_arbitrators_since_ns: deal.awaiting_arbitrators_since_ns,
             expiry_policy: deal.expiry_policy,
         }
@@ -263,6 +268,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            pending_transfer: None,
             unreturned_create_deposit: None,
             awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),
@@ -316,6 +322,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            pending_transfer: None,
             unreturned_create_deposit: None,
             awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),

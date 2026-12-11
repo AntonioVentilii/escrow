@@ -155,15 +155,23 @@ pub async fn admin_treasury_balance(
 ///
 /// Caller is responsible for sizing `amount` against the live
 /// treasury balance — under-funded withdrawals surface as
-/// `EscrowError::TransferFailed` from the ledger.
+/// `EscrowError::TransferFailed` from the ledger. A retry with the
+/// same arguments, `created_at_time_ns` included, within the ledger's
+/// window returns the block of the withdrawal that already landed.
 ///
 /// This method is gated to canister controllers.
 #[update(guard = "caller_is_controller")]
 #[must_use]
 pub async fn admin_treasury_withdraw(
-    AdminTreasuryWithdrawArgs { asset, to, amount }: AdminTreasuryWithdrawArgs,
+    AdminTreasuryWithdrawArgs {
+        asset,
+        to,
+        amount,
+        created_at_time_ns,
+    }: AdminTreasuryWithdrawArgs,
 ) -> AdminTreasuryWithdrawResult {
-    services::admin::treasury_withdraw(&asset, to, amount)
+    let created_at_time = created_at_time_ns.unwrap_or_else(time);
+    services::admin::treasury_withdraw(&asset, to, amount, created_at_time)
         .await
         .into()
 }

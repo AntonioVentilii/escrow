@@ -13,7 +13,7 @@ use crate::{
         params::CreateDealArgs,
         results::{ClaimableDealView, DealView},
     },
-    ledger,
+    ledger::{self, send_deal_transfer, TransferKey},
     memory::{
         get_deal as load_deal, get_dispute, insert_new_deal, lock_deal, remove_deal, with_deal,
         with_deals, CONFIG,
@@ -24,7 +24,7 @@ use crate::{
             Consent, Deal, DealFees, DealId, DealMetadata, DealStatus, PendingPayout, Signature,
         },
         dispute::DisputeConfig,
-        ledger_types::Account,
+        ledger_types::{Account, TransferLeg},
     },
     validation,
 };
@@ -201,6 +201,7 @@ pub async fn create(
         payer_signature: Signature::Empty,
         recipient_signature: Signature::Empty,
         pending_payout: None,
+        pending_transfer: None,
         unreturned_create_deposit: None,
         awaiting_arbitrators_since_ns: None,
     });
@@ -284,11 +285,13 @@ async fn execute_create_time_creator_deposit(
     // fails (likely cause: under-approval), no money has moved, so
     // the deal is removed unless the outcome is uncertain.
     if big_pull > 0 {
+        let key = TransferKey::for_deal(deal_id, TransferLeg::CreatorDeposit, time());
         let pull_result = ledger::transfer_from(
             token_ledger,
             creator_account.clone(),
             escrow_account.clone(),
             big_pull,
+            key,
         )
         .await;
         if let Err(pull_error) = pull_result {
@@ -312,11 +315,13 @@ async fn execute_create_time_creator_deposit(
     // Cancelled and refund the big deposit, or remove the deal if
     // there was no big deposit.
     if !is_tip && creation_fee > 0 {
+        let key = TransferKey::for_deal(deal_id, TransferLeg::CreationFee, time());
         let fee_pull = ledger::transfer_from(
             token_ledger,
             creator_account.clone(),
             treasury_account,
             creation_fee,
+            key,
         )
         .await;
         if let Err(fee_error) = fee_pull {
@@ -397,9 +402,12 @@ fn cancel_failed_create(deal_id: DealId, caller: Principal, now: u64, deposit: u
 /// subaccount holds. A deal cancelled any other way records nothing,
 /// so nothing moves: money left in its subaccount (such as a
 /// counterparty deposit whose consent was never recorded) cannot be
-/// attributed and stays there. The retry is idempotent: a successful
-/// refund clears the record, and an empty subaccount (a refund whose
-/// reply was lost, or a deposit that never landed) clears it too.
+/// attributed and stays there. The retry is idempotent: the refund
+/// goes through `send_deal_transfer`, so a retry after a lost reply
+/// resends the same recorded transaction, a successful refund clears
+/// the record, and an empty subaccount (a deposit that never landed,
+/// or a refund that took it all) clears it too, with any record of
+/// this leg still waiting.
 async fn return_cancelled_deposit(deal_id: DealId, actor: Principal) -> Result<(), EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
     let Some(deposit) = deal.unreturned_create_deposit else {
@@ -415,16 +423,25 @@ async fn return_cancelled_deposit(deal_id: DealId, actor: Principal) -> Result<(
     };
     let balance = ledger::balance_of(token_ledger, deal_account).await?;
     if balance == 0 {
-        with_deal(deal_id, |d| d.unreturned_create_deposit = None);
+        with_deal(deal_id, |d| {
+            d.unreturned_create_deposit = None;
+            if d.pending_transfer
+                .as_ref()
+                .is_some_and(|p| p.leg == TransferLeg::CreatorDepositReturn)
+            {
+                d.pending_transfer = None;
+            }
+        });
         return Ok(());
     }
     let ledger_fee = ledger::fee(token_ledger).await?;
     let Some(refund) = create_deposit_refund(deposit, balance, ledger_fee) else {
         return Ok(());
     };
-    let refund_tx = ledger::transfer(
-        token_ledger,
-        Some(deal.escrow_subaccount),
+    let refund_tx = send_deal_transfer(
+        deal_id,
+        TransferLeg::CreatorDepositReturn,
+        None,
         Account {
             owner: deal.created_by,
             subaccount: None,
@@ -839,10 +856,15 @@ async fn execute_counterparty_consent(
             owner: canister_self(),
             subaccount: Some(deal.escrow_subaccount.clone()),
         };
-        let token_ledger = deal.asset.as_icrc()?;
-        ledger::transfer_from(token_ledger, caller_account, escrow_account, pull)
-            .await
-            .map_err(|_| EscrowError::DisputeReserveRequired)?;
+        send_deal_transfer(
+            deal_id,
+            TransferLeg::CounterpartyDeposit,
+            Some(caller_account),
+            escrow_account,
+            pull,
+        )
+        .await
+        .map_err(|_| EscrowError::DisputeReserveRequired)?;
     }
 
     // Set this party's consent + auto-flip status to Funded if both
@@ -1005,9 +1027,10 @@ pub(crate) async fn execute_accept(
     let payout_tx = if let Some(tx) = recorded_first_transfer(deal_id, &DealStatus::Settled)? {
         tx
     } else {
-        let tx = ledger::transfer(
-            token_ledger,
-            Some(deal.escrow_subaccount.clone()),
+        let tx = send_deal_transfer(
+            deal_id,
+            TransferLeg::SettlementPayout,
+            None,
             Account {
                 owner: recipient,
                 subaccount: None,
@@ -1021,9 +1044,10 @@ pub(crate) async fn execute_accept(
 
     if payer_reserve_refund > 0 {
         if let Some(payer) = deal.payer {
-            ledger::transfer(
-                token_ledger,
-                Some(deal.escrow_subaccount.clone()),
+            send_deal_transfer(
+                deal_id,
+                TransferLeg::SettlementReserveReturn,
+                None,
                 Account {
                     owner: payer,
                     subaccount: None,
@@ -1113,9 +1137,10 @@ pub(crate) async fn execute_refund(
     let refund_tx = if let Some(tx) = recorded_first_transfer(deal_id, &target_status)? {
         tx
     } else {
-        let tx = ledger::transfer(
-            token_ledger,
-            Some(deal.escrow_subaccount.clone()),
+        let tx = send_deal_transfer(
+            deal_id,
+            TransferLeg::RefundPayout,
+            None,
             Account {
                 owner: payer,
                 subaccount: None,
@@ -1129,9 +1154,10 @@ pub(crate) async fn execute_refund(
 
     if recipient_reserve_refund > 0 {
         if let Some(recipient) = deal.recipient {
-            ledger::transfer(
-                token_ledger,
-                Some(deal.escrow_subaccount.clone()),
+            send_deal_transfer(
+                deal_id,
+                TransferLeg::RefundReserveReturn,
+                None,
                 Account {
                     owner: recipient,
                     subaccount: None,
@@ -1218,9 +1244,10 @@ async fn execute_terminate(
                 .saturating_add(reserve)
                 .saturating_sub(ledger_fee);
             if refund > 0 {
-                ledger::transfer(
-                    token_ledger,
-                    Some(deal.escrow_subaccount.clone()),
+                send_deal_transfer(
+                    deal_id,
+                    TransferLeg::PayerDepositReturn,
+                    None,
                     Account {
                         owner: payer,
                         subaccount: None,
@@ -1247,9 +1274,10 @@ async fn execute_terminate(
                 ))
             })?;
             if refund > 0 {
-                ledger::transfer(
-                    token_ledger,
-                    Some(deal.escrow_subaccount.clone()),
+                send_deal_transfer(
+                    deal_id,
+                    TransferLeg::RecipientDepositReturn,
+                    None,
                     Account {
                         owner: recipient,
                         subaccount: None,
@@ -1362,6 +1390,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            pending_transfer: None,
             unreturned_create_deposit: None,
             awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),

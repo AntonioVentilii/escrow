@@ -17,7 +17,7 @@ use crate::{
             results::{DisputeView, PublicDisputeView},
         },
     },
-    ledger,
+    ledger::{self, send_deal_transfer},
     memory::{
         get_arbitrator, get_deal, get_dispute as load_dispute, insert_new_dispute, lock_deal,
         next_dispute_batch, with_arbitrator, with_arbitrators, with_deal, with_dispute,
@@ -30,7 +30,7 @@ use crate::{
             Dispute, DisputeConfig, DisputeId, DisputeOutcome, DisputePhase, Evidence, PanelMember,
             Vote,
         },
-        ledger_types::Account,
+        ledger_types::{Account, TransferLeg},
     },
     validation,
 };
@@ -115,7 +115,6 @@ fn paid_panel_ledger_fees(dispute_id: DisputeId, ledger_fee: u128) -> Result<u12
 /// twice. A share that does not cover the ledger fee stays in the
 /// subaccount as dust.
 async fn refund_unused_reserve(
-    token_ledger: Principal,
     deal: &Deal,
     dispute_id: DisputeId,
     prevailing: Principal,
@@ -135,9 +134,10 @@ async fn refund_unused_reserve(
     } else {
         deal.payer.ok_or(EscrowError::PayerNotSet)?
     };
-    let block_index = ledger::transfer(
-        token_ledger,
-        Some(deal.escrow_subaccount.clone()),
+    let block_index = send_deal_transfer(
+        deal.id,
+        TransferLeg::UnusedReserveReturn,
+        None,
         Account {
             owner: other,
             subaccount: None,
@@ -759,7 +759,6 @@ async fn finalize_locked(
 
     // 4: per-arbitrator fan-out.
     if fee_per_arbitrator > 0 {
-        let escrow_account = deal.escrow_subaccount.clone();
         let dispute_id = dispute.id;
 
         // We can't borrow `dispute.panel` across an await — clone the slice
@@ -779,9 +778,10 @@ async fn finalize_locked(
                 owner: member.principal,
                 subaccount: None,
             };
-            let block_index = ledger::transfer(
-                token_ledger,
-                Some(escrow_account.clone()),
+            let block_index = send_deal_transfer(
+                deal.id,
+                TransferLeg::ArbitratorFee,
+                None,
                 arb_account,
                 fee_per_arbitrator,
             )
@@ -837,7 +837,6 @@ async fn finalize_locked(
         }
     };
     refund_unused_reserve(
-        token_ledger,
         &deal,
         dispute.id,
         prevailing_principal,
@@ -850,9 +849,10 @@ async fn finalize_locked(
         owner: prevailing_principal,
         subaccount: None,
     };
-    let prevailing_block_index = ledger::transfer(
-        token_ledger,
-        Some(deal.escrow_subaccount.clone()),
+    let prevailing_block_index = send_deal_transfer(
+        deal.id,
+        TransferLeg::DisputePayout,
+        None,
         prevailing_account,
         prevailing_payout,
     )
@@ -1174,7 +1174,6 @@ async fn withdraw_finalize_locked(
     let ledger_fee = ledger::fee(token_ledger).await?;
 
     if fee_per_arbitrator > 0 {
-        let escrow_account = deal.escrow_subaccount.clone();
         let dispute_id = dispute.id;
         let panel_snapshot: Vec<PanelMember> = dispute.panel.clone();
         for member in panel_snapshot {
@@ -1185,9 +1184,10 @@ async fn withdraw_finalize_locked(
                 owner: member.principal,
                 subaccount: None,
             };
-            let block_index = ledger::transfer(
-                token_ledger,
-                Some(escrow_account.clone()),
+            let block_index = send_deal_transfer(
+                deal.id,
+                TransferLeg::ArbitratorFee,
+                None,
                 arb_account,
                 fee_per_arbitrator,
             )
@@ -1237,7 +1237,6 @@ async fn withdraw_finalize_locked(
         }
     };
     refund_unused_reserve(
-        token_ledger,
         &deal,
         dispute.id,
         prevailing_principal,
@@ -1250,9 +1249,10 @@ async fn withdraw_finalize_locked(
         owner: prevailing_principal,
         subaccount: None,
     };
-    let prevailing_block_index = ledger::transfer(
-        token_ledger,
-        Some(deal.escrow_subaccount.clone()),
+    let prevailing_block_index = send_deal_transfer(
+        deal.id,
+        TransferLeg::DisputePayout,
+        None,
         prevailing_account,
         prevailing_payout,
     )
@@ -1549,6 +1549,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            pending_transfer: None,
             unreturned_create_deposit: None,
             awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),

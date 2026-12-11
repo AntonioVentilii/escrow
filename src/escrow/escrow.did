@@ -78,6 +78,14 @@ type AdminTreasuryWithdrawArgs = record {
 	// or a downstream treasury / ops wallet.
 	to : Account;
 	asset : Asset;
+	// The ledger `created_at_time` of the transfer, in nanoseconds
+	// since the epoch. To retry a withdrawal whose outcome is
+	// unknown, send it again with the same arguments and the same
+	// time: within the ledger's transaction window it recognises
+	// it and the call returns the first transfer's block instead of
+	// paying again. Left out, it is the canister's current time, so
+	// such a call is never recognised as a retry.
+	created_at_time_ns : opt nat64;
 	// Amount to transfer in `asset`'s base units. Must be
 	// `> ledger_fee` (the ledger burns one fee per transfer).
 	amount : nat
@@ -437,6 +445,10 @@ type DealView = record {
 	// Claim code for sharing via QR / link. Only visible to authorised
 	// participants; never exposed in the public claimable view.
 	claim_code : opt text;
+	// A transfer that was sent and whose outcome is not stored yet;
+	// see [`Deal::pending_transfer`]. The next attempt of the same
+	// step resends exactly this transaction, so it cannot pay twice.
+	pending_transfer : opt PendingTransfer;
 	// Payer's settlement signature on a `Funded` bound deal —
 	// `Empty` until the payer calls `sign_yes` / `sign_no`. Tip
 	// flows (recipient unbound) always carry `Empty`. See
@@ -915,6 +927,27 @@ type PendingPayout = record {
 	// payout for a settlement, the payer's refund otherwise.
 	first_tx : nat
 };
+// A transfer of a deal that was sent but whose outcome the canister
+// has not stored yet: everything that makes a resend the same ledger
+// transaction, so the ledger answers `Duplicate` if it landed. See
+// `ledger::send_deal_transfer`.
+type PendingTransfer = record {
+	to : Account;
+	leg : TransferLeg;
+	// The account pulled from with `icrc2_transfer_from`, into the
+	// deal subaccount. `None` for a transfer out of the deal
+	// subaccount.
+	from : opt Account;
+	// The deal subaccount balance read right before the first
+	// attempt. Once the ledger can no longer answer `Duplicate`, it
+	// tells whether that attempt landed
+	// (`ledger::recorded_transfer_landed`).
+	deal_balance_before : nat;
+	// Taken when the leg was first attempted, in nanoseconds since
+	// the epoch.
+	created_at_time : nat64;
+	amount : nat
+};
 type ProcessExpiredDealsResult = variant { Ok : vec nat64; Err : EscrowError };
 // Reduced public view for status pages.
 //
@@ -994,6 +1027,52 @@ type SupportedStandard = record { url : text; name : text };
 // stay what the ledger moves whatever these values become. The
 // create-time fee is in `DealFees::ledger_fee_at_create`.
 type TokenSnapshot = record { decimals : nat8; name : text; symbol : text };
+// Which transfer of the canister a ledger transaction is.
+//
+// Its code opens the memo of the transaction, so whoever reads the
+// ledger sees the deal and the step a transaction belongs to. The
+// same economic leg keeps the same code whichever flow sends it (a
+// tip refunded by the expiry sweep or by `reclaim_deal`), so a retry
+// from either flow resends the same recorded transaction
+// (`Deal.pending_transfer`).
+type TransferLeg = variant {
+	// The creator's deposit into the deal subaccount at `create_deal`.
+	CreatorDeposit;
+	// What a concluded deal left in its subaccount, moved to the
+	// treasury.
+	EscrowFeeCollection;
+	// The recipient's reserve sent back when the deal is refunded or
+	// aborted.
+	RefundReserveReturn;
+	// The counterparty's deposit at `consent_deal`.
+	CounterpartyDeposit;
+	// The recipient's reserve sent back when a `Created` deal is
+	// cancelled or rejected.
+	RecipientDepositReturn;
+	// The creation fee pulled into the treasury at `create_deal`.
+	CreationFee;
+	// The payer's reserve sent back when the deal settles.
+	SettlementReserveReturn;
+	// What the prevailing party receives when a dispute resolves.
+	DisputePayout;
+	// What the recipient receives when the deal settles.
+	SettlementPayout;
+	// A controller's withdrawal from the treasury.
+	TreasuryWithdrawal;
+	// The payer's deposit sent back when a `Created` deal is
+	// cancelled or rejected.
+	PayerDepositReturn;
+	// One panel member's share of the arbitration fee.
+	ArbitratorFee;
+	// The non-prevailing party's share of the reserve the panel was
+	// not paid.
+	UnusedReserveReturn;
+	// What the payer receives when the deal is refunded or aborted.
+	RefundPayout;
+	// The creator's deposit sent back when the creation fee could not
+	// be pulled.
+	CreatorDepositReturn
+};
 // Outcome of `update_config`. `Ok` on successful validation +
 // persistence; `Err` carries the validation failure.
 type UpdateConfigResult = variant { Ok; Err : EscrowError };
@@ -1112,7 +1191,9 @@ service : () -> {
 	//
 	// Caller is responsible for sizing `amount` against the live
 	// treasury balance — under-funded withdrawals surface as
-	// `EscrowError::TransferFailed` from the ledger.
+	// `EscrowError::TransferFailed` from the ledger. A retry with the
+	// same arguments, `created_at_time_ns` included, within the ledger's
+	// window returns the block of the withdrawal that already landed.
 	//
 	// This method is gated to canister controllers.
 	admin_treasury_withdraw : (AdminTreasuryWithdrawArgs) -> (

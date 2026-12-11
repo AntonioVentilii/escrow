@@ -812,7 +812,9 @@ pub fn validate_no_pending_payout(deal: &Deal) -> Result<(), EscrowError> {
 /// funding. `Disputed` and every open state still hold the parties'
 /// money. A recorded `pending_payout` is refused too, although no
 /// terminal deal carries one today, since it means a party is still
-/// owed a transfer.
+/// owed a transfer. So is a recorded `pending_transfer`: its outcome
+/// is judged from the subaccount balance, which the collection would
+/// change (`ledger::recorded_transfer_landed`).
 #[must_use]
 pub fn is_fee_collectable(deal: &Deal) -> bool {
     let concluded = match deal.status {
@@ -825,7 +827,7 @@ pub fn is_fee_collectable(deal: &Deal) -> bool {
         | DealStatus::Cancelled
         | DealStatus::Rejected => false,
     };
-    concluded && deal.pending_payout.is_none()
+    concluded && deal.pending_payout.is_none() && deal.pending_transfer.is_none()
 }
 
 /// Outcome of tallying a deal's `(payer_signature, recipient_signature)` pair.
@@ -995,6 +997,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            pending_transfer: None,
             unreturned_create_deposit: None,
             awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),
@@ -1484,6 +1487,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            pending_transfer: None,
             unreturned_create_deposit: None,
             awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),
