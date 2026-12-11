@@ -65,6 +65,8 @@ pub struct Evidence {
 pub struct PanelMember {
     pub principal: Principal,
     /// `None` until the arbitrator calls `cast_vote` during the Voting phase.
+    /// In a `DisputeView` it is also `None` for a vote the caller may not
+    /// see yet (see `DisputeView.panel`).
     pub vote: Option<Vote>,
     /// `None` until the arbitrator's slice of the arbitration fee has been
     /// successfully transferred via the ICRC-1 ledger at finalize.
@@ -142,6 +144,18 @@ pub struct Dispute {
     /// round, in the order they were replaced. None of them is drawn
     /// again for this dispute.
     pub replaced_arbitrators: Vec<Principal>,
+}
+
+impl Dispute {
+    /// Whether the votes, the tally and the outcome may be shown to
+    /// anyone but their author. Only once the dispute is `Resolved`:
+    /// the score rewards voting with the majority, so an arbitrator who
+    /// could read the votes already cast would be pushed to follow them
+    /// (#88).
+    #[must_use]
+    pub fn results_disclosed(&self) -> bool {
+        matches!(self.phase, DisputePhase::Resolved)
+    }
 }
 
 /// Largest `max_panel_size` the controller may configure. The evidence

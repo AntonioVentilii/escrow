@@ -312,6 +312,18 @@ list_my_disputes : (ListMyDisputesArgs) -> (vec DisputeView) query;
 withdraw_dispute : (WithdrawDisputeArgs) -> (WithdrawDisputeResult);
 ```
 
+**Revised 2026-12-10 (#88):** votes stay hidden until the dispute is
+`Resolved`. Every reply that carries a `DisputeView` (`get_dispute`,
+`list_my_disputes` and the replies of the update endpoints) shows each
+arbitrator only their own vote, and the parties none; the other votes
+come back as `None` in `PanelMember.vote`, so the Candid type is
+unchanged. The panel itself stays visible, and the rule holds across
+the voting rounds of Q9. Once `Resolved`, every vote is shown as
+before. Reason: the Q11 score rewards voting with the majority, so
+arbitrators who could read the early votes were pushed to follow them.
+The votes are still stored in clear; a commit-reveal scheme would be
+needed to hide them from the controller too.
+
 New endpoints in `api/arbitrators/api.rs`:
 
 ```candid

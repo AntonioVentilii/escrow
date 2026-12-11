@@ -26,7 +26,10 @@ use escrow::{
             },
         },
         disputes::{
-            params::{CastVoteArgs, FinalizeDisputeArgs, SubmitEvidenceArgs, WithdrawDisputeArgs},
+            params::{
+                CastVoteArgs, FinalizeDisputeArgs, ListMyDisputesArgs, SubmitEvidenceArgs,
+                WithdrawDisputeArgs,
+            },
             results::{
                 CastVoteResult, DisputeView, FinalizeDisputeResult, GetDisputeResult,
                 SubmitEvidenceResult, WithdrawDisputeResult,
@@ -124,9 +127,13 @@ impl Env {
     }
 
     fn dispute(&self, dispute_id: DisputeId) -> DisputeView {
+        self.dispute_as(payer(), dispute_id)
+    }
+
+    fn dispute_as(&self, caller: Principal, dispute_id: DisputeId) -> DisputeView {
         let result: GetDisputeResult = self
             .escrow
-            .query(payer(), "get_dispute", (dispute_id,))
+            .query(caller, "get_dispute", (dispute_id,))
             .expect("get_dispute call");
         match result {
             GetDisputeResult::Ok(view) => *view,
@@ -226,7 +233,7 @@ impl Env {
         deal.dispute.expect("dispute id on a disputed deal")
     }
 
-    fn vote(&self, arbitrator: Principal, dispute_id: DisputeId, vote: Vote) {
+    fn vote(&self, arbitrator: Principal, dispute_id: DisputeId, vote: Vote) -> DisputeView {
         let result: CastVoteResult = self
             .escrow
             .update(
@@ -235,13 +242,13 @@ impl Env {
                 (CastVoteArgs { dispute_id, vote },),
             )
             .expect("cast_vote call");
-        assert!(
-            matches!(result, CastVoteResult::Ok(_)),
-            "cast_vote: {result:?}"
-        );
+        match result {
+            CastVoteResult::Ok(view) => *view,
+            CastVoteResult::Err(e) => panic!("cast_vote: {e:?}"),
+        }
     }
 
-    fn finalize(&self, dispute_id: DisputeId) {
+    fn finalize(&self, dispute_id: DisputeId) -> DisputeView {
         let result: FinalizeDisputeResult = self
             .escrow
             .update(
@@ -250,10 +257,24 @@ impl Env {
                 (FinalizeDisputeArgs { dispute_id },),
             )
             .expect("finalize_dispute call");
-        assert!(
-            matches!(result, FinalizeDisputeResult::Ok(_)),
-            "finalize_dispute: {result:?}"
-        );
+        match result {
+            FinalizeDisputeResult::Ok(view) => *view,
+            FinalizeDisputeResult::Err(e) => panic!("finalize_dispute: {e:?}"),
+        }
+    }
+
+    fn my_disputes(&self, caller: Principal) -> Vec<DisputeView> {
+        self.escrow
+            .query(
+                caller,
+                "list_my_disputes",
+                (ListMyDisputesArgs {
+                    offset: None,
+                    limit: None,
+                    phase: None,
+                },),
+            )
+            .expect("list_my_disputes call")
     }
 
     fn propose_withdraw(&self, caller: Principal, dispute_id: DisputeId, vote: Vote) {
@@ -340,6 +361,10 @@ impl Env {
         self.ledger
             .balance_of_subaccount(self.escrow.canister_id(), deal.escrow_subaccount.clone())
     }
+}
+
+fn votes(view: &DisputeView) -> Vec<Option<Vote>> {
+    view.panel.iter().map(|m| m.vote.clone()).collect()
 }
 
 #[test]
@@ -452,9 +477,17 @@ fn a_new_round_replaces_the_silent_arbitrators_and_keeps_the_votes_cast() {
     assert_eq!(env.deal(deal.id).status, DealStatus::Disputed);
     assert_eq!(round.replaced_arbitrators, vec![silent]);
     assert_eq!(round.panel[0].principal, for_recipient);
-    assert_eq!(round.panel[0].vote, Some(Vote::ConcludedCorrectly));
     assert_eq!(round.panel[1].principal, for_payer);
-    assert_eq!(round.panel[1].vote, Some(Vote::IncorrectlyConcluded));
+    // The votes stay hidden into the new round: each is read back by its author.
+    assert_eq!(votes(&round), vec![None, None, None]);
+    assert_eq!(
+        env.dispute_as(for_recipient, dispute_id).panel[0].vote,
+        Some(Vote::ConcludedCorrectly)
+    );
+    assert_eq!(
+        env.dispute_as(for_payer, dispute_id).panel[1].vote,
+        Some(Vote::IncorrectlyConcluded)
+    );
     let newcomer = round.panel[2].principal;
     assert!(!drawn.contains(&newcomer));
     assert_eq!(round.panel[2].vote, None);
@@ -747,6 +780,77 @@ fn open_dispute_policy_opens_a_dispute_when_the_payer_stays_silent() {
 }
 
 #[test]
+fn votes_stay_hidden_until_the_dispute_is_resolved() {
+    let env = Env::new();
+    let deal = env.funded_deal();
+    let dispute_id = env.open_dispute(deal.id);
+    let [first, second, third] = arbitrators();
+    let seat = |principal: Principal| {
+        env.dispute(dispute_id)
+            .panel
+            .iter()
+            .position(|m| m.principal == principal)
+            .expect("arbitrator on the panel")
+    };
+    let only = |at: usize, vote: Vote| {
+        let mut expected = vec![None, None, None];
+        expected[at] = Some(vote);
+        expected
+    };
+
+    env.advance(PAST_EVIDENCE);
+    let cast = env.vote(first, dispute_id, Vote::ConcludedCorrectly);
+    assert_eq!(
+        votes(&cast),
+        only(seat(first), Vote::ConcludedCorrectly),
+        "the reply to cast_vote shows only the caller's vote"
+    );
+    env.vote(second, dispute_id, Vote::IncorrectlyConcluded);
+
+    // An arbitrator sees only their own vote, one who has not voted sees none.
+    assert_eq!(
+        votes(&env.dispute_as(second, dispute_id)),
+        only(seat(second), Vote::IncorrectlyConcluded)
+    );
+    assert_eq!(
+        votes(&env.dispute_as(third, dispute_id)),
+        vec![None, None, None]
+    );
+    // The parties see the panel but no vote, in every view.
+    for party in [payer(), recipient()] {
+        let view = env.dispute_as(party, dispute_id);
+        assert_eq!(view.panel.len(), 3);
+        assert_eq!(votes(&view), vec![None, None, None]);
+        let listed = env.my_disputes(party);
+        let mine = listed
+            .iter()
+            .find(|d| d.id == dispute_id)
+            .expect("dispute listed for a party");
+        assert_eq!(votes(mine), vec![None, None, None]);
+    }
+    let listed = env.my_disputes(first);
+    let mine = listed
+        .iter()
+        .find(|d| d.id == dispute_id)
+        .expect("dispute listed for its arbitrator");
+    assert_eq!(votes(mine), only(seat(first), Vote::ConcludedCorrectly));
+
+    env.vote(third, dispute_id, Vote::ConcludedCorrectly);
+    env.advance(PAST_VOTING);
+    let resolved = env.finalize(dispute_id);
+    assert_eq!(resolved.phase, DisputePhase::Resolved);
+
+    let mut all = vec![None, None, None];
+    all[seat(first)] = Some(Vote::ConcludedCorrectly);
+    all[seat(second)] = Some(Vote::IncorrectlyConcluded);
+    all[seat(third)] = Some(Vote::ConcludedCorrectly);
+    assert_eq!(votes(&resolved), all, "finalize replies with every vote");
+    for viewer in [payer(), recipient(), first, second, third] {
+        assert_eq!(votes(&env.dispute_as(viewer, dispute_id)), all);
+    }
+}
+
+#[test]
 fn the_panel_reads_the_deal_it_judges_and_other_arbitrators_do_not() {
     let env = Env::new();
     let deal = env.funded_deal();
@@ -819,4 +923,49 @@ fn an_expired_deal_waits_for_arbitrators_and_keeps_its_panel_size() {
     assert_eq!(disputed.awaiting_arbitrators_since_ns, None);
     let dispute = env.dispute(disputed.dispute.expect("dispute id"));
     assert_eq!(dispute.panel.len(), 5);
+}
+
+#[test]
+fn only_the_parties_and_the_panel_may_finalize_a_dispute() {
+    let env = Env::new();
+    let deal = env.funded_deal();
+    let dispute_id = env.open_dispute(deal.id);
+    env.advance(PAST_EVIDENCE);
+    for arbitrator in arbitrators() {
+        env.vote(arbitrator, dispute_id, Vote::ConcludedCorrectly);
+    }
+    env.advance(PAST_VOTING);
+    env.settle_sweeps();
+
+    // A stranger learns nothing about the dispute, whatever its phase.
+    let stranger = Principal::from_slice(&[77]);
+    let refused: FinalizeDisputeResult = env
+        .escrow
+        .update(
+            stranger,
+            "finalize_dispute",
+            (FinalizeDisputeArgs { dispute_id },),
+        )
+        .expect("finalize_dispute call");
+    assert!(
+        matches!(
+            refused,
+            FinalizeDisputeResult::Err(EscrowError::NotAuthorised)
+        ),
+        "{refused:?}"
+    );
+
+    // An arbitrator on the panel may.
+    let finalized: FinalizeDisputeResult = env
+        .escrow
+        .update(
+            arbitrators()[0],
+            "finalize_dispute",
+            (FinalizeDisputeArgs { dispute_id },),
+        )
+        .expect("finalize_dispute call");
+    match finalized {
+        FinalizeDisputeResult::Ok(view) => assert_eq!(view.phase, DisputePhase::Resolved),
+        FinalizeDisputeResult::Err(e) => panic!("finalize_dispute: {e:?}"),
+    }
 }
