@@ -257,20 +257,7 @@ fn admin_treasury_withdraw_drains_to_destination() {
 
     // Drain (CREATION_FEE - lf) so the ledger fee fits.
     let drain_amount = CREATION_FEE - lf;
-    let result: AdminTreasuryWithdrawResult = escrow
-        .update(
-            admin(),
-            "admin_treasury_withdraw",
-            (AdminTreasuryWithdrawArgs {
-                asset: Asset::Icrc(ledger.principal()),
-                to: Account {
-                    owner: drain_target(),
-                    subaccount: None,
-                },
-                amount: drain_amount,
-            },),
-        )
-        .expect("admin_treasury_withdraw call");
+    let result = withdraw(&escrow, &ledger, drain_amount, None);
     match result {
         AdminTreasuryWithdrawResult::Ok(_block) => {}
         AdminTreasuryWithdrawResult::Err(e) => panic!("admin_treasury_withdraw: {e:?}"),
@@ -291,6 +278,71 @@ fn admin_treasury_withdraw_drains_to_destination() {
     );
 }
 
+fn withdraw(
+    escrow: &PicCanister,
+    ledger: &IcrcLedger,
+    amount: u128,
+    created_at_time_ns: Option<u64>,
+) -> AdminTreasuryWithdrawResult {
+    escrow
+        .update(
+            admin(),
+            "admin_treasury_withdraw",
+            (AdminTreasuryWithdrawArgs {
+                asset: Asset::Icrc(ledger.principal()),
+                to: Account {
+                    owner: drain_target(),
+                    subaccount: None,
+                },
+                amount,
+                created_at_time_ns,
+            },),
+        )
+        .expect("admin_treasury_withdraw call")
+}
+
+fn withdrawn_block(result: AdminTreasuryWithdrawResult) -> u128 {
+    match result {
+        AdminTreasuryWithdrawResult::Ok(block) => *block,
+        AdminTreasuryWithdrawResult::Err(e) => panic!("admin_treasury_withdraw: {e:?}"),
+    }
+}
+
+#[test]
+fn admin_treasury_withdraw_retried_with_the_same_time_pays_once() {
+    let (pic, escrow, ledger) = setup();
+    let lf = ledger.fee;
+    let _ = create_3a_bound(&escrow, &ledger, 1_000_000_000, far_future(&pic));
+    let _ = create_3a_bound(&escrow, &ledger, 1_000_000_000, far_future(&pic));
+    assert_eq!(
+        admin_treasury_balance(&escrow, admin(), ledger.principal()),
+        2 * CREATION_FEE,
+    );
+    let drain_amount = CREATION_FEE - lf;
+    let created_at = pic.get_time().as_nanos_since_unix_epoch();
+
+    let first = withdrawn_block(withdraw(&escrow, &ledger, drain_amount, Some(created_at)));
+    // The controller does not know whether the first call went
+    // through and sends it again: the ledger recognises it.
+    let retry = withdrawn_block(withdraw(&escrow, &ledger, drain_amount, Some(created_at)));
+
+    assert_eq!(retry, first);
+    assert_eq!(ledger.balance_of_owner(drain_target()), drain_amount);
+    assert_eq!(
+        admin_treasury_balance(&escrow, admin(), ledger.principal()),
+        CREATION_FEE,
+    );
+
+    // A withdrawal with a time of its own is a new one.
+    let second = withdrawn_block(withdraw(&escrow, &ledger, drain_amount, None));
+    assert_ne!(second, first);
+    assert_eq!(ledger.balance_of_owner(drain_target()), 2 * drain_amount);
+    assert_eq!(
+        admin_treasury_balance(&escrow, admin(), ledger.principal()),
+        0
+    );
+}
+
 #[test]
 fn admin_treasury_withdraw_rejects_non_controller() {
     let (_pic, escrow, ledger) = setup();
@@ -304,6 +356,7 @@ fn admin_treasury_withdraw_rejects_non_controller() {
                 subaccount: None,
             },
             amount: 1,
+            created_at_time_ns: None,
         },),
     );
     let err = result.expect_err("non-controller call must be rejected by guard");

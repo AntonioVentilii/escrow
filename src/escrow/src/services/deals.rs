@@ -10,10 +10,10 @@ use crate::{
         params::CreateDealArgs,
         results::{ClaimableDealView, DealView},
     },
-    ledger,
+    ledger::{self, TransferLeg},
     memory::{
-        get_deal as load_deal, get_dispute, insert_new_deal, lock_deal, remove_deal, with_deal,
-        with_deals, CONFIG,
+        deal_transfer_key, get_deal as load_deal, get_dispute, insert_new_deal, lock_deal,
+        remove_deal, with_deal, with_deals, CONFIG,
     },
     subaccounts::{derive_deal_subaccount, treasury_subaccount},
     types::{
@@ -198,6 +198,7 @@ pub async fn create(
         payer_signature: Signature::Empty,
         recipient_signature: Signature::Empty,
         pending_payout: None,
+        transfer_created_at_ns: None,
         awaiting_arbitrators_since_ns: None,
     });
 
@@ -277,11 +278,13 @@ async fn execute_create_time_creator_deposit(
     // fails (likely cause: under-approval), no money has moved, so
     // the deal is removed unless the outcome is uncertain.
     if big_pull > 0 {
+        let key = deal_transfer_key(deal_id, TransferLeg::CreatorDeposit, time())?;
         let pull_result = ledger::transfer_from(
             token_ledger,
             creator_account.clone(),
             escrow_account.clone(),
             big_pull,
+            key,
         )
         .await;
         if let Err(pull_error) = pull_result {
@@ -305,11 +308,13 @@ async fn execute_create_time_creator_deposit(
     // the big deposit and roll to Cancelled, or remove the deal if
     // there was no big deposit.
     if !is_tip && creation_fee > 0 {
+        let key = deal_transfer_key(deal_id, TransferLeg::CreationFee, time())?;
         let fee_pull = ledger::transfer_from(
             token_ledger,
             creator_account.clone(),
             treasury_account,
             creation_fee,
+            key,
         )
         .await;
         if let Err(fee_error) = fee_pull {
@@ -323,13 +328,18 @@ async fn execute_create_time_creator_deposit(
                 let live_lf = ledger::fee(token_ledger).await.unwrap_or(0);
                 let refund = big_pull.saturating_sub(live_lf);
                 if refund > 0 {
-                    let _ = ledger::transfer(
-                        token_ledger,
-                        Some(deal.escrow_subaccount.clone()),
-                        creator_account,
-                        refund,
-                    )
-                    .await;
+                    if let Ok(key) =
+                        deal_transfer_key(deal_id, TransferLeg::CreatorDepositReturn, time())
+                    {
+                        let _ = ledger::transfer(
+                            token_ledger,
+                            Some(deal.escrow_subaccount.clone()),
+                            creator_account,
+                            refund,
+                            key,
+                        )
+                        .await;
+                    }
                 }
             }
             if big_pull > 0 {
@@ -760,7 +770,8 @@ async fn execute_counterparty_consent(
             subaccount: Some(deal.escrow_subaccount.clone()),
         };
         let token_ledger = deal.asset.as_icrc()?;
-        ledger::transfer_from(token_ledger, caller_account, escrow_account, pull)
+        let key = deal_transfer_key(deal_id, TransferLeg::CounterpartyDeposit, time())?;
+        ledger::transfer_from(token_ledger, caller_account, escrow_account, pull, key)
             .await
             .map_err(|_| EscrowError::DisputeReserveRequired)?;
     }
@@ -925,6 +936,7 @@ pub(crate) async fn execute_accept(
     let payout_tx = if let Some(tx) = recorded_first_transfer(deal_id, &DealStatus::Settled)? {
         tx
     } else {
+        let key = deal_transfer_key(deal_id, TransferLeg::SettlementPayout, time())?;
         let tx = ledger::transfer(
             token_ledger,
             Some(deal.escrow_subaccount.clone()),
@@ -933,6 +945,7 @@ pub(crate) async fn execute_accept(
                 subaccount: None,
             },
             recipient_payout,
+            key,
         )
         .await?;
         record_first_transfer(deal_id, DealStatus::Settled, tx, recipient, time());
@@ -941,6 +954,7 @@ pub(crate) async fn execute_accept(
 
     if payer_reserve_refund > 0 {
         if let Some(payer) = deal.payer {
+            let key = deal_transfer_key(deal_id, TransferLeg::SettlementReserveReturn, time())?;
             ledger::transfer(
                 token_ledger,
                 Some(deal.escrow_subaccount.clone()),
@@ -949,6 +963,7 @@ pub(crate) async fn execute_accept(
                     subaccount: None,
                 },
                 payer_reserve_refund,
+                key,
             )
             .await?;
         }
@@ -1033,6 +1048,7 @@ pub(crate) async fn execute_refund(
     let refund_tx = if let Some(tx) = recorded_first_transfer(deal_id, &target_status)? {
         tx
     } else {
+        let key = deal_transfer_key(deal_id, TransferLeg::RefundPayout, time())?;
         let tx = ledger::transfer(
             token_ledger,
             Some(deal.escrow_subaccount.clone()),
@@ -1041,6 +1057,7 @@ pub(crate) async fn execute_refund(
                 subaccount: None,
             },
             payer_refund,
+            key,
         )
         .await?;
         record_first_transfer(deal_id, target_status.clone(), tx, caller, now_ns);
@@ -1049,6 +1066,7 @@ pub(crate) async fn execute_refund(
 
     if recipient_reserve_refund > 0 {
         if let Some(recipient) = deal.recipient {
+            let key = deal_transfer_key(deal_id, TransferLeg::RefundReserveReturn, time())?;
             ledger::transfer(
                 token_ledger,
                 Some(deal.escrow_subaccount.clone()),
@@ -1057,6 +1075,7 @@ pub(crate) async fn execute_refund(
                     subaccount: None,
                 },
                 recipient_reserve_refund,
+                key,
             )
             .await?;
         }
@@ -1137,6 +1156,7 @@ async fn execute_terminate(
                 .saturating_add(reserve)
                 .saturating_sub(ledger_fee);
             if refund > 0 {
+                let key = deal_transfer_key(deal_id, TransferLeg::PayerDepositReturn, time())?;
                 ledger::transfer(
                     token_ledger,
                     Some(deal.escrow_subaccount.clone()),
@@ -1145,6 +1165,7 @@ async fn execute_terminate(
                         subaccount: None,
                     },
                     refund,
+                    key,
                 )
                 .await?;
             }
@@ -1166,6 +1187,7 @@ async fn execute_terminate(
                 ))
             })?;
             if refund > 0 {
+                let key = deal_transfer_key(deal_id, TransferLeg::RecipientDepositReturn, time())?;
                 ledger::transfer(
                     token_ledger,
                     Some(deal.escrow_subaccount.clone()),
@@ -1174,6 +1196,7 @@ async fn execute_terminate(
                         subaccount: None,
                     },
                     refund,
+                    key,
                 )
                 .await?;
             }
@@ -1281,6 +1304,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            transfer_created_at_ns: None,
             awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),
         })

@@ -192,6 +192,14 @@ lands, and a retry skips what is already recorded:
   signing and opening a dispute.
 - Dispute payouts mark each panel member with `paid_at_ns`.
 
+These records cover a transfer whose reply came back. One that landed
+while its reply was lost (the canister trapped after the call) is
+covered by the ledger's deduplication instead: the retry carries the
+same `TransferKey` (see [ICRC ledger calls](#icrc-ledger-calls)). Test
+it by sending that exact transaction to the ledger as the escrow
+canister before the escrow's own attempt (`IcrcLedger::transfer_as`,
+see `tests/it/ledger_dedup.rs`).
+
 Test the stop between two transfers with the ledger on a second
 subnet (`IcrcLedgerBuilder::on_subnet`): on one subnet both transfers
 finish in the same round and the ledger cannot be stopped in between.
@@ -253,8 +261,13 @@ pub async fn transfer_from(
     from: Account,
     to: Account,
     amount: u128,
+    key: TransferKey,
 ) -> Result<u128, EscrowError> {
-    let args = TransferFromArgs { /* … */ };
+    let args = TransferFromArgs {
+        memo: Some(key.memo),
+        created_at_time: Some(key.created_at_time),
+        /* … */
+    };
 
     let response = Call::unbounded_wait(ledger, "icrc2_transfer_from")
         .with_args(&(args,))
@@ -265,10 +278,8 @@ pub async fn transfer_from(
         .candid_tuple()
         .map_err(|e| EscrowError::LedgerError(format!("{e:?}")))?;
 
-    match inner_result {
-        Ok(block_index) => nat_to_u128(&block_index),
-        Err(e) => Err(EscrowError::TransferFailed(format!("{e:?}"))),
-    }
+    // `Ok` and `Duplicate { duplicate_of }` are both the block index.
+    transfer_from_block_index(inner_result)
 }
 ```
 
@@ -276,6 +287,30 @@ pub async fn transfer_from(
 
 - Two-step error mapping: `LedgerError` for transport / decoding
   failures, `TransferFailed` for ledger-accepted-but-failed responses.
+- Every outgoing transfer carries a `TransferKey`: a `created_at_time`
+  and a memo (the `TransferLeg` code, then the deal id big-endian).
+  The ledger deduplicates a transaction sent again with the same
+  arguments inside its window and answers `Duplicate`, which the
+  helpers return as the block index of the first attempt. A deal's
+  transfers take their key from `memory::deal_transfer_key(deal_id,
+leg, time())`, called right before the transfer: it records
+  `Deal.transfer_created_at_ns` on the first transfer and reuses it
+  while it is younger than `ledger::CREATED_AT_TIME_REUSE_NS` (an hour
+  short of `ledger::LEDGER_TX_WINDOW_NS`), so a retry after a lost
+  reply is the same transaction. Past that a fresh time is taken, as
+  the ledger would refuse the old one as `TooOld`; dedup then cannot
+  cover the earlier attempt, which is why every leg that lands is
+  still recorded (`pending_payout`, `paid_at_ns`, …).
+- A new leg gets its own `TransferLeg` variant with the next free
+  code. The same economic leg sent by two flows (a refund by the
+  expiry sweep or by `reclaim_deal`) shares one variant, so the
+  ledger deduplicates it across them. Never renumber a code.
+- A transfer whose own record is the ledger balance (the escrow fee
+  collection) takes a fresh `TransferKey::for_deal(id, leg, time())`
+  instead: a reused time would make the ledger mistake a later
+  transfer of the same amount for a retry. A controller-triggered
+  transfer with no deal (treasury withdrawal) takes the time from its
+  caller, so the caller can retry it.
 - `Nat` always decoded via `nat_to_u128` (not direct `as u128`).
 - New ICRC method? Add a new helper in `ledger.rs`. Don't inline `Call`
   construction in a service.

@@ -270,6 +270,74 @@ pub enum ApproveError {
     GenericError { error_code: Nat, message: String },
 }
 
+#[derive(CandidType, Clone, Debug)]
+struct TransferArg {
+    from_subaccount: Option<Vec<u8>>,
+    to: Account,
+    amount: Nat,
+    fee: Option<Nat>,
+    memo: Option<Vec<u8>>,
+    created_at_time: Option<u64>,
+}
+
+#[derive(CandidType, Clone, Debug)]
+struct TransferFromArgs {
+    spender_subaccount: Option<Vec<u8>>,
+    from: Account,
+    to: Account,
+    amount: Nat,
+    fee: Option<Nat>,
+    memo: Option<Vec<u8>>,
+    created_at_time: Option<u64>,
+}
+
+/// The error variants `icrc1_transfer` and `icrc2_transfer_from`
+/// share, plus `InsufficientAllowance` which only the latter sends.
+#[derive(CandidType, Deserialize, Clone, Debug)]
+pub enum TransferError {
+    BadFee { expected_fee: Nat },
+    BadBurn { min_burn_amount: Nat },
+    InsufficientFunds { balance: Nat },
+    InsufficientAllowance { allowance: Nat },
+    TooOld,
+    CreatedInFuture { ledger_time: u64 },
+    Duplicate { duplicate_of: Nat },
+    TemporarilyUnavailable,
+    GenericError { error_code: Nat, message: String },
+}
+
+#[derive(CandidType, Clone, Debug)]
+struct GetTransactionsRequest {
+    start: Nat,
+    length: Nat,
+}
+
+/// The part of a `get_transactions` reply the tests read; the
+/// archive callbacks are left out.
+#[derive(CandidType, Deserialize, Clone, Debug)]
+struct GetTransactionsResponse {
+    log_length: Nat,
+    transactions: Vec<LedgerTransaction>,
+}
+
+/// One ledger transaction as `get_transactions` returns it, reduced
+/// to the transfer the tests read.
+#[derive(CandidType, Deserialize, Clone, Debug)]
+pub struct LedgerTransaction {
+    pub kind: String,
+    pub transfer: Option<LedgerTransfer>,
+}
+
+/// A transfer or `transfer_from` as the ledger recorded it.
+#[derive(CandidType, Deserialize, Clone, Debug)]
+pub struct LedgerTransfer {
+    pub from: Account,
+    pub to: Account,
+    pub amount: Nat,
+    pub memo: Option<Vec<u8>>,
+    pub created_at_time: Option<u64>,
+}
+
 // ---------------------------------------------------------------------------
 // Fixture builder + canister wrapper
 // ---------------------------------------------------------------------------
@@ -353,6 +421,91 @@ impl IcrcLedger {
             owner,
             subaccount: Some(subaccount),
         })
+    }
+
+    /// Sends `icrc1_transfer` as `caller` with the given memo and
+    /// `created_at_time`. With `caller` set to the escrow canister it
+    /// stands for an attempt of the escrow's own whose reply was lost.
+    pub fn transfer_as(
+        &self,
+        caller: Principal,
+        from_subaccount: Option<Vec<u8>>,
+        to: Account,
+        amount: u128,
+        memo: Vec<u8>,
+        created_at_time: u64,
+    ) -> Result<u128, TransferError> {
+        let arg = TransferArg {
+            from_subaccount,
+            to,
+            amount: Nat::from(amount),
+            fee: None,
+            memo: Some(memo),
+            created_at_time: Some(created_at_time),
+        };
+        let result: Result<Nat, TransferError> = self
+            .update_call(caller, "icrc1_transfer", (arg,))
+            .expect("ledger icrc1_transfer call");
+        result.map(|block| nat_to_u128(&block))
+    }
+
+    /// Sends `icrc2_transfer_from` as the spender `caller`, the same
+    /// way as [`Self::transfer_as`].
+    pub fn transfer_from_as(
+        &self,
+        caller: Principal,
+        from: Account,
+        to: Account,
+        amount: u128,
+        memo: Vec<u8>,
+        created_at_time: u64,
+    ) -> Result<u128, TransferError> {
+        let arg = TransferFromArgs {
+            spender_subaccount: None,
+            from,
+            to,
+            amount: Nat::from(amount),
+            fee: None,
+            memo: Some(memo),
+            created_at_time: Some(created_at_time),
+        };
+        let result: Result<Nat, TransferError> = self
+            .update_call(caller, "icrc2_transfer_from", (arg,))
+            .expect("ledger icrc2_transfer_from call");
+        result.map(|block| nat_to_u128(&block))
+    }
+
+    /// Returns the transfer recorded in the latest block of the ledger.
+    pub fn last_transfer(&self) -> LedgerTransfer {
+        let log_length: GetTransactionsResponse = self
+            .query_call(
+                self.minter,
+                "get_transactions",
+                (GetTransactionsRequest {
+                    start: Nat::from(0_u32),
+                    length: Nat::from(0_u32),
+                },),
+            )
+            .expect("ledger get_transactions call");
+        let last = log_length.log_length - Nat::from(1_u32);
+        let reply: GetTransactionsResponse = self
+            .query_call(
+                self.minter,
+                "get_transactions",
+                (GetTransactionsRequest {
+                    start: last,
+                    length: Nat::from(1_u32),
+                },),
+            )
+            .expect("ledger get_transactions call");
+        let transaction = reply
+            .transactions
+            .into_iter()
+            .next()
+            .expect("the latest block is in the ledger, not archived");
+        transaction
+            .transfer
+            .unwrap_or_else(|| panic!("the latest block is a {}", transaction.kind))
     }
 
     fn update_call<T, A>(&self, caller: Principal, method: &str, arg: A) -> Result<T, String>

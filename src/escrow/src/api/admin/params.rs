@@ -66,6 +66,14 @@ pub struct AdminTreasuryWithdrawArgs {
     /// Amount to transfer in `asset`'s base units. Must be
     /// `> ledger_fee` (the ledger burns one fee per transfer).
     pub amount: u128,
+    /// The ledger `created_at_time` of the transfer, in nanoseconds
+    /// since the epoch. To retry a withdrawal whose outcome is
+    /// unknown, send it again with the same arguments and the same
+    /// time: within the ledger's transaction window it recognises
+    /// it and the call returns the first transfer's block instead of
+    /// paying again. Left out, it is the canister's current time, so
+    /// such a call is never recognised as a retry.
+    pub created_at_time_ns: Option<u64>,
 }
 
 /// Arguments for `admin_add_allowed_ledger` and

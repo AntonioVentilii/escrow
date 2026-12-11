@@ -7,7 +7,7 @@
 use core::cmp::{Ordering, Reverse};
 
 use candid::Principal;
-use ic_cdk::api::canister_self;
+use ic_cdk::api::{canister_self, time};
 
 use crate::{
     api::{
@@ -17,11 +17,11 @@ use crate::{
             results::{DisputeView, PublicDisputeView},
         },
     },
-    ledger,
+    ledger::{self, TransferLeg},
     memory::{
-        get_arbitrator, get_deal, get_dispute as load_dispute, insert_new_dispute, lock_deal,
-        next_dispute_batch, with_arbitrator, with_arbitrators, with_deal, with_dispute,
-        with_disputes, CONFIG,
+        deal_transfer_key, get_arbitrator, get_deal, get_dispute as load_dispute,
+        insert_new_dispute, lock_deal, next_dispute_batch, with_arbitrator, with_arbitrators,
+        with_deal, with_dispute, with_disputes, CONFIG,
     },
     types::{
         arbitrator::{ArbitratorProfile, ArbitratorStatus},
@@ -116,6 +116,7 @@ async fn refund_unused_reserve(
     } else {
         deal.payer.ok_or(EscrowError::PayerNotSet)?
     };
+    let key = deal_transfer_key(deal.id, TransferLeg::UnusedReserveReturn, time())?;
     let block_index = ledger::transfer(
         token_ledger,
         Some(deal.escrow_subaccount.clone()),
@@ -124,6 +125,7 @@ async fn refund_unused_reserve(
             subaccount: None,
         },
         refund,
+        key,
     )
     .await?;
     with_dispute(dispute_id, |d| {
@@ -757,11 +759,13 @@ async fn finalize_locked(
                 owner: member.principal,
                 subaccount: None,
             };
+            let key = deal_transfer_key(deal.id, TransferLeg::ArbitratorFee, time())?;
             let block_index = ledger::transfer(
                 token_ledger,
                 Some(escrow_account.clone()),
                 arb_account,
                 fee_per_arbitrator,
+                key,
             )
             .await?;
             with_dispute(dispute_id, |d| {
@@ -832,11 +836,13 @@ async fn finalize_locked(
         owner: prevailing_principal,
         subaccount: None,
     };
+    let key = deal_transfer_key(deal.id, TransferLeg::DisputePayout, time())?;
     let prevailing_block_index = ledger::transfer(
         token_ledger,
         Some(deal.escrow_subaccount.clone()),
         prevailing_account,
         prevailing_payout,
+        key,
     )
     .await?;
 
@@ -1166,11 +1172,13 @@ async fn withdraw_finalize_locked(
                 owner: member.principal,
                 subaccount: None,
             };
+            let key = deal_transfer_key(deal.id, TransferLeg::ArbitratorFee, time())?;
             let block_index = ledger::transfer(
                 token_ledger,
                 Some(escrow_account.clone()),
                 arb_account,
                 fee_per_arbitrator,
+                key,
             )
             .await?;
             with_dispute(dispute_id, |d| {
@@ -1234,11 +1242,13 @@ async fn withdraw_finalize_locked(
         owner: prevailing_principal,
         subaccount: None,
     };
+    let key = deal_transfer_key(deal.id, TransferLeg::DisputePayout, time())?;
     let prevailing_block_index = ledger::transfer(
         token_ledger,
         Some(deal.escrow_subaccount.clone()),
         prevailing_account,
         prevailing_payout,
+        key,
     )
     .await?;
 
@@ -1532,6 +1542,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            transfer_created_at_ns: None,
             awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),
         })

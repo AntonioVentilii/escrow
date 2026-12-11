@@ -4,8 +4,8 @@ use ic_cdk::api::{canister_self, time};
 use super::{deals, disputes};
 use crate::{
     api::deals::errors::EscrowError,
-    ledger,
-    memory::{get_deal, lock_deal, next_deal_batch, with_deal},
+    ledger::{self, TransferLeg},
+    memory::{deal_transfer_key, get_deal, lock_deal, next_deal_batch, with_deal},
     types::{
         deal::{Deal, DealFees, DealId, DealStatus, Signature},
         ledger_types::Account,
@@ -202,6 +202,7 @@ async fn try_refund_tip(deal_id: DealId) -> Result<(), EscrowError> {
     let ledger_fee = ledger::fee(ledger_id).await?;
     let (payer_refund, recipient_refund) = refund_amounts(amount, &fees, ledger_fee);
 
+    let key = deal_transfer_key(deal_id, TransferLeg::RefundPayout, time())?;
     let refund_tx = ledger::transfer(
         ledger_id,
         Some(subaccount.clone()),
@@ -210,11 +211,13 @@ async fn try_refund_tip(deal_id: DealId) -> Result<(), EscrowError> {
             subaccount: None,
         },
         payer_refund,
+        key,
     )
     .await?;
 
     if recipient_refund > 0 {
         if let Some(recipient) = recipient {
+            let key = deal_transfer_key(deal_id, TransferLeg::RefundReserveReturn, time())?;
             ledger::transfer(
                 ledger_id,
                 Some(subaccount),
@@ -223,6 +226,7 @@ async fn try_refund_tip(deal_id: DealId) -> Result<(), EscrowError> {
                     subaccount: None,
                 },
                 recipient_refund,
+                key,
             )
             .await?;
         }

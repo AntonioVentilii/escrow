@@ -78,6 +78,14 @@ type AdminTreasuryWithdrawArgs = record {
 	// or a downstream treasury / ops wallet.
 	to : Account;
 	asset : Asset;
+	// The ledger `created_at_time` of the transfer, in nanoseconds
+	// since the epoch. To retry a withdrawal whose outcome is
+	// unknown, send it again with the same arguments and the same
+	// time: within the ledger's transaction window it recognises
+	// it and the call returns the first transfer's block instead of
+	// paying again. Left out, it is the canister's current time, so
+	// such a call is never recognised as a retry.
+	created_at_time_ns : opt nat64;
 	// Amount to transfer in `asset`'s base units. Must be
 	// `> ledger_fee` (the ledger burns one fee per transfer).
 	amount : nat
@@ -1100,7 +1108,9 @@ service : () -> {
 	//
 	// Caller is responsible for sizing `amount` against the live
 	// treasury balance — under-funded withdrawals surface as
-	// `EscrowError::TransferFailed` from the ledger.
+	// `EscrowError::TransferFailed` from the ledger. A retry with the
+	// same arguments, `created_at_time_ns` included, within the ledger's
+	// window returns the block of the withdrawal that already landed.
 	//
 	// This method is gated to canister controllers.
 	admin_treasury_withdraw : (AdminTreasuryWithdrawArgs) -> (

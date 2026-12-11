@@ -17,6 +17,7 @@ use ic_stable_structures::{
 
 use crate::{
     api::deals::errors::EscrowError,
+    ledger::{reusable_created_at_time, TransferKey, TransferLeg},
     types::{
         arbitrator::ArbitratorProfile,
         deal::{Deal, DealId, DealStatus},
@@ -235,6 +236,27 @@ pub fn with_deal<R>(deal_id: DealId, f: impl FnOnce(&mut Deal) -> R) -> Option<R
         deals.insert(deal_id, deal);
         Some(result)
     })
+}
+
+/// Returns the key of `leg` of deal `deal_id`, recording on the deal
+/// the `created_at_time` it carries when there is none to reuse (see
+/// `ledger::reusable_created_at_time`).
+///
+/// Call it right before sending the transfer, never after: the record
+/// is committed when the call goes out, so it survives a reply that
+/// never comes back, and the retry sends the same transaction.
+pub fn deal_transfer_key(
+    deal_id: DealId,
+    leg: TransferLeg,
+    now: u64,
+) -> Result<TransferKey, EscrowError> {
+    let created_at_time = with_deal(deal_id, |deal| {
+        let time = reusable_created_at_time(deal.transfer_created_at_ns, now);
+        deal.transfer_created_at_ns = Some(time);
+        time
+    })
+    .ok_or(EscrowError::NotFound)?;
+    Ok(TransferKey::for_deal(deal_id, leg, created_at_time))
 }
 
 /// Runs `f` with a read-only reference to the full deal map.
@@ -504,10 +526,16 @@ mod tests {
 
     use candid::Principal;
 
-    use super::{deal_count, get_deal, insert_new_deal, lock_deal, with_deal, with_deals};
-    use crate::types::{
-        asset::Asset,
-        deal::{Consent, Deal, DealFees, DealStatus, ExpiryPolicy, Signature, TokenSnapshot},
+    use super::{
+        deal_count, deal_transfer_key, get_deal, insert_new_deal, lock_deal, with_deal, with_deals,
+    };
+    use crate::{
+        api::deals::errors::EscrowError,
+        ledger::{TransferLeg, CREATED_AT_TIME_REUSE_NS},
+        types::{
+            asset::Asset,
+            deal::{Consent, Deal, DealFees, DealStatus, ExpiryPolicy, Signature, TokenSnapshot},
+        },
     };
 
     fn test_principal(id: u8) -> Principal {
@@ -545,9 +573,36 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            transfer_created_at_ns: None,
             awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),
         })
+    }
+
+    #[test]
+    fn a_deal_transfer_key_reuses_the_recorded_time_until_the_window_ends() {
+        let deal = make_stored_deal(DealStatus::Funded);
+
+        let first = deal_transfer_key(deal.id, TransferLeg::RefundPayout, 1_000).expect("deal");
+        let retry = deal_transfer_key(deal.id, TransferLeg::RefundPayout, 5_000).expect("deal");
+        let late_now = 1_000 + CREATED_AT_TIME_REUSE_NS;
+        let late = deal_transfer_key(deal.id, TransferLeg::RefundPayout, late_now).expect("deal");
+
+        assert_eq!(first.created_at_time, 1_000);
+        assert_eq!(retry, first);
+        assert_eq!(late.created_at_time, late_now);
+        assert_eq!(
+            get_deal(deal.id).and_then(|d| d.transfer_created_at_ns),
+            Some(late_now)
+        );
+    }
+
+    #[test]
+    fn a_deal_transfer_key_of_a_missing_deal_is_not_found() {
+        assert_eq!(
+            deal_transfer_key(u64::MAX, TransferLeg::RefundPayout, 1),
+            Err(EscrowError::NotFound)
+        );
     }
 
     #[test]
@@ -611,6 +666,7 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            transfer_created_at_ns: None,
             awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),
         });
