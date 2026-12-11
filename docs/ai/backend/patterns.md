@@ -323,8 +323,10 @@ pub async fn transfer_from(
   of the same leg resends that record exactly, whatever amount the
   flow computes now. A flow that accounts for the fee each transfer
   paid (the panel payouts) uses `ledger::send_deal_payout` instead,
-  which also records the ledger fee read for the first attempt and
-  returns it with the block, and can cap the first attempt at the
+  which reads the ledger fee just before each attempt, records the
+  one of the first attempt, and returns with the block the fee the
+  landed transaction paid (the recorded one on `Duplicate`, the one
+  just read when the attempt itself landed), and can cap the first attempt at the
   subaccount balance less one fee (`PayoutSize::AtMostBalance`). The record is dropped when the leg landed, or
   when a reply proves it did not (a refusal on the first attempt, or
   `InsufficientFunds` / `InsufficientAllowance`, which the ledger

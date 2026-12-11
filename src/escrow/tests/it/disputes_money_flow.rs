@@ -981,6 +981,59 @@ fn finalize_closes_after_a_panel_payout_landed_unanswered_and_the_ledger_fee_dro
 }
 
 #[test]
+fn finalize_records_the_new_fee_for_a_panel_payout_that_never_reached_the_ledger() {
+    let env = Env::with_ledger_on_the_nns_subnet();
+    let old_fee = env.ledger.fee;
+    let deal = env.funded_deal();
+    let reserve = deal.fees.dispute_reserve_per_party;
+    let dispute_id = env.open_dispute(deal.id);
+    let recipient_before = env.balance(recipient());
+    let payer_before = env.balance(payer());
+
+    env.advance(PAST_EVIDENCE);
+    for arbitrator in arbitrators() {
+        env.vote(arbitrator, dispute_id, Vote::ConcludedCorrectly);
+    }
+    // The first panel transfer meets a stopped ledger and gets no
+    // answer, but unlike a lost reply it never lands.
+    let finalize_call = (
+        payer(),
+        "finalize_dispute",
+        encode_one(FinalizeDisputeArgs { dispute_id }).expect("encode"),
+    );
+    let pending = env.leave_unanswered(deal.id, PAST_VOTING, finalize_call);
+    assert_eq!(pending.leg, TransferLeg::ArbitratorFee);
+    assert_eq!(pending.ledger_fee, Some(old_fee));
+
+    // The fee drops before the retry, whose resend lands as a new
+    // transaction: it pays the new fee, not the one recorded with the
+    // first attempt.
+    let new_fee = old_fee / 2;
+    env.ledger.change_transfer_fee(new_fee);
+    let resolved = env.finalize(dispute_id);
+
+    let pool = 2 * reserve;
+    let fee_per_arbitrator = pool / 3;
+    let unused = pool - 3 * fee_per_arbitrator;
+    let other_share = unused / 2;
+    let prevailing_share = unused - other_share;
+
+    assert_eq!(resolved.phase, DisputePhase::Resolved);
+    assert_eq!(env.deal(deal.id).pending_transfer, None);
+    assert_eq!(recorded_seat_fee(&resolved, &pending), Some(new_fee));
+    for arbitrator in arbitrators() {
+        assert_eq!(env.balance(arbitrator), fee_per_arbitrator);
+    }
+    assert_eq!(
+        env.balance(recipient()) - recipient_before,
+        AMOUNT + prevailing_share - 3 * new_fee - new_fee,
+        "the winner bears the fees the panel transfers actually cost"
+    );
+    assert_eq!(env.balance(payer()), payer_before);
+    assert_eq!(env.subaccount_balance(&deal), other_share);
+}
+
+#[test]
 fn withdraw_leaves_nothing_after_a_panel_payout_landed_unanswered_and_the_ledger_fee_rose() {
     let env = Env::with_ledger_on_the_nns_subnet();
     let old_fee = env.ledger.fee;

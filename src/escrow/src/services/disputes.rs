@@ -791,7 +791,6 @@ async fn finalize_locked(
                 TransferLeg::ArbitratorFee,
                 arb_account,
                 fee_per_arbitrator,
-                ledger_fee,
                 PayoutSize::Exact,
             )
             .await?;
@@ -863,7 +862,6 @@ async fn finalize_locked(
         TransferLeg::DisputePayout,
         prevailing_account,
         prevailing_payout,
-        ledger_fee,
         PayoutSize::AtMostBalance,
     )
     .await?
@@ -1200,7 +1198,6 @@ async fn withdraw_finalize_locked(
                 TransferLeg::ArbitratorFee,
                 arb_account,
                 fee_per_arbitrator,
-                ledger_fee,
                 PayoutSize::Exact,
             )
             .await?;
@@ -1266,7 +1263,6 @@ async fn withdraw_finalize_locked(
         TransferLeg::DisputePayout,
         prevailing_account,
         prevailing_payout,
-        ledger_fee,
         PayoutSize::AtMostBalance,
     )
     .await?
