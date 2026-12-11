@@ -4,12 +4,8 @@ use ic_cdk::api::{canister_self, time};
 use super::{deals, disputes};
 use crate::{
     api::deals::errors::EscrowError,
-    ledger,
     memory::{get_deal, lock_deal, next_deal_batch, with_deal},
-    types::{
-        deal::{Deal, DealFees, DealId, DealStatus, Signature},
-        ledger_types::Account,
-    },
+    types::deal::{Deal, DealId, DealStatus, Signature},
     validation::{apply_expiry_policy, tally_signatures, SignatureTally},
 };
 
@@ -78,10 +74,14 @@ pub(crate) async fn dispatch_one_expired(deal_id: DealId, now: u64) -> Result<()
     }
 
     // Tip flow: refund to payer (legacy behaviour). Signing is
-    // disabled for tips so signatures are irrelevant here.
+    // disabled for tips so signatures are irrelevant here. Same
+    // refund as `reclaim_deal`, so its first transfer is recorded in
+    // `pending_payout` before any second one.
     if deal.recipient.is_none() {
         let _lock = lock_deal(deal_id)?;
-        return try_refund_tip(deal_id).await;
+        return deals::execute_refund(deal_id, &deal, canister_self(), now, DealStatus::Refunded)
+            .await
+            .map(|_| ());
     }
 
     // Bound deal: apply the deal's expiry policy + dispatch. The settle / abort
@@ -175,84 +175,4 @@ fn no_signer_for_dispute(
         return deal.recipient;
     }
     None
-}
-
-async fn try_refund_tip(deal_id: DealId) -> Result<(), EscrowError> {
-    let (ledger_id, subaccount, payer, recipient, amount, fees) = with_deal(deal_id, |deal| {
-        if deal.status != DealStatus::Funded {
-            return Err(EscrowError::AlreadyFinalised);
-        }
-        let payer = deal.payer.ok_or(EscrowError::PayerNotSet)?;
-        let ledger_id = deal.asset.as_icrc()?;
-        Ok((
-            ledger_id,
-            deal.escrow_subaccount.clone(),
-            payer,
-            deal.recipient,
-            deal.amount,
-            deal.fees.clone(),
-        ))
-    })
-    .ok_or(EscrowError::NotFound)??;
-
-    // Auto-refund mirrors `execute_reclaim`'s fan-out:
-    //   - Payer: `amount − EF − LF + (DC/2 − LF)` combined.
-    //   - Recipient: `DC/2 − LF` separately.
-    // `EF` stays in the deal subaccount as the operator's share.
-    let ledger_fee = ledger::fee(ledger_id).await?;
-    let (payer_refund, recipient_refund) = refund_amounts(amount, &fees, ledger_fee);
-
-    let refund_tx = ledger::transfer(
-        ledger_id,
-        Some(subaccount.clone()),
-        Account {
-            owner: payer,
-            subaccount: None,
-        },
-        payer_refund,
-    )
-    .await?;
-
-    if recipient_refund > 0 {
-        if let Some(recipient) = recipient {
-            ledger::transfer(
-                ledger_id,
-                Some(subaccount),
-                Account {
-                    owner: recipient,
-                    subaccount: None,
-                },
-                recipient_refund,
-            )
-            .await?;
-        }
-    }
-
-    let now = time();
-    let canister = canister_self();
-    with_deal(deal_id, |deal| {
-        if deal.status == DealStatus::Funded {
-            deal.status = DealStatus::Refunded;
-            deal.refunded_at_ns = Some(now);
-            deal.refund_tx = Some(refund_tx);
-            deal.updated_at_ns = Some(now);
-            deal.updated_by = Some(canister);
-        }
-    });
-
-    Ok(())
-}
-
-/// Returns `(payer_refund, recipient_reserve_refund)` for a deal
-/// being auto-refunded by the housekeeping sweep. Mirrors
-/// `services::deals::execute_reclaim`'s split so manual and
-/// automatic refunds agree on the math.
-fn refund_amounts(amount: u128, fees: &DealFees, ledger_fee: u128) -> (u128, u128) {
-    let reserve = fees.dispute_reserve_per_party;
-    let payer_refund = amount
-        .saturating_sub(fees.escrow_fee)
-        .saturating_add(reserve)
-        .saturating_sub(ledger_fee);
-    let recipient_reserve_refund = reserve.saturating_sub(ledger_fee);
-    (payer_refund, recipient_reserve_refund)
 }

@@ -190,7 +190,22 @@ lands, and a retry skips what is already recorded:
   `finish_pending_payout` runs first in `accept_deal`, `reclaim_deal`
   and the expiry sweep, and `validate_no_pending_payout` refuses
   signing and opening a dispute.
-- Dispute payouts mark each panel member with `paid_at_ns`.
+- Dispute payouts mark each panel member with `paid_at_ns` and the
+  `payout_ledger_fee` the transfer cost. A later transfer that
+  depends on the earlier ones (the prevailing payout) deducts the
+  recorded fees, never the current fee times the number of
+  transfers: the ledger fee can change between two attempts.
+
+These records cover a transfer whose reply came back. One whose
+outcome is unknown (the canister trapped after the call, a reject that
+may have left the ledger changed, an unreadable reply) is covered by
+`Deal.pending_transfer` and the ledger's deduplication instead (see
+[ICRC ledger calls](#icrc-ledger-calls)). Test it with the ledger on a
+subnet that runs before the escrow's in each round (the NNS subnet in
+`tests/it/ledger_dedup.rs`): stop it once the record appears, so the
+transfer meets a stopped ledger, then send the recorded transaction to
+the ledger as the escrow canister (`IcrcLedger::transfer_as`) before
+the escrow's own retry.
 
 Test the stop between two transfers with the ledger on a second
 subnet (`IcrcLedgerBuilder::on_subnet`): on one subnet both transfers
@@ -253,8 +268,13 @@ pub async fn transfer_from(
     from: Account,
     to: Account,
     amount: u128,
+    key: TransferKey,
 ) -> Result<u128, EscrowError> {
-    let args = TransferFromArgs { /* … */ };
+    let args = TransferFromArgs {
+        memo: Some(key.memo),
+        created_at_time: Some(key.created_at_time),
+        /* … */
+    };
 
     let response = Call::unbounded_wait(ledger, "icrc2_transfer_from")
         .with_args(&(args,))
@@ -265,10 +285,8 @@ pub async fn transfer_from(
         .candid_tuple()
         .map_err(|e| EscrowError::LedgerError(format!("{e:?}")))?;
 
-    match inner_result {
-        Ok(block_index) => nat_to_u128(&block_index),
-        Err(e) => Err(EscrowError::TransferFailed(format!("{e:?}"))),
-    }
+    // `Ok` and `Duplicate { duplicate_of }` are both the block index.
+    transfer_from_block_index(inner_result)
 }
 ```
 
@@ -276,7 +294,50 @@ pub async fn transfer_from(
 
 - Two-step error mapping: `LedgerError` for transport / decoding
   failures, `TransferFailed` for ledger-accepted-but-failed responses.
+- Every outgoing transfer carries a `TransferKey`: a `created_at_time`
+  and a memo (the `TransferLeg` code, then the deal id big-endian),
+  and leaves the fee to the ledger (`fee: None`). The ledger
+  deduplicates a transaction sent again with exactly the same
+  arguments inside its transaction window and answers `Duplicate`,
+  which the helpers return as the block index of the first attempt.
+  An explicit fee would defeat that: the ledger checks it before it
+  looks for a duplicate, so after a fee change a resend gets `BadFee`
+  even when the first attempt landed.
+- A deal's retryable legs (deposits at `consent_deal`, payouts,
+  refunds, returns, dispute payouts) go through
+  `ledger::send_deal_transfer(deal_id, leg, from, to, amount)`, under
+  the deal's lock, storing the returned block in the same message. It
+  records the leg on `Deal.pending_transfer` before sending: accounts,
+  amount, the `created_at_time` taken at that first attempt (per leg,
+  not per deal) and the subaccount balance read just before. A retry
+  of the same leg resends that record exactly, whatever amount the
+  flow computes now. The record is dropped when the leg landed, or
+  when a reply proves it did not (a refusal on the first attempt, or
+  `InsufficientFunds` / `InsufficientAllowance`, which the ledger
+  gives only after its duplicate check).
+- The transaction window is the ledger's own: nothing assumes 24
+  hours. When a resend gets `TooOld`, or a different leg finds a record
+  left behind, the deal subaccount balance against the recorded one
+  decides (`ledger::recorded_transfer_landed`): not landed, the record
+  is dropped and the leg sent anew with a fresh time; landed, nothing
+  is sent and the record stays for a check by hand. The escrow fee
+  collection skips a deal with a record, so only the recorded leg can
+  have lowered the canister's own balance of that deal in between.
+- A new leg gets its own `TransferLeg` variant with the next free
+  code. The same economic leg sent by two flows (a refund by the
+  expiry sweep or by `reclaim_deal`) shares one variant, so either
+  flow resends the other's record. Never renumber a code.
+- One-shot transfers keep a fresh `TransferKey::for_deal(id, leg,
+time())` and no record: the deposits of `create_deal` (never retried
+  as such), and the escrow fee collection, whose record is the
+  subaccount balance (a reused time would make the ledger mistake a
+  later collection of the same amount for a retry). A
+  controller-triggered transfer with no deal (treasury withdrawal)
+  takes the time from its caller, so the caller can retry it.
 - `Nat` always decoded via `nat_to_u128` (not direct `as u128`).
+- Sending what a subaccount holds (escrow fee collection, the recorded deposit of a deal
+  `create_deal` cancelled) reads its balance and sends `ledger::amount_after_fee(..)` of it:
+  the transfer leaves nothing of that amount behind, so a retry moves nothing.
 - New ICRC method? Add a new helper in `ledger.rs`. Don't inline `Call`
   construction in a service.
 - Token metadata (symbol, name, decimals, fee) belongs to the ledger and can
@@ -336,11 +397,20 @@ The current map (in `validation.rs`):
 | --------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `validate_can_accept`       | `Funded` (tip) / `Funded` (bound) | tip → `Settled`; bound → routes through sign-tally (records recipient `Yes`)                                                   |
 | `validate_can_reclaim`      | `Funded` + expired                | tip → `Refunded`; bound → routes through expiry auto-tally dispatcher                                                          |
-| `validate_can_cancel`       | `Created`                         | `Cancelled` (refunds creator's create-time deposit minus 1 LF)                                                                 |
+| `validate_can_cancel`       | `Created` / `Cancelled`           | `Cancelled` (refunds creator's create-time deposit minus 1 LF); see below for `Cancelled`                                      |
 | `validate_can_consent`      | `Created` / `Funded`              | `Created` → `Funded` (counterparty deposits THEIR obligation; auto-flip when both consents `Accepted`); `Funded` is idempotent |
 | `validate_can_reject`       | `Created`                         | `Rejected` (refunds creator's create-time deposit minus 1 LF)                                                                  |
 | `validate_can_sign`         | `Funded` + bound + within expiry  | (records signature; tally then dispatches to `Settled` / `Aborted` / `Disputed` — see below)                                   |
 | `validate_can_open_dispute` | `Funded` + bound                  | `Disputed` (returns `Ok(true)` if already `Disputed`) — RFC-001 + PR #41                                                       |
+
+`validate_can_cancel` returns `Ok(true)` on a `Cancelled` deal, and
+`cancel_deal` then runs `return_cancelled_deposit`: when `create_deal`
+cancelled the deal itself (creation fee failed, or the deposit's
+outcome was uncertain) it recorded the creator's deposit in
+`Deal.unreturned_create_deposit`, and the retry sends the creator at
+most that much, then clears it. Money is only ever sent to a party the
+deal records it for: anything else left in a subaccount (such as a
+counterparty deposit whose consent reply was lost) stays there.
 
 `validate_can_fund` was removed in PR #41 alongside the `fund_deal`
 endpoint — funding now happens inside `create_deal` (creator's

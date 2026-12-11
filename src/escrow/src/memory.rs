@@ -5,10 +5,7 @@ use core::{
 use std::{borrow::Cow, collections::BTreeSet};
 
 use candid::{decode_one, encode_one, CandidType, Deserialize, Principal};
-use ic_cdk::{
-    stable::{stable_read, stable_size},
-    trap,
-};
+use ic_cdk::trap;
 use ic_stable_structures::{
     memory_manager::{MemoryId, MemoryManager, VirtualMemory},
     storable::Bound,
@@ -451,42 +448,17 @@ fn release_lock(deal_id: DealId) {
 // only writes the configuration and reads it back: a cost bounded by
 // the size of `Config`, whatever the number of deals.
 
-/// The first bytes of the layout used before the stable structures: the
-/// whole state, Candid-encoded at offset 0 by `ic_cdk::storage::stable_save`.
-const LEGACY_LAYOUT_MAGIC: &[u8; 4] = b"DIDL";
-
 pub fn save_state() {
     let config = CONFIG.with(|c| c.borrow().clone());
     StableCell::new(stable_memory(CONFIG_MEMORY_ID), config);
 }
 
 pub fn restore_state() {
-    refuse_legacy_layout();
     let config = StableCell::init(stable_memory(CONFIG_MEMORY_ID), Config::default())
         .get()
         .clone();
     CONFIG.with(|c| *c.borrow_mut() = config);
     check_stored_entries_decode();
-}
-
-/// Traps when stable memory still holds the layout from before the
-/// stable structures. The memory manager would take it for empty memory:
-/// every deal would vanish and the deal IDs, hence the deal subaccounts,
-/// would start again from 1. The pre-1.0 canister is reinstalled rather
-/// than migrated, and this makes an upgrade from the old layout fail
-/// instead of silently starting over.
-fn refuse_legacy_layout() {
-    if stable_size() == 0 {
-        return;
-    }
-    let mut magic = [0_u8; 4];
-    stable_read(0, &mut magic);
-    if &magic == LEGACY_LAYOUT_MAGIC {
-        trap(
-            "Stable memory holds the layout from before the stable structures: \
-             reinstall the canister",
-        );
-    }
 }
 
 /// Decodes the oldest entry of each map, so a schema change the stored
@@ -545,6 +517,8 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            pending_transfer: None,
+            unreturned_create_deposit: None,
             awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),
         })
@@ -611,6 +585,8 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            pending_transfer: None,
+            unreturned_create_deposit: None,
             awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),
         });
@@ -715,6 +691,7 @@ mod tests {
                 vote: None,
                 paid_at_ns: None,
                 payout_tx: None,
+                payout_ledger_fee: None,
             }],
             evidence: vec![],
             arbitration_fee: 1_000,

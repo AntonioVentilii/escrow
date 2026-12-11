@@ -73,6 +73,12 @@ pub struct PanelMember {
     pub paid_at_ns: Option<u64>,
     /// ICRC-1 ledger block index of the per-arbitrator payout transfer.
     pub payout_tx: Option<u128>,
+    /// Ledger fee the payout transfer cost, recorded with `payout_tx`.
+    /// The ledger fee can change before a half-done payout is retried,
+    /// and the prevailing party's payout must deduct what each panel
+    /// transfer actually cost. `None` until paid, and on payouts
+    /// recorded before this field existed (#101).
+    pub payout_ledger_fee: Option<u128>,
 }
 
 /// Outcome of a resolved dispute. Set on the `Dispute` record at finalize
@@ -336,6 +342,7 @@ mod tests {
                 vote: None,
                 paid_at_ns: None,
                 payout_tx: None,
+                payout_ledger_fee: None,
             }],
             evidence: vec![Evidence {
                 submitter: Principal::from_slice(&[1]),

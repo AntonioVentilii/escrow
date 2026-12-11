@@ -286,7 +286,8 @@ Accepted`. (Step is optional; `fund_deal` auto-sets the consent.)
 > so would unfairly penalise the non-rejecting side when the other
 > party initiates termination after a `DC/2` deposit (RFC-002 §
 > Q5). The operator's revenue model fires only on post-funding
-> terminals (`Settled` / `Refunded` / `ArbitratedX`), where `EF` is
+> terminals reached without arbitration (`Settled` / `Refunded` /
+> `Aborted`), where `EF` is
 > deducted from the much-larger `amount` flowing through the
 > subaccount. Pre-funding terminations cost the operator one
 > outbound ledger fee (paid out of the canister's cycles balance
@@ -368,6 +369,15 @@ costs the same as a successful settlement. Rationale:
   problem we can expand `Config.escrow_fee: Option<u128>` into a
   struct with per-outcome rates without breaking the Candid
   surface (additive `Config` struct change).
+
+**Revised 2026-12-11.** As implemented, `EF` is charged only on the
+terminals reached after funding without arbitration (`Settled`,
+`Refunded`, `Aborted`). It is not charged before funding (`Cancelled`,
+`Rejected`, see the note under the terminal-state table), nor on an
+arbitrated outcome, where the parties already pay the panel out of
+their dispute reserves (see the arbitrated rows of that table). The
+"every terminal state" wording in the problem statement and the
+proposed types above is the original proposal, kept for history.
 
 ### Q3 — Minimum viable amount
 

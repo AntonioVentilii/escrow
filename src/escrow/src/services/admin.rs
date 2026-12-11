@@ -11,17 +11,21 @@
 use std::collections::BTreeMap;
 
 use candid::Principal;
-use ic_cdk::api::canister_self;
+use ic_cdk::api::{canister_self, time};
 
 use crate::{
     api::{
         admin::results::{CollectedEscrowFee, EscrowFeeCollection, EscrowFeeCollectionError},
         deals::errors::EscrowError,
     },
-    ledger,
+    ledger::{self, TransferKey},
     memory::{get_deal, lock_deal, next_fee_batch, CONFIG},
     subaccounts::treasury_subaccount,
-    types::{asset::Asset, deal::DealId, ledger_types::Account},
+    types::{
+        asset::Asset,
+        deal::DealId,
+        ledger_types::{Account, TransferLeg},
+    },
     validation::{self, is_fee_collectable},
 };
 
@@ -81,7 +85,8 @@ pub async fn treasury_balance(asset: &Asset) -> Result<u128, EscrowError> {
 
 /// Drains `amount` of `asset` from the treasury subaccount to
 /// `to`. Returns the ledger block index of the resulting
-/// `icrc1_transfer`.
+/// `icrc1_transfer`, or of the earlier one when the ledger finds the
+/// same withdrawal with the same `created_at_time` already landed.
 ///
 /// `amount` must exceed the live ledger fee (the ledger burns one
 /// fee per transfer); otherwise the underlying ledger call returns
@@ -90,9 +95,17 @@ pub async fn treasury_withdraw(
     asset: &Asset,
     to: Account,
     amount: u128,
+    created_at_time: u64,
 ) -> Result<u128, EscrowError> {
     let ledger = asset.as_icrc()?;
-    ledger::transfer(ledger, Some(treasury_subaccount()), to, amount).await
+    ledger::transfer(
+        ledger,
+        Some(treasury_subaccount()),
+        to,
+        amount,
+        TransferKey::for_treasury_withdrawal(created_at_time),
+    )
+    .await
 }
 
 /// Moves what concluded deals left in their subaccounts to the treasury
@@ -158,15 +171,19 @@ async fn collect_escrow_fee(
         ledger_fees.insert(ledger, fee);
         fee
     };
-    if balance <= ledger_fee {
+    let Some(amount) = ledger::amount_after_fee(balance, ledger_fee) else {
         return Ok(None);
-    }
-    let amount = balance.saturating_sub(ledger_fee);
+    };
+    // A fresh `created_at_time` rather than the deal's recorded one:
+    // the balance read above is this transfer's record, so a retry
+    // finds nothing left to move, while a reused time would make the
+    // ledger mistake a later collection of the same amount for this one.
     let block_index = ledger::transfer(
         ledger,
         Some(deal.escrow_subaccount.clone()),
         treasury_account(),
         amount,
+        TransferKey::for_deal(deal_id, TransferLeg::EscrowFeeCollection, time()),
     )
     .await?;
     Ok(Some(CollectedEscrowFee {

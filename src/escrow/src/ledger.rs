@@ -1,12 +1,19 @@
+use core::fmt::Debug;
+
 use candid::{Nat, Principal};
-use ic_cdk::call::Call;
+use ic_cdk::{
+    api::{canister_self, time},
+    call::{Call, CallErrorExt, CallFailed},
+};
 
 use crate::{
     api::deals::errors::EscrowError,
+    memory::{get_deal, with_deal},
     types::{
-        deal::TokenSnapshot,
+        deal::{DealId, TokenSnapshot},
         ledger_types::{
-            Account, MetadataValue, TransferArg, TransferError, TransferFromArgs, TransferFromError,
+            Account, MetadataValue, PendingTransfer, TransferArg, TransferError, TransferFromArgs,
+            TransferFromError, TransferLeg,
         },
     },
 };
@@ -19,72 +26,407 @@ pub struct TokenMetadata {
     pub fee: u128,
 }
 
-/// Transfers tokens from `from` to `to` via ICRC-2 `transfer_from`.
+/// The `created_at_time` and memo of an outgoing transfer.
 ///
-/// The escrow canister must have been approved as spender beforehand.
-/// Returns the ledger block index on success.
-pub async fn transfer_from(
+/// The ledger deduplicates a transaction sent again with the same
+/// arguments, these two included, inside its transaction window. A
+/// retry of a transfer must therefore carry the same key, amount and
+/// accounts as the first attempt: then, if the first attempt landed
+/// and only its reply was lost, the ledger answers `Duplicate` instead
+/// of paying twice. [`send_deal_transfer`] keeps all of them on the
+/// deal for that.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TransferKey {
+    pub created_at_time: u64,
+    pub memo: Vec<u8>,
+}
+
+impl TransferKey {
+    /// The key of `leg` of deal `deal_id`: the memo is the leg code
+    /// followed by the deal id, big-endian.
+    #[must_use]
+    pub fn for_deal(deal_id: DealId, leg: TransferLeg, created_at_time: u64) -> Self {
+        let mut memo = Vec::with_capacity(9);
+        memo.push(leg.code());
+        memo.extend_from_slice(&deal_id.to_be_bytes());
+        Self {
+            created_at_time,
+            memo,
+        }
+    }
+
+    /// The key of a treasury withdrawal: no deal, so the memo is the
+    /// leg code alone.
+    #[must_use]
+    pub fn for_treasury_withdrawal(created_at_time: u64) -> Self {
+        Self {
+            created_at_time,
+            memo: vec![TransferLeg::TreasuryWithdrawal.code()],
+        }
+    }
+}
+
+/// What one transfer attempt tells about the transaction it sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Attempt {
+    /// The transaction is on the ledger at this block: it landed now,
+    /// or an earlier attempt landed it and the ledger answered
+    /// `Duplicate`.
+    Landed(u128),
+    /// This attempt moved nothing. `earlier_ruled_out` is set when the
+    /// reply also proves that no earlier attempt of the same
+    /// transaction landed: the ledger gives it only after looking for a
+    /// duplicate (`InsufficientFunds`, `InsufficientAllowance`).
+    /// Other refusals (`BadFee`, `TemporarilyUnavailable`, …) and clean
+    /// call rejects come before that check and say nothing about an
+    /// earlier attempt.
+    NotLanded {
+        error: EscrowError,
+        earlier_ruled_out: bool,
+    },
+    /// The ledger refused the `created_at_time` as older than its
+    /// transaction window. Whether an earlier attempt landed is no
+    /// longer something the ledger answers.
+    TooOld,
+    /// The outcome of this attempt is unknown: the call was rejected
+    /// in a way that may leave the ledger changed, or its reply could
+    /// not be read.
+    Unknown(EscrowError),
+}
+
+impl Attempt {
+    fn into_result(self) -> Result<u128, EscrowError> {
+        match self {
+            Self::Landed(block_index) => Ok(block_index),
+            Self::NotLanded { error, .. } | Self::Unknown(error) => Err(error),
+            Self::TooOld => Err(EscrowError::TransferFailed("TooOld".to_owned())),
+        }
+    }
+}
+
+fn refused(error: impl Debug, earlier_ruled_out: bool) -> Attempt {
+    Attempt::NotLanded {
+        error: EscrowError::TransferFailed(format!("{error:?}")),
+        earlier_ruled_out,
+    }
+}
+
+fn landed(block_index: &Nat) -> Attempt {
+    match nat_to_u128(block_index) {
+        Ok(block_index) => Attempt::Landed(block_index),
+        Err(error) => Attempt::Unknown(error),
+    }
+}
+
+/// Reads an `icrc1_transfer` reply.
+fn transfer_attempt(reply: Result<Nat, TransferError>) -> Attempt {
+    match reply {
+        Ok(block_index)
+        | Err(TransferError::Duplicate {
+            duplicate_of: block_index,
+        }) => landed(&block_index),
+        Err(TransferError::TooOld) => Attempt::TooOld,
+        Err(error @ TransferError::InsufficientFunds { .. }) => refused(error, true),
+        Err(error) => refused(error, false),
+    }
+}
+
+/// Reads an `icrc2_transfer_from` reply.
+fn transfer_from_attempt(reply: Result<Nat, TransferFromError>) -> Attempt {
+    match reply {
+        Ok(block_index)
+        | Err(TransferFromError::Duplicate {
+            duplicate_of: block_index,
+        }) => landed(&block_index),
+        Err(TransferFromError::TooOld) => Attempt::TooOld,
+        Err(
+            error @ (TransferFromError::InsufficientFunds { .. }
+            | TransferFromError::InsufficientAllowance { .. }),
+        ) => refused(error, true),
+        Err(error) => refused(error, false),
+    }
+}
+
+/// Reads a failed call. A clean reject left the ledger unchanged; any
+/// other may not have.
+fn failed_call_attempt(error: &CallFailed) -> Attempt {
+    let error_text = format!("{error:?}");
+    if error.is_clean_reject() {
+        Attempt::NotLanded {
+            error: EscrowError::LedgerError(error_text),
+            earlier_ruled_out: false,
+        }
+    } else {
+        Attempt::Unknown(EscrowError::LedgerError(error_text))
+    }
+}
+
+async fn send_transfer_from(
     ledger: Principal,
     from: Account,
     to: Account,
     amount: u128,
-) -> Result<u128, EscrowError> {
+    key: TransferKey,
+) -> Attempt {
     let args = TransferFromArgs {
         spender_subaccount: None,
         from,
         to,
         amount: Nat::from(amount),
         fee: None,
-        memo: None,
-        created_at_time: None,
+        memo: Some(key.memo),
+        created_at_time: Some(key.created_at_time),
     };
-
-    let response = Call::unbounded_wait(ledger, "icrc2_transfer_from")
+    let response = match Call::unbounded_wait(ledger, "icrc2_transfer_from")
         .with_args(&(args,))
         .await
-        .map_err(|e| EscrowError::LedgerError(format!("{e:?}")))?;
-
-    let (inner_result,): (Result<Nat, TransferFromError>,) = response
-        .candid_tuple()
-        .map_err(|e| EscrowError::LedgerError(format!("{e:?}")))?;
-
-    match inner_result {
-        Ok(block_index) => nat_to_u128(&block_index),
-        Err(e) => Err(EscrowError::TransferFailed(format!("{e:?}"))),
+    {
+        Ok(response) => response,
+        Err(error) => return failed_call_attempt(&error),
+    };
+    match response.candid_tuple::<(Result<Nat, TransferFromError>,)>() {
+        Ok((reply,)) => transfer_from_attempt(reply),
+        Err(error) => Attempt::Unknown(EscrowError::LedgerError(format!("{error:?}"))),
     }
 }
 
-/// Transfers tokens from a canister-owned subaccount via ICRC-1 `transfer`.
-///
-/// Used for settlement (to recipient) and refund (back to payer).
-/// Returns the ledger block index on success.
-pub async fn transfer(
+async fn send_transfer(
     ledger: Principal,
     from_subaccount: Option<Vec<u8>>,
     to: Account,
     amount: u128,
-) -> Result<u128, EscrowError> {
+    key: TransferKey,
+) -> Attempt {
     let args = TransferArg {
         from_subaccount,
         to,
         amount: Nat::from(amount),
         fee: None,
-        memo: None,
-        created_at_time: None,
+        memo: Some(key.memo),
+        created_at_time: Some(key.created_at_time),
     };
-
-    let response = Call::unbounded_wait(ledger, "icrc1_transfer")
+    let response = match Call::unbounded_wait(ledger, "icrc1_transfer")
         .with_args(&(args,))
         .await
-        .map_err(|e| EscrowError::LedgerError(format!("{e:?}")))?;
+    {
+        Ok(response) => response,
+        Err(error) => return failed_call_attempt(&error),
+    };
+    match response.candid_tuple::<(Result<Nat, TransferError>,)>() {
+        Ok((reply,)) => transfer_attempt(reply),
+        Err(error) => Attempt::Unknown(EscrowError::LedgerError(format!("{error:?}"))),
+    }
+}
 
-    let (inner_result,): (Result<Nat, TransferError>,) = response
-        .candid_tuple()
-        .map_err(|e| EscrowError::LedgerError(format!("{e:?}")))?;
+/// Transfers tokens from `from` to `to` via ICRC-2 `transfer_from`,
+/// once: nothing is recorded for a retry. Only for transfers that are
+/// never retried as such (the deposits of `create_deal`); a deal's
+/// retryable legs go through [`send_deal_transfer`].
+///
+/// The escrow canister must have been approved as spender beforehand.
+/// Returns the ledger block index on success, also when the ledger
+/// answers `Duplicate`.
+pub async fn transfer_from(
+    ledger: Principal,
+    from: Account,
+    to: Account,
+    amount: u128,
+    key: TransferKey,
+) -> Result<u128, EscrowError> {
+    send_transfer_from(ledger, from, to, amount, key)
+        .await
+        .into_result()
+}
 
-    match inner_result {
-        Ok(block_index) => nat_to_u128(&block_index),
-        Err(e) => Err(EscrowError::TransferFailed(format!("{e:?}"))),
+/// Transfers tokens from a canister-owned subaccount via ICRC-1
+/// `transfer`, once, like [`transfer_from`]. Used where the record is
+/// elsewhere: the escrow fee collection (the subaccount balance) and
+/// the treasury withdrawal (the controller's own `created_at_time`).
+///
+/// Returns the ledger block index on success, also when the ledger
+/// answers `Duplicate`.
+pub async fn transfer(
+    ledger: Principal,
+    from_subaccount: Option<Vec<u8>>,
+    to: Account,
+    amount: u128,
+    key: TransferKey,
+) -> Result<u128, EscrowError> {
+    send_transfer(ledger, from_subaccount, to, amount, key)
+        .await
+        .into_result()
+}
+
+/// Sends `leg` of deal `deal_id` so that no retry can pay it twice,
+/// and returns its block index.
+///
+/// `from` is the account to pull from with `icrc2_transfer_from` (into
+/// the deal subaccount, which must be `to`); `None` sends `amount` out
+/// of the deal subaccount with `icrc1_transfer`. The caller holds the
+/// deal's lock and stores the block index it gets back in the same
+/// message.
+///
+/// The first attempt of a leg is recorded on the deal
+/// (`Deal.pending_transfer`) before it goes out: amount, accounts,
+/// memo and `created_at_time`, taken then, plus the subaccount balance
+/// read just before. While the record is there, a retry of the same
+/// leg (same `leg`, `from` and `to`) resends exactly that transaction,
+/// whatever `amount` the caller computes now, so the ledger answers
+/// `Duplicate` if the first attempt landed. The fee is left to the
+/// ledger (`fee: None`) for the same reason: the ledger checks an
+/// explicit fee before it looks for a duplicate, so after a fee change
+/// a resend with the old fee would get `BadFee` even when the first
+/// attempt landed. The record is dropped once the outcome is known:
+/// when the leg landed (the caller stores the block), and when the
+/// ledger proves it did not (see [`Attempt::NotLanded`]).
+///
+/// `TooOld`, or a record left by another leg, means the ledger can no
+/// longer tell whether the recorded attempt landed. The subaccount
+/// balance decides ([`recorded_transfer_landed`]): if it did not, the
+/// record is dropped and the leg sent anew with a fresh time; if it
+/// did, nothing is sent and the error says so. That leaves the deal
+/// waiting on a check by hand, the price of never paying twice.
+pub async fn send_deal_transfer(
+    deal_id: DealId,
+    leg: TransferLeg,
+    from: Option<Account>,
+    to: Account,
+    amount: u128,
+) -> Result<u128, EscrowError> {
+    let deal = get_deal(deal_id).ok_or(EscrowError::NotFound)?;
+    let ledger = deal.asset.as_icrc()?;
+    let deal_account = Account {
+        owner: canister_self(),
+        subaccount: Some(deal.escrow_subaccount.clone()),
+    };
+
+    let mut resend = match deal.pending_transfer {
+        Some(pending) if pending.leg == leg && pending.from == from && pending.to == to => {
+            Some(pending)
+        }
+        Some(other) => {
+            settle_unanswered(ledger, deal_id, &deal_account, &other, leg).await?;
+            None
+        }
+        None => None,
+    };
+
+    // At most twice: a resend the ledger refuses as `TooOld`, when the
+    // balance shows it never landed, is followed by one fresh attempt.
+    for _ in 0..2 {
+        let (pending, fresh) = if let Some(pending) = resend.take() {
+            (pending, false)
+        } else {
+            let pending = PendingTransfer {
+                leg,
+                from: from.clone(),
+                to: to.clone(),
+                amount,
+                created_at_time: time(),
+                deal_balance_before: balance_of(ledger, deal_account.clone()).await?,
+            };
+            set_pending_transfer(deal_id, Some(pending.clone()))?;
+            (pending, true)
+        };
+
+        let key = TransferKey::for_deal(deal_id, leg, pending.created_at_time);
+        let attempt = match pending.from.clone() {
+            Some(from) => {
+                send_transfer_from(ledger, from, pending.to.clone(), pending.amount, key).await
+            }
+            None => {
+                send_transfer(
+                    ledger,
+                    deal_account.subaccount.clone(),
+                    pending.to.clone(),
+                    pending.amount,
+                    key,
+                )
+                .await
+            }
+        };
+
+        match attempt {
+            Attempt::Landed(block_index) => {
+                set_pending_transfer(deal_id, None)?;
+                return Ok(block_index);
+            }
+            Attempt::NotLanded {
+                error,
+                earlier_ruled_out,
+            } => {
+                if fresh || earlier_ruled_out {
+                    set_pending_transfer(deal_id, None)?;
+                }
+                return Err(error);
+            }
+            Attempt::Unknown(error) => return Err(error),
+            Attempt::TooOld => {
+                let balance_now = balance_of(ledger, deal_account.clone()).await?;
+                if recorded_transfer_landed(&pending, balance_now) {
+                    return Err(landed_unconfirmed(&pending));
+                }
+                set_pending_transfer(deal_id, None)?;
+            }
+        }
+    }
+    Err(EscrowError::TransferFailed("TooOld".to_owned()))
+}
+
+/// Deals with a record left by a leg other than `next`, before `next`
+/// is sent. Resending it is not an option: the flow that owned it may
+/// not want it any more. If the balance shows it never landed, the
+/// record is dropped; otherwise `next` must wait.
+async fn settle_unanswered(
+    ledger: Principal,
+    deal_id: DealId,
+    deal_account: &Account,
+    pending: &PendingTransfer,
+    next: TransferLeg,
+) -> Result<(), EscrowError> {
+    let balance_now = balance_of(ledger, deal_account.clone()).await?;
+    if recorded_transfer_landed(pending, balance_now) {
+        return Err(EscrowError::InvalidState {
+            expected: format!("the {:?} transfer to finish", pending.leg),
+            actual: format!("{next:?} transfer"),
+        });
+    }
+    set_pending_transfer(deal_id, None)
+}
+
+fn set_pending_transfer(
+    deal_id: DealId,
+    pending: Option<PendingTransfer>,
+) -> Result<(), EscrowError> {
+    with_deal(deal_id, |deal| deal.pending_transfer = pending).ok_or(EscrowError::NotFound)
+}
+
+fn landed_unconfirmed(pending: &PendingTransfer) -> EscrowError {
+    EscrowError::TransferFailed(format!(
+        "the {:?} transfer sent at {} is past the ledger's transaction window and the deal \
+         balance shows it landed; it stays recorded and needs a check by hand",
+        pending.leg, pending.created_at_time
+    ))
+}
+
+/// Whether the recorded attempt landed, judged from the deal
+/// subaccount balance now against the one read just before it.
+///
+/// Only that attempt can have moved the canister's own funds of the
+/// deal in between: the deal's legs run one at a time under its lock,
+/// a new leg is held back while another is recorded, and the escrow
+/// fee collection skips a deal with a record. Anyone else can only
+/// add to the subaccount. So:
+///
+/// - out of the subaccount, it landed if the balance went down. A deposit by someone else at least
+///   as large as the transfer hides it, and the leg is sent again out of that deposit.
+/// - into the subaccount, it landed if the balance grew by the amount. A deposit by someone else of
+///   that size passes for it, and the leg is not sent again: nothing is pulled twice.
+#[must_use]
+pub fn recorded_transfer_landed(pending: &PendingTransfer, balance_now: u128) -> bool {
+    match pending.from {
+        None => balance_now < pending.deal_balance_before,
+        Some(_) => balance_now >= pending.deal_balance_before.saturating_add(pending.amount),
     }
 }
 
@@ -189,6 +531,15 @@ pub async fn raw_rand() -> Result<(Vec<u8>,), EscrowError> {
         .map_err(|e| EscrowError::LedgerError(format!("raw_rand decode failed: {e:?}")))
 }
 
+/// What a transfer of a whole `balance` can send once the ledger takes
+/// its `ledger_fee`, or `None` when the balance does not cover more
+/// than the fee. Sending this amount leaves the account empty, so a
+/// second pass over the same account finds nothing to move.
+#[must_use]
+pub fn amount_after_fee(balance: u128, ledger_fee: u128) -> Option<u128> {
+    balance.checked_sub(ledger_fee).filter(|amount| *amount > 0)
+}
+
 fn nat_to_u128(nat: &Nat) -> Result<u128, EscrowError> {
     u128::try_from(&nat.0)
         .map_err(|_| EscrowError::LedgerError("Block index exceeds u128".to_owned()))
@@ -196,13 +547,146 @@ fn nat_to_u128(nat: &Nat) -> Result<u128, EscrowError> {
 
 #[cfg(test)]
 mod tests {
-    use candid::Nat;
+    use candid::{Nat, Principal};
 
-    use super::{nat_to_u128, parse_token_metadata, TokenMetadata};
+    use super::{
+        amount_after_fee, nat_to_u128, parse_token_metadata, recorded_transfer_landed,
+        transfer_attempt, transfer_from_attempt, Attempt, TokenMetadata, TransferKey,
+    };
     use crate::{
         api::deals::errors::EscrowError,
-        types::{deal::TokenSnapshot, ledger_types::MetadataValue},
+        types::{
+            deal::TokenSnapshot,
+            ledger_types::{
+                Account, MetadataValue, PendingTransfer, TransferError, TransferFromError,
+                TransferLeg,
+            },
+        },
     };
+
+    #[test]
+    fn a_deal_memo_names_the_leg_then_the_deal() {
+        let key = TransferKey::for_deal(0x0102, TransferLeg::SettlementPayout, 7);
+        assert_eq!(key.created_at_time, 7);
+        assert_eq!(key.memo, vec![5, 0, 0, 0, 0, 0, 0, 0x01, 0x02]);
+        assert!(
+            key.memo.len() <= 32,
+            "ICRC ledgers cap the memo at 32 bytes"
+        );
+    }
+
+    #[test]
+    fn two_legs_of_one_deal_have_different_memos() {
+        let payout = TransferKey::for_deal(1, TransferLeg::RefundPayout, 7);
+        let reserve = TransferKey::for_deal(1, TransferLeg::RefundReserveReturn, 7);
+        assert_ne!(payout, reserve);
+    }
+
+    #[test]
+    fn a_treasury_withdrawal_memo_is_its_leg_code() {
+        assert_eq!(TransferKey::for_treasury_withdrawal(7).memo, vec![15]);
+    }
+
+    #[test]
+    fn a_duplicate_is_the_block_of_the_attempt_that_landed() {
+        assert_eq!(transfer_attempt(Ok(Nat::from(4_u32))), Attempt::Landed(4));
+        assert_eq!(
+            transfer_attempt(Err(TransferError::Duplicate {
+                duplicate_of: Nat::from(3_u32)
+            })),
+            Attempt::Landed(3)
+        );
+        assert_eq!(
+            transfer_from_attempt(Err(TransferFromError::Duplicate {
+                duplicate_of: Nat::from(3_u32)
+            })),
+            Attempt::Landed(3)
+        );
+    }
+
+    #[test]
+    fn too_old_is_neither_landed_nor_refused() {
+        assert_eq!(
+            transfer_attempt(Err(TransferError::TooOld)),
+            Attempt::TooOld
+        );
+        assert_eq!(
+            transfer_from_attempt(Err(TransferFromError::TooOld)),
+            Attempt::TooOld
+        );
+    }
+
+    #[test]
+    fn only_a_refusal_after_the_duplicate_check_rules_out_an_earlier_attempt() {
+        let rules_out = |attempt: Attempt| match attempt {
+            Attempt::NotLanded {
+                earlier_ruled_out, ..
+            } => earlier_ruled_out,
+            other => panic!("not a refusal: {other:?}"),
+        };
+        assert!(rules_out(transfer_attempt(Err(
+            TransferError::InsufficientFunds {
+                balance: Nat::from(0_u32)
+            }
+        ))));
+        assert!(rules_out(transfer_from_attempt(Err(
+            TransferFromError::InsufficientAllowance {
+                allowance: Nat::from(0_u32)
+            }
+        ))));
+        // The ledger checks an explicit fee before it looks for a
+        // duplicate, so `BadFee` says nothing about an earlier attempt.
+        assert!(!rules_out(transfer_attempt(Err(TransferError::BadFee {
+            expected_fee: Nat::from(1_u32)
+        }))));
+        assert!(!rules_out(transfer_attempt(Err(
+            TransferError::TemporarilyUnavailable
+        ))));
+    }
+
+    #[test]
+    fn a_refusal_is_a_transfer_failure() {
+        assert!(matches!(
+            transfer_attempt(Err(TransferError::TemporarilyUnavailable)).into_result(),
+            Err(EscrowError::TransferFailed(_))
+        ));
+    }
+
+    fn pending(from: Option<Account>) -> PendingTransfer {
+        let account = Account {
+            owner: Principal::from_slice(&[1]),
+            subaccount: None,
+        };
+        PendingTransfer {
+            leg: TransferLeg::RefundPayout,
+            from,
+            to: account,
+            amount: 300,
+            created_at_time: 7,
+            deal_balance_before: 1_000,
+        }
+    }
+
+    #[test]
+    fn a_transfer_out_landed_when_the_balance_went_down() {
+        let out = pending(None);
+        assert!(recorded_transfer_landed(&out, 690));
+        assert!(recorded_transfer_landed(&out, 999));
+        assert!(!recorded_transfer_landed(&out, 1_000));
+        assert!(!recorded_transfer_landed(&out, 1_500));
+    }
+
+    #[test]
+    fn a_pull_in_landed_when_the_balance_grew_by_its_amount() {
+        let pull = pending(Some(Account {
+            owner: Principal::from_slice(&[2]),
+            subaccount: None,
+        }));
+        assert!(recorded_transfer_landed(&pull, 1_300));
+        assert!(recorded_transfer_landed(&pull, 1_400));
+        assert!(!recorded_transfer_landed(&pull, 1_299));
+        assert!(!recorded_transfer_landed(&pull, 1_000));
+    }
 
     fn entries() -> Vec<(String, MetadataValue)> {
         vec![
@@ -275,6 +759,25 @@ mod tests {
                 "icrc1:fee exceeds u128".to_owned()
             ))
         );
+    }
+
+    #[test]
+    fn amount_after_fee_sends_the_balance_minus_the_fee() {
+        assert_eq!(amount_after_fee(25_000_000, 10_000), Some(24_990_000));
+        assert_eq!(amount_after_fee(10_001, 10_000), Some(1));
+    }
+
+    #[test]
+    fn amount_after_fee_moves_nothing_the_fee_would_eat() {
+        assert_eq!(amount_after_fee(0, 10_000), None);
+        assert_eq!(amount_after_fee(9_999, 10_000), None);
+        assert_eq!(amount_after_fee(10_000, 10_000), None);
+    }
+
+    #[test]
+    fn amount_after_fee_with_no_fee_sends_any_balance() {
+        assert_eq!(amount_after_fee(0, 0), None);
+        assert_eq!(amount_after_fee(1, 0), Some(1));
     }
 
     #[test]

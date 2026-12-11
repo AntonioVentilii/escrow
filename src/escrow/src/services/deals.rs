@@ -1,7 +1,10 @@
 use core::{cmp::Reverse, fmt::Write};
 
 use candid::Principal;
-use ic_cdk::api::{canister_self, time};
+use ic_cdk::{
+    api::{canister_self, time},
+    println,
+};
 
 use super::{disputes, reliability};
 use crate::{
@@ -10,7 +13,7 @@ use crate::{
         params::CreateDealArgs,
         results::{ClaimableDealView, DealView},
     },
-    ledger,
+    ledger::{self, send_deal_transfer, TransferKey},
     memory::{
         get_deal as load_deal, get_dispute, insert_new_deal, lock_deal, remove_deal, with_deal,
         with_deals, CONFIG,
@@ -21,7 +24,7 @@ use crate::{
             Consent, Deal, DealFees, DealId, DealMetadata, DealStatus, PendingPayout, Signature,
         },
         dispute::DisputeConfig,
-        ledger_types::Account,
+        ledger_types::{Account, TransferLeg},
     },
     validation,
 };
@@ -198,6 +201,8 @@ pub async fn create(
         payer_signature: Signature::Empty,
         recipient_signature: Signature::Empty,
         pending_payout: None,
+        pending_transfer: None,
+        unreturned_create_deposit: None,
         awaiting_arbitrators_since_ns: None,
     });
 
@@ -219,7 +224,8 @@ pub async fn create(
     // the deal is removed, so failed calls cannot grow the state. If a later
     // deposit fails the deal is rolled forward to `Cancelled`, with
     // whatever was already in the subaccount refunded to the creator
-    // (so a partial-approval failure doesn't strand funds).
+    // (so a partial-approval failure doesn't strand funds). If that
+    // refund fails too, `cancel_deal` on the cancelled deal retries it.
     if let Ok(_lock) = lock_deal(deal.id) {
         execute_create_time_creator_deposit(deal.id, &deal, caller, token_ledger, now).await?;
     }
@@ -236,9 +242,11 @@ pub async fn create(
 ///
 /// If the ledger refuses the big deposit, no money has moved and the
 /// deal is removed from the store (see [`discard_failed_create`]). The `creation_fee` transfer is
-/// the LAST step; if it fails after the big deposit succeeded, the big
-/// deposit is refunded back and the deal is rolled forward to
-/// `Cancelled`, keeping the record of the money that moved.
+/// the LAST step; if it fails after the big deposit succeeded, the deal
+/// is rolled forward to `Cancelled`, keeping the record of the money
+/// that moved, and the big deposit is refunded back (see
+/// [`return_cancelled_deposit`], which `cancel_deal` runs again when
+/// this refund fails).
 async fn execute_create_time_creator_deposit(
     deal_id: DealId,
     deal: &Deal,
@@ -277,15 +285,17 @@ async fn execute_create_time_creator_deposit(
     // fails (likely cause: under-approval), no money has moved, so
     // the deal is removed unless the outcome is uncertain.
     if big_pull > 0 {
+        let key = TransferKey::for_deal(deal_id, TransferLeg::CreatorDeposit, time());
         let pull_result = ledger::transfer_from(
             token_ledger,
             creator_account.clone(),
             escrow_account.clone(),
             big_pull,
+            key,
         )
         .await;
         if let Err(pull_error) = pull_result {
-            discard_failed_create(deal_id, &pull_error, caller, now);
+            discard_failed_create(deal_id, &pull_error, caller, now, big_pull);
             // A tip deposits no reserve, so the reserve-specific
             // variant would misdirect the caller: surface the ledger's
             // own error instead.
@@ -301,41 +311,36 @@ async fn execute_create_time_creator_deposit(
     }
 
     // Step 2 — pull creation_fee to the treasury subaccount. Only
-    // applies to bound deals (recipient bound). On failure, refund
-    // the big deposit and roll to Cancelled, or remove the deal if
+    // applies to bound deals (recipient bound). On failure, roll to
+    // Cancelled and refund the big deposit, or remove the deal if
     // there was no big deposit.
     if !is_tip && creation_fee > 0 {
+        let key = TransferKey::for_deal(deal_id, TransferLeg::CreationFee, time());
         let fee_pull = ledger::transfer_from(
             token_ledger,
             creator_account.clone(),
             treasury_account,
             creation_fee,
+            key,
         )
         .await;
         if let Err(fee_error) = fee_pull {
-            // Best-effort refund of the big deposit back to the
-            // creator. If THIS transfer fails too, the deal stays
-            // Cancelled with funds stuck in the subaccount — the
-            // controller can drain it manually via the deal
-            // subaccount. That's a documented edge case rather
-            // than an invariant violation.
-            if big_pull > 0 {
-                let live_lf = ledger::fee(token_ledger).await.unwrap_or(0);
-                let refund = big_pull.saturating_sub(live_lf);
-                if refund > 0 {
-                    let _ = ledger::transfer(
-                        token_ledger,
-                        Some(deal.escrow_subaccount.clone()),
-                        creator_account,
-                        refund,
-                    )
-                    .await;
-                }
+            if big_pull == 0 {
+                discard_failed_create(deal_id, &fee_error, caller, now, 0);
+                return Err(EscrowError::CreationFeeRequired);
             }
-            if big_pull > 0 {
-                cancel_failed_create(deal_id, caller, now);
-            } else {
-                discard_failed_create(deal_id, &fee_error, caller, now);
+            // Cancelled before the refund, so the deal never stays
+            // `Created` without its creation fee, and a refund that
+            // fails here stays claimable: `cancel_deal` on the
+            // cancelled deal runs the same refund again. The caller
+            // gets the error that explains why the create failed; a
+            // refund error would hide it, so it only goes to the log.
+            cancel_failed_create(deal_id, caller, now, big_pull);
+            if let Err(refund_error) = return_cancelled_deposit(deal_id, caller).await {
+                println!(
+                    "deal {deal_id}: deposit not refunded after the creation fee failed, \
+                     cancel_deal returns it: {refund_error:?}"
+                );
             }
             return Err(EscrowError::CreationFeeRequired);
         }
@@ -360,20 +365,106 @@ async fn execute_create_time_creator_deposit(
 /// is a definitive "the ledger moved nothing"; any other error (a
 /// rejected call, an undecodable reply) leaves open that the transfer
 /// went through, so the deal is kept as `Cancelled` to keep its
-/// subaccount on record.
-fn discard_failed_create(deal_id: DealId, error: &EscrowError, caller: Principal, now: u64) {
+/// subaccount on record, and the `deposit` it may hold stays
+/// claimable by the creator.
+fn discard_failed_create(
+    deal_id: DealId,
+    error: &EscrowError,
+    caller: Principal,
+    now: u64,
+    deposit: u128,
+) {
     match error {
         EscrowError::TransferFailed(_) => remove_deal(deal_id),
-        _ => cancel_failed_create(deal_id, caller, now),
+        _ => cancel_failed_create(deal_id, caller, now, deposit),
     }
 }
 
-fn cancel_failed_create(deal_id: DealId, caller: Principal, now: u64) {
+/// Cancels a deal from inside its own `create_deal` and records the
+/// creator's `deposit` the create may have taken, so `cancel_deal` can
+/// return it: nobody else can have deposited, since the counterparty
+/// cannot consent while the create holds the deal lock.
+fn cancel_failed_create(deal_id: DealId, caller: Principal, now: u64, deposit: u128) {
     with_deal(deal_id, |d| {
         d.status = DealStatus::Cancelled;
+        d.unreturned_create_deposit = (deposit > 0).then_some(deposit);
         d.updated_at_ns = Some(now);
         d.updated_by = Some(caller);
     });
+}
+
+/// Returns the creator's create-time deposit recorded on a deal that
+/// `create_deal` cancelled (`Deal::unreturned_create_deposit`), minus
+/// one ledger fee, and clears the record. The caller holds the
+/// per-deal lock.
+///
+/// Only the recorded deposit is ever sent, and never more than the
+/// subaccount holds. A deal cancelled any other way records nothing,
+/// so nothing moves: money left in its subaccount (such as a
+/// counterparty deposit whose consent was never recorded) cannot be
+/// attributed and stays there. The retry is idempotent: the refund
+/// goes through `send_deal_transfer`, so a retry after a lost reply
+/// resends the same recorded transaction, a successful refund clears
+/// the record, and an empty subaccount (a deposit that never landed,
+/// or a refund that took it all) clears it too, with any record of
+/// this leg still waiting.
+async fn return_cancelled_deposit(deal_id: DealId, actor: Principal) -> Result<(), EscrowError> {
+    let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
+    let Some(deposit) = deal.unreturned_create_deposit else {
+        return Ok(());
+    };
+    if deal.status != DealStatus::Cancelled {
+        return Ok(());
+    }
+    let token_ledger = deal.asset.as_icrc()?;
+    let deal_account = Account {
+        owner: canister_self(),
+        subaccount: Some(deal.escrow_subaccount.clone()),
+    };
+    let balance = ledger::balance_of(token_ledger, deal_account).await?;
+    if balance == 0 {
+        with_deal(deal_id, |d| {
+            d.unreturned_create_deposit = None;
+            if d.pending_transfer
+                .as_ref()
+                .is_some_and(|p| p.leg == TransferLeg::CreatorDepositReturn)
+            {
+                d.pending_transfer = None;
+            }
+        });
+        return Ok(());
+    }
+    let ledger_fee = ledger::fee(token_ledger).await?;
+    let Some(refund) = create_deposit_refund(deposit, balance, ledger_fee) else {
+        return Ok(());
+    };
+    let refund_tx = send_deal_transfer(
+        deal_id,
+        TransferLeg::CreatorDepositReturn,
+        None,
+        Account {
+            owner: deal.created_by,
+            subaccount: None,
+        },
+        refund,
+    )
+    .await?;
+    let refunded_at = time();
+    with_deal(deal_id, |d| {
+        d.unreturned_create_deposit = None;
+        d.refund_tx = Some(refund_tx);
+        d.refunded_at_ns = Some(refunded_at);
+        d.updated_at_ns = Some(refunded_at);
+        d.updated_by = Some(actor);
+    });
+    Ok(())
+}
+
+/// What returning the recorded create-time `deposit` sends to the
+/// creator: never more than the deposit, even when the subaccount holds
+/// more, nor more than it holds, minus the ledger fee.
+fn create_deposit_refund(deposit: u128, balance: u128, ledger_fee: u128) -> Option<u128> {
+    ledger::amount_after_fee(deposit.min(balance), ledger_fee)
 }
 
 pub async fn accept(
@@ -468,12 +559,18 @@ pub async fn reclaim(
 pub async fn cancel(caller: Principal, deal_id: DealId, now: u64) -> Result<DealView, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
 
-    let already_done = validation::validate_can_cancel(&deal, caller)?;
-    if already_done {
-        return Ok(DealView::from(&deal));
-    }
+    let already_cancelled = validation::validate_can_cancel(&deal, caller)?;
 
     let _lock = lock_deal(deal_id)?;
+    if already_cancelled {
+        // A create whose creation fee failed is cancelled with the
+        // creator's deposit recorded, and its refund may have failed
+        // too: cancelling again is how that deposit comes back.
+        return_cancelled_deposit(deal_id, caller).await?;
+        return load_deal(deal_id)
+            .map(|d| DealView::from(&d))
+            .ok_or(EscrowError::NotFound);
+    }
     execute_terminate(deal_id, &deal, caller, now, DealStatus::Cancelled).await
 }
 
@@ -759,10 +856,15 @@ async fn execute_counterparty_consent(
             owner: canister_self(),
             subaccount: Some(deal.escrow_subaccount.clone()),
         };
-        let token_ledger = deal.asset.as_icrc()?;
-        ledger::transfer_from(token_ledger, caller_account, escrow_account, pull)
-            .await
-            .map_err(|_| EscrowError::DisputeReserveRequired)?;
+        send_deal_transfer(
+            deal_id,
+            TransferLeg::CounterpartyDeposit,
+            Some(caller_account),
+            escrow_account,
+            pull,
+        )
+        .await
+        .map_err(|_| EscrowError::DisputeReserveRequired)?;
     }
 
     // Set this party's consent + auto-flip status to Funded if both
@@ -925,9 +1027,10 @@ pub(crate) async fn execute_accept(
     let payout_tx = if let Some(tx) = recorded_first_transfer(deal_id, &DealStatus::Settled)? {
         tx
     } else {
-        let tx = ledger::transfer(
-            token_ledger,
-            Some(deal.escrow_subaccount.clone()),
+        let tx = send_deal_transfer(
+            deal_id,
+            TransferLeg::SettlementPayout,
+            None,
             Account {
                 owner: recipient,
                 subaccount: None,
@@ -941,9 +1044,10 @@ pub(crate) async fn execute_accept(
 
     if payer_reserve_refund > 0 {
         if let Some(payer) = deal.payer {
-            ledger::transfer(
-                token_ledger,
-                Some(deal.escrow_subaccount.clone()),
+            send_deal_transfer(
+                deal_id,
+                TransferLeg::SettlementReserveReturn,
+                None,
                 Account {
                     owner: payer,
                     subaccount: None,
@@ -1033,9 +1137,10 @@ pub(crate) async fn execute_refund(
     let refund_tx = if let Some(tx) = recorded_first_transfer(deal_id, &target_status)? {
         tx
     } else {
-        let tx = ledger::transfer(
-            token_ledger,
-            Some(deal.escrow_subaccount.clone()),
+        let tx = send_deal_transfer(
+            deal_id,
+            TransferLeg::RefundPayout,
+            None,
             Account {
                 owner: payer,
                 subaccount: None,
@@ -1049,9 +1154,10 @@ pub(crate) async fn execute_refund(
 
     if recipient_reserve_refund > 0 {
         if let Some(recipient) = deal.recipient {
-            ledger::transfer(
-                token_ledger,
-                Some(deal.escrow_subaccount.clone()),
+            send_deal_transfer(
+                deal_id,
+                TransferLeg::RefundReserveReturn,
+                None,
                 Account {
                     owner: recipient,
                     subaccount: None,
@@ -1094,10 +1200,11 @@ pub(crate) async fn execute_refund(
 /// to whatever's in the subaccount would unfairly penalise the
 /// non-rejecting side (e.g. payer cancels a `Created` deal where
 /// the receiver had already deposited their `DC/2` per RFC-002 §
-/// Q5). The operator's revenue model fires only on post-funding
-/// terminal states (`Settled`, `Refunded`, `ArbitratedX`); pre-
-/// funding terminations are a wash with the operator absorbing
-/// the single outgoing ledger fee.
+/// Q5). The operator's revenue model fires only on the post-funding
+/// terminal states reached without arbitration (`Settled`,
+/// `Refunded`, `Aborted`); an arbitrated outcome pays the panel from
+/// the reserves instead, and pre-funding terminations are a wash with
+/// the operator absorbing the single outgoing ledger fee.
 async fn execute_terminate(
     deal_id: DealId,
     deal: &Deal,
@@ -1137,9 +1244,10 @@ async fn execute_terminate(
                 .saturating_add(reserve)
                 .saturating_sub(ledger_fee);
             if refund > 0 {
-                ledger::transfer(
-                    token_ledger,
-                    Some(deal.escrow_subaccount.clone()),
+                send_deal_transfer(
+                    deal_id,
+                    TransferLeg::PayerDepositReturn,
+                    None,
                     Account {
                         owner: payer,
                         subaccount: None,
@@ -1166,9 +1274,10 @@ async fn execute_terminate(
                 ))
             })?;
             if refund > 0 {
-                ledger::transfer(
-                    token_ledger,
-                    Some(deal.escrow_subaccount.clone()),
+                send_deal_transfer(
+                    deal_id,
+                    TransferLeg::RecipientDepositReturn,
+                    None,
                     Account {
                         owner: recipient,
                         subaccount: None,
@@ -1219,7 +1328,7 @@ async fn execute_terminate_with_reject(
 mod tests {
     use candid::Principal;
 
-    use super::{get, get_claimable, get_escrow_account, list_for_caller};
+    use super::{create_deposit_refund, get, get_claimable, get_escrow_account, list_for_caller};
     use crate::{
         api::deals::errors::EscrowError,
         memory::insert_new_deal,
@@ -1281,6 +1390,8 @@ mod tests {
             payer_signature: Signature::Empty,
             recipient_signature: Signature::Empty,
             pending_payout: None,
+            pending_transfer: None,
+            unreturned_create_deposit: None,
             awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),
         })
@@ -1395,6 +1506,25 @@ mod tests {
         memory::CONFIG,
         types::{dispute::DisputeConfig, state::Config},
     };
+
+    #[test]
+    fn create_deposit_refund_leaves_what_is_beyond_the_deposit() {
+        // A counterparty deposit next to the creator's stays put.
+        assert_eq!(
+            create_deposit_refund(25_000_000, 50_000_000, 10_000),
+            Some(24_990_000)
+        );
+    }
+
+    #[test]
+    fn create_deposit_refund_sends_no_more_than_the_subaccount_holds() {
+        assert_eq!(
+            create_deposit_refund(25_000_000, 1_000_000, 10_000),
+            Some(990_000)
+        );
+        assert_eq!(create_deposit_refund(25_000_000, 10_000, 10_000), None);
+        assert_eq!(create_deposit_refund(25_000_000, 0, 10_000), None);
+    }
 
     #[test]
     fn load_fees_for_scales_the_ledger_fee() {
