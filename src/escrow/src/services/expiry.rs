@@ -21,7 +21,10 @@ pub const MAX_EXPIRED_BATCH: u32 = 50;
 /// Two flows depending on whether the deal has a bound recipient:
 ///
 /// - **Tip flow** (`recipient = None`): no signatures apply (signing is bound-deal-only). The deal
-///   refunds to the payer — the same behaviour the canister has always had on tip expiry.
+///   refunds to the payer, as tips always have on expiry. A tip whose claim payout is still
+///   unanswered is not refunded: that payout may have landed, so it is resent to its claimer
+///   ([`deals::finish_pending_payout`]). A claim whose payout failed left the tip unclaimed, so it
+///   refunds.
 /// - **Bound deal**: the deal's expiry policy (`apply_expiry_policy`) fills in any `Empty`
 ///   signature (by default as `Yes`: the party that didn't act defaults to release); a signature a
 ///   party gave always stands. The resulting tally dispatches:
@@ -67,8 +70,9 @@ pub(crate) async fn dispatch_one_expired(deal_id: DealId, now: u64) -> Result<()
         return Err(EscrowError::AlreadyFinalised);
     }
 
-    // A payout that stopped after its first transfer finishes as
-    // recorded, whatever the signatures say now.
+    // A payout that stopped after its first transfer, or a tip claim
+    // whose payout is unanswered, finishes as recorded, whatever the
+    // signatures or the expiry say now.
     if let Some(finished) = deals::finish_pending_payout(deal_id, canister_self(), now).await {
         return finished.map(|_| ());
     }
