@@ -351,6 +351,12 @@ in the service itself):
 pieces per dispute (`validate_evidence_count`, `TooMuchEvidence`), so the dispute
 record stays well under the reply size limit and one party cannot use up the other's room.
 
+Every `DisputeView` is built for the caller it goes to, with `DisputeView::for_viewer(&dispute, caller)`;
+there is no `From<&Dispute>`. Until `Dispute::results_disclosed()` (phase `Resolved`) it keeps only the
+caller's own vote, so services that end a flow (`finalize_inner`, `start_new_round`,
+`withdraw_finalize_locked`) return the `Dispute` and the public service function builds the view.
+`PublicDisputeView` gates its tally and outcome on the same `results_disclosed()`.
+
 **Adding a new transition** requires an [RFC](../governance.md#rfc-workflow).
 The accepted RFC dictates the transition table; the implementation PR
 adds it.

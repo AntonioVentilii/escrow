@@ -52,6 +52,29 @@ Other queries that any signed-in (non-anonymous) principal may call:
 
 The ledger is public too: each deal's escrow subaccount is derived from the deal id alone (`subaccounts.rs`), so the deposits into it and the payouts out of it, with their accounts and amounts, can be read from the ledger by anyone.
 
+### Reliability score and limits on new principals
+
+`get_reliability(principal)` reports how a principal's concluded deals went, and `create_deal` checks it. The rules and their constants live in `services/reliability.rs`. It counts every deal where the principal is the payer or the recipient, whoever created it:
+
+| Outcome                                                     | Counts for                                                            |
+| ----------------------------------------------------------- | --------------------------------------------------------------------- |
+| `Settled`, `Refunded`, `Aborted`                            | Both parties, in their favour.                                        |
+| `ArbitratedSettled` decided by the panel                    | The recipient (prevailed) in its favour, the payer (lost) against it. |
+| `ArbitratedRefunded` decided by the panel                   | The payer (prevailed) in its favour, the recipient (lost) against it. |
+| `ArbitratedSettled` / `ArbitratedRefunded` withdrawn        | Both parties, in their favour: they agreed on the outcome.            |
+| `Rejected` by the counterparty                              | The creator, against it. The party that rejected is not affected.     |
+| `Created`, `Funded`, `Disputed`, `Cancelled`, self-rejected | Nobody.                                                               |
+
+`positive` is the count in the principal's favour, `concluded` the count in its favour or against it, and `score` is `positive * 100 / concluded`, or `None` below `MIN_CONCLUDED_DEALS` concluded deals.
+
+`create_deal` applies it to the caller:
+
+- With no score yet, the caller may have at most `MAX_OPEN_DEALS_WITHOUT_HISTORY` open (non-terminal) deals it created, else `TooManyActiveDeals { max }`. A new identity costs nothing, so this stops it from opening many deals before anyone can judge it.
+- With a score below `MIN_RELIABILITY_PERCENT`, it is refused with `ReliabilityTooLow`.
+- Otherwise it may have up to `validation::MAX_ACTIVE_DEALS_PER_PRINCIPAL` open deals it created, else `TooManyActiveDeals { max }`.
+
+The score does not weigh deals by amount: the canister has no common price across tokens.
+
 ### Node provider visibility
 
 > **Important:** On the Internet Computer, node providers have access to the raw state of canisters running on their subnet. This means that any unencrypted data stored in a canister — including claim codes, deal amounts, and participant principals — is technically readable by node operators.
@@ -92,24 +115,24 @@ The ledger is public too: each deal's escrow subaccount is derived from the deal
 
 ### Dispute & arbitrator methods
 
-| Method                                  | Description                                                                                                                                                                                          |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `open_dispute(OpenDisputeArgs)`         | Either bound party of a `Funded` deal opens a dispute. Selects a randomly-weighted arbitrator panel via `raw_rand`. Deal transitions `Funded → Disputed`.                                            |
-| `submit_evidence(SubmitEvidenceArgs)`   | Party of the deal or arbitrator on the panel submits evidence (note + off-canister URL + SHA-256 hash) during the Evidence phase, up to `MAX_EVIDENCE_PER_SUBMITTER` pieces each.                    |
-| `cast_vote(CastVoteArgs)`               | Active arbitrator on the panel votes `ConcludedCorrectly` / `IncorrectlyConcluded` / `Abstain`. Allowed during the open voting window. Latest-wins.                                                  |
-| `finalize_dispute(FinalizeDisputeArgs)` | Anyone (non-anonymous) can trigger after `voting_deadline_ns`. Tallies, fans out per-arbitrator fees, transfers prevailing-party payout, flips deal to `ArbitratedSettled` / `ArbitratedRefunded`.   |
-| `withdraw_dispute(WithdrawDisputeArgs)` | Out-of-band settlement during the Evidence phase. Either party proposes an outcome; resolution fires when both proposals match. Arbitrators receive a reduced fee (`withdraw_fee_pct`, default 25%). |
-| `deregister_arbitrator()`               | Self-deregister (opt-out). In-flight assignments still honoured (non-vote counts as `Abstain` at finalize). To re-enter the pool requires admin re-registration.                                     |
+| Method                                  | Description                                                                                                                                                                                                                                                                                                          |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `open_dispute(OpenDisputeArgs)`         | Either bound party of a `Funded` deal opens a dispute. Selects a randomly-weighted arbitrator panel via `raw_rand`. Deal transitions `Funded → Disputed`.                                                                                                                                                            |
+| `submit_evidence(SubmitEvidenceArgs)`   | Party of the deal or arbitrator on the panel submits evidence (note + off-canister URL + SHA-256 hash) during the Evidence phase, up to `MAX_EVIDENCE_PER_SUBMITTER` pieces each.                                                                                                                                    |
+| `cast_vote(CastVoteArgs)`               | Active arbitrator on the panel votes `ConcludedCorrectly` / `IncorrectlyConcluded` / `Abstain`. Allowed during the open voting window. Latest-wins.                                                                                                                                                                  |
+| `finalize_dispute(FinalizeDisputeArgs)` | A party of the deal or an arbitrator on the panel can trigger after `voting_deadline_ns` (others get `NotAuthorised`; the housekeeping sweep finalizes due disputes on its own). Tallies, fans out per-arbitrator fees, transfers prevailing-party payout, flips deal to `ArbitratedSettled` / `ArbitratedRefunded`. |
+| `withdraw_dispute(WithdrawDisputeArgs)` | Out-of-band settlement during the Evidence phase. Either party proposes an outcome; resolution fires when both proposals match. Arbitrators receive a reduced fee (`withdraw_fee_pct`, default 25%).                                                                                                                 |
+| `deregister_arbitrator()`               | Self-deregister (opt-out). In-flight assignments still honoured (non-vote counts as `Abstain` at finalize). To re-enter the pool requires admin re-registration.                                                                                                                                                     |
 
 ### Dispute & arbitrator queries
 
-| Method                                  | Description                                                                                                                                                           |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_dispute(dispute_id)`               | Full dispute view. Caller must be a party of the parent deal or an arbitrator on the panel.                                                                           |
-| `get_public_dispute(dispute_id)`        | Reduced public view — no party / panel principals, no evidence URLs. Tally + outcome are revealed only after the dispute reaches `Resolved` (phase-gated disclosure). |
-| `list_my_disputes(ListMyDisputesArgs)`  | Paginated reverse-chronological list of disputes the caller is involved with (party or arbitrator on the panel). Optional `phase` filter.                             |
-| `get_arbitrator(principal)`             | Returns the arbitrator profile for `principal`, or `None` if unregistered. Public read.                                                                               |
-| `list_arbitrators(ListArbitratorsArgs)` | Paginated arbitrator list with optional `status` and `min_score` filters.                                                                                             |
+| Method                                  | Description                                                                                                                                                                                                                                                                                 |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_dispute(dispute_id)`               | Full dispute view. Caller must be a party of the parent deal or an arbitrator on the panel. Until the dispute is `Resolved` an arbitrator sees only their own vote and a party sees none (other votes come back as `None`); the same holds for every endpoint that returns a `DisputeView`. |
+| `get_public_dispute(dispute_id)`        | Reduced public view — no party / panel principals, no evidence URLs. Tally + outcome are revealed only after the dispute reaches `Resolved` (phase-gated disclosure).                                                                                                                       |
+| `list_my_disputes(ListMyDisputesArgs)`  | Paginated reverse-chronological list of disputes the caller is involved with (party or arbitrator on the panel). Optional `phase` filter.                                                                                                                                                   |
+| `get_arbitrator(principal)`             | Returns the arbitrator profile for `principal`, or `None` if unregistered. Public read.                                                                                                                                                                                                     |
+| `list_arbitrators(ListArbitratorsArgs)` | Paginated arbitrator list with optional `status` and `min_score` filters.                                                                                                                                                                                                                   |
 
 ### Escrow query methods
 
@@ -121,6 +144,7 @@ The ledger is public too: each deal's escrow subaccount is derived from the deal
 | `get_escrow_account(deal_id)`              | Returns the escrow `Account` (canister principal + deal subaccount). Caller must be payer or recipient.                                                                                                 |
 | `get_fees()`                               | The fee schedule: escrow and creation fee as multiples of the deal ledger's `icrc1_fee`, arbitration bps and minimum, withdraw percentage. Public.                                                      |
 | `list_allowed_ledgers()`                   | The ICRC ledgers `create_deal` accepts, as canister ids; symbol, decimals and fee are read from each ledger. Public.                                                                                    |
+| `get_reliability(principal)`               | Reliability score of any principal as payer or recipient. See [Reliability score](#reliability-score-and-limits-on-new-principals).                                                                     |
 
 > **Note:** All escrow endpoints reject anonymous callers (`caller_is_not_anonymous` guard), except the two public fee queries.
 
@@ -333,6 +357,7 @@ All three are gated by `caller_is_controller`. Non-controller callers are reject
 | `services/expiry.rs`         | Expired-deal dispatcher: tip → refund payer; bound → expiry policy + tally → settle / abort / open-dispute. Skips `Disputed`.                                    |
 | `services/housekeeping.rs`   | Two repeating timers: expiry sweep (every 5 min) + dispute auto-finalize (every 5 min), with independent re-entrancy guards                                      |
 | `services/icrc7.rs`          | ICRC-7 service logic (token metadata, ownership, pagination, transfer rejection)                                                                                 |
+| `services/reliability.rs`    | Reliability score as payer or recipient, and the open-deal limits `create_deal` applies (lower for principals without a score)                                   |
 | `memory.rs`                  | Thread-local storage (deals + disputes + arbitrators), atomic ID allocation, save/restore, processing locks                                                      |
 | `ledger.rs`                  | ICRC inter-canister call helpers (transfer, transfer_from, fee, raw_rand)                                                                                        |
 | `subaccounts.rs`             | Deterministic deal subaccount derivation                                                                                                                         |
@@ -407,7 +432,7 @@ Dispute resolution is fully implemented:
 - Out-of-band settlement (`withdraw_dispute`) lets parties resolve in the Evidence phase with a reduced arbitrator fee.
 - A second housekeeping timer auto-finalises disputes whose voting deadline has passed.
 - The expiry sweep skips `Disputed` deals so a deal mid-arbitration cannot be auto-refunded out from under the panel.
-- `compute_reliability_for` and `count_active_deals_for` treat the new arbitrated terminals symmetrically with their unilateral counterparts.
+- `count_active_deals_for` treats the arbitrated terminals like their unilateral counterparts. The reliability score counts an outcome the panel decided against the party that lost it (see [Reliability score](#reliability-score-and-limits-on-new-principals)).
 - All knobs (`panel_size`, `min_panel_size`, `max_panel_size`, `evidence_window_ns`, `voting_window_ns`, `arbitration_fee_bps`, `arbitration_min_fee`, `withdraw_fee_pct`, `min_arbitrator_score`) live on `Config::dispute_config: DisputeConfig` and are admin-tunable via `update_config`. `max_panel_size` cannot exceed `PANEL_SIZE_CEILING` (in `types/dispute.rs`), which keeps the evidence of a dispute bounded.
 - **Per-deal panel-size override:** the deal creator can pin `CreateDealArgs.panel_size: Option<u32>` to lock a specific panel size into the deal terms, bounded by `[DisputeConfig.min_panel_size, DisputeConfig.max_panel_size]`. `None` falls back to the canister default at `open_dispute` time. The locked value persists across subsequent `update_config` changes — admin can't retroactively grow or shrink panels for existing deals. Out-of-range or even values return `EscrowError::PanelSizeOutOfRange { min, max, got }` carrying the offending value alongside the active range.
 - **Waiting for arbitrators:** when the expiry sweep cannot open a dispute because too few arbitrators can fill the deal's panel, the deal stays `Funded`, `Deal.awaiting_arbitrators_since_ns` records the first attempt, and the sweep retries on every round with the deal's panel size (its locked `panel_size`, or the canister default at that attempt when it has none) until enough arbitrators are registered. The panel is never shrunk below that.

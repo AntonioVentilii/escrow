@@ -33,7 +33,7 @@ src/escrow/src/
 │   ├── expiry.rs           Expired-deal dispatcher: tip → refund payer; bound → expiry policy, then tally.
 │   ├── housekeeping.rs     Two repeating timers (every 5 minutes): the expiry sweep and the dispute auto-finalize.
 │   ├── icrc7.rs            ICRC-7 service logic (token metadata, ownership, transfer rejection).
-│   └── reliability.rs      Reliability-score computation.
+│   └── reliability.rs      Reliability score (deals as payer or recipient) + open-deal limit checked at create.
 │
 ├── types/                  Internal + public Candid types. Distinguished by visibility.
 │   ├── mod.rs

@@ -541,7 +541,8 @@ type DisputePhase = variant {
 type DisputeTally = record { cc : nat32; ic : nat32; abstain : nat32 };
 // Full dispute view returned to authorised callers (parties of the
 // parent deal + arbitrators on the panel). Mirrors the shape of
-// [`crate::types::dispute::Dispute`] one-to-one for simplicity.
+// [`crate::types::dispute::Dispute`], built for the caller: see
+// `panel` for which votes they see.
 type DisputeView = record {
 	id : nat64;
 	recipient_withdraw_proposal : opt Vote;
@@ -551,6 +552,10 @@ type DisputeView = record {
 	evidence : vec Evidence;
 	replaced_arbitrators : vec principal;
 	arbitration_fee : nat;
+	// Every seat of the panel. Until the dispute is `Resolved`, through
+	// every voting round, the vote of each seat is `None` for everyone
+	// but the arbitrator who cast it: the parties see no vote at all.
+	// Once `Resolved`, everyone sees every vote.
 	panel : vec PanelMember;
 	phase : DisputePhase;
 	deal_id : nat64;
@@ -879,6 +884,8 @@ type ListMyDisputesArgs = record {
 type PanelMember = record {
 	"principal" : principal;
 	// `None` until the arbitrator calls `cast_vote` during the Voting phase.
+	// In a `DisputeView` it is also `None` for a vote the caller may not
+	// see yet (see `DisputeView.panel`).
 	vote : opt Vote;
 	// ICRC-1 ledger block index of the per-arbitrator payout transfer.
 	payout_tx : opt nat;
@@ -923,12 +930,15 @@ type PublicDisputeView = record {
 };
 // Public view of a principal's reliability score.
 type ReliabilityView = record {
-	// Total concluded deals (positive + counterparty rejections).
+	// Concluded deals, as payer or recipient, that count for the
+	// principal: `positive` plus lost disputes and invitations the
+	// counterparty rejected.
 	concluded : nat32;
 	// Reliability percentage (0–100), or `None` when there is not enough
 	// deal history to produce a meaningful score.
 	score : opt nat32;
-	// Deals that ended positively (Settled or Refunded).
+	// Concluded deals, as payer or recipient, that count in the
+	// principal's favour.
 	positive : nat32
 };
 // Per-party feedback signature recorded on a `Funded` bound deal.
@@ -1152,8 +1162,10 @@ service : () -> {
 	// via `admin_register_arbitrator` — the curated registration model
 	// (admin chooses who's in) does not allow self-resurrection.
 	deregister_arbitrator : () -> (AdminRegisterArbitratorResult);
-	// Force-finalises a dispute past its `voting_deadline_ns`. Anyone
-	// (non-anonymous) can call. Idempotent — replays after a successful
+	// Force-finalises a dispute past its `voting_deadline_ns`. Only a
+	// party of the deal or an arbitrator on the panel may call it (else
+	// `NotAuthorised`); the housekeeping sweep finalizes every due
+	// dispute anyway. Idempotent: replays after a successful
 	// finalize return the resolved view; partial replays (some
 	// arbitrator transfers succeeded, others trapped) skip already-paid
 	// panel members. Triggers tally + outcome propagation + ledger
@@ -1176,7 +1188,9 @@ service : () -> {
 	// Only the payer or the bound recipient may query a deal's full details.
 	get_deal : (nat64) -> (GetDealResult) query;
 	// Returns the full dispute view. Caller must be a party of the parent
-	// deal or an arbitrator on the panel.
+	// deal or an arbitrator on the panel. Until the dispute is `Resolved`
+	// an arbitrator sees only their own vote and a party sees none; every
+	// endpoint that returns a `DisputeView` follows the same rule.
 	get_dispute : (nat64) -> (CastVoteResult) query;
 	// Returns the escrow `Account` (canister principal + deal subaccount) for a deal.
 	get_escrow_account : (nat64) -> (GetEscrowAccountResult) query;
