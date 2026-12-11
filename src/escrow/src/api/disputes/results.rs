@@ -281,6 +281,7 @@ mod tests {
                 vote,
                 paid_at_ns: None,
                 payout_tx: None,
+                payout_ledger_fee: None,
             })
             .collect();
         dispute

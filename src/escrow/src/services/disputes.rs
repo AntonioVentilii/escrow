@@ -89,6 +89,25 @@ pub fn split_unused_reserve(arbitration_fee: u128, paid_to_panel: u128) -> (u128
     (unused.saturating_sub(other_share), other_share)
 }
 
+/// Returns the ledger fees the panel payouts of `dispute_id` cost, each
+/// as recorded when its transfer landed.
+///
+/// The ledger fee can change between two attempts of a resolution, so
+/// the transfers an earlier attempt made are priced at the fee they
+/// cost, not at `ledger_fee`. Pricing them at today's fee would leave
+/// the prevailing payout larger than the subaccount (the retry never
+/// closes) or smaller (a residue stays). A payout recorded without its
+/// fee, before `payout_ledger_fee` existed, is priced at `ledger_fee`.
+fn paid_panel_ledger_fees(dispute_id: DisputeId, ledger_fee: u128) -> Result<u128, EscrowError> {
+    let dispute = load_dispute(dispute_id).ok_or(EscrowError::DisputeNotFound)?;
+    Ok(dispute
+        .panel
+        .iter()
+        .filter(|m| m.paid_at_ns.is_some())
+        .map(|m| m.payout_ledger_fee.unwrap_or(ledger_fee))
+        .fold(0, u128::saturating_add))
+}
+
 /// Returns the non-prevailing party's share of the unused reserve.
 ///
 /// Runs before the prevailing payout and records its block on the
@@ -396,6 +415,7 @@ async fn open_locked(
             vote: None,
             paid_at_ns: None,
             payout_tx: None,
+            payout_ledger_fee: None,
         })
         .collect();
 
@@ -650,7 +670,9 @@ fn outcome_to_deal_status(outcome: &DisputeOutcome) -> DealStatus {
 ///    replaces the arbitrators who did not vote and opens a new voting window. No funds move and
 ///    the dispute stays open, however many rounds it takes.
 /// 4. Per-arbitrator fan-out: for each non-abstain voter that hasn't been paid yet, transfer
-///    `fee_per_arbitrator` from the escrow subaccount; record `paid_at_ns` + `payout_tx`.
+///    `fee_per_arbitrator` from the escrow subaccount; record `paid_at_ns`, `payout_tx` and the
+///    `payout_ledger_fee` the transfer cost. The prevailing payout deducts these recorded fees
+///    ([`paid_panel_ledger_fees`]), so a retry after the ledger fee changed still closes.
 /// 5. Reserve and prevailing party transfers: the reserve the panel was not paid is split between
 ///    the parties ([`split_unused_reserve`]); the other party's half goes out first and is recorded
 ///    on the dispute, then `prevailing_payout` (full amount plus its half, minus ledger fees) goes
@@ -729,9 +751,9 @@ async fn finalize_locked(
         0
     };
 
-    // Query the ledger fee once — used for both per-arbitrator transfers
-    // and for the prevailing-party-payout calculation (the prevailing
-    // party absorbs the per-transfer ledger fees).
+    // The fee this attempt's transfers cost. The prevailing party
+    // absorbs the panel's ledger fees, but a panel transfer an earlier
+    // attempt made cost the fee of that attempt, recorded on its seat.
     let token_ledger = deal.asset.as_icrc()?;
     let ledger_fee = ledger::fee(token_ledger).await?;
 
@@ -768,6 +790,7 @@ async fn finalize_locked(
                 if let Some(m) = d.panel.iter_mut().find(|m| m.principal == member.principal) {
                     m.paid_at_ns = Some(now_ns);
                     m.payout_tx = Some(block_index);
+                    m.payout_ledger_fee = Some(ledger_fee);
                 }
             });
         }
@@ -778,12 +801,7 @@ async fn finalize_locked(
     // its half of whatever reserve the panel did not take, minus the
     // ledger fees of the panel transfers and of its own transfer.
     let total_arbitrator_outflow = (non_abstain_count as u128).saturating_mul(fee_per_arbitrator);
-    // Panel transfers only go out when each voter's slice is non-zero.
-    let total_ledger_fees = if fee_per_arbitrator > 0 {
-        (non_abstain_count as u128).saturating_mul(ledger_fee)
-    } else {
-        0
-    };
+    let total_ledger_fees = paid_panel_ledger_fees(dispute.id, ledger_fee)?;
     let (prevailing_reserve_share, other_reserve_share) =
         split_unused_reserve(dispute.arbitration_fee, total_arbitrator_outflow);
     let prevailing_payout = deal
@@ -900,6 +918,7 @@ fn refill_silent_seats(panel: &mut [PanelMember], newcomers: &[Principal]) -> Ve
             vote: None,
             paid_at_ns: None,
             payout_tx: None,
+            payout_ledger_fee: None,
         };
     }
     replaced
@@ -1177,6 +1196,7 @@ async fn withdraw_finalize_locked(
                 if let Some(m) = d.panel.iter_mut().find(|m| m.principal == member.principal) {
                     m.paid_at_ns = Some(now_ns);
                     m.payout_tx = Some(block_index);
+                    m.payout_ledger_fee = Some(ledger_fee);
                 }
             });
         }
@@ -1185,11 +1205,7 @@ async fn withdraw_finalize_locked(
     // Prevailing party payout: amount minus reduced-arbitrator outflow
     // minus their ledger fees minus the prevailing transfer's own fee.
     let total_arbitrator_outflow = panel_count.saturating_mul(fee_per_arbitrator);
-    let total_arbitrator_ledger_fees = if fee_per_arbitrator > 0 {
-        panel_count.saturating_mul(ledger_fee)
-    } else {
-        0
-    };
+    let total_arbitrator_ledger_fees = paid_panel_ledger_fees(dispute.id, ledger_fee)?;
     let (prevailing_reserve_share, other_reserve_share) =
         split_unused_reserve(dispute.arbitration_fee, total_arbitrator_outflow);
     let prevailing_payout = deal
@@ -1471,7 +1487,8 @@ mod tests {
     use crate::{
         api::{deals::errors::EscrowError, disputes::params::ListMyDisputesArgs},
         memory::{
-            get_arbitrator, insert_new_deal, insert_new_dispute, upsert_arbitrator, with_arbitrator,
+            get_arbitrator, insert_new_deal, insert_new_dispute, upsert_arbitrator,
+            with_arbitrator, with_dispute,
         },
         subaccounts::derive_deal_subaccount,
         types::{
@@ -1816,6 +1833,7 @@ mod tests {
                 vote: None,
                 paid_at_ns: None,
                 payout_tx: None,
+                payout_ledger_fee: None,
             }],
             evidence: vec![],
             arbitration_fee: 50_000,
@@ -1848,6 +1866,7 @@ mod tests {
                 vote: None,
                 paid_at_ns: None,
                 payout_tx: None,
+                payout_ledger_fee: None,
             }],
             evidence: vec![],
             arbitration_fee: 50_000,
@@ -1987,6 +2006,7 @@ mod tests {
                 vote: None,
                 paid_at_ns: None,
                 payout_tx: None,
+                payout_ledger_fee: None,
             })
             .collect();
         let dispute = insert_new_dispute(|id| Dispute {
@@ -2260,6 +2280,7 @@ mod tests {
                 vote: None,
                 paid_at_ns: None,
                 payout_tx: None,
+                payout_ledger_fee: None,
             })
             .collect();
         let dispute = insert_new_dispute(|id| Dispute {
@@ -2424,6 +2445,35 @@ mod tests {
         assert_eq!(err, EscrowError::DisputeNotFound);
     }
 
+    // --- paid_panel_ledger_fees ---
+
+    #[test]
+    fn paid_panel_ledger_fees_prices_each_payout_at_the_fee_it_cost() {
+        let (_, arbs, dispute_id) =
+            make_dispute_with_panel(50, 51, &[52, 53, 54, 55], DisputePhase::Voting, 100, 1_000);
+        with_dispute(dispute_id, |d| {
+            for m in &mut d.panel {
+                if m.principal == arbs[0] {
+                    m.paid_at_ns = Some(1);
+                    m.payout_ledger_fee = Some(10_000);
+                } else if m.principal == arbs[1] {
+                    m.paid_at_ns = Some(2);
+                    m.payout_ledger_fee = Some(5_000);
+                } else if m.principal == arbs[2] {
+                    // Paid before the fee was recorded.
+                    m.paid_at_ns = Some(3);
+                }
+            }
+        });
+
+        // The unpaid seat costs nothing; the unrecorded one is priced at
+        // the current fee.
+        assert_eq!(
+            super::paid_panel_ledger_fees(dispute_id, 7_000),
+            Ok(10_000 + 5_000 + 7_000)
+        );
+    }
+
     // --- tally_votes (quorum + tie semantics) ---
 
     use super::tally_votes;
@@ -2435,6 +2485,7 @@ mod tests {
             vote,
             paid_at_ns: None,
             payout_tx: None,
+            payout_ledger_fee: None,
         }
     }
 
