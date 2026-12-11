@@ -10,7 +10,7 @@
 use core::time::Duration;
 use std::sync::Arc;
 
-use candid::Principal;
+use candid::{decode_one, encode_one, Principal};
 use escrow::{
     api::{
         admin::{
@@ -45,7 +45,7 @@ use escrow::{
     },
     validation::MAX_EVIDENCE_PER_SUBMITTER,
 };
-use pocket_ic::PocketIc;
+use pocket_ic::{PocketIc, PocketIcBuilder};
 
 use crate::utils::{
     icrc_ledger::{IcrcLedger, IcrcLedgerBuilder},
@@ -94,14 +94,38 @@ struct Env {
 
 impl Env {
     fn new() -> Self {
-        let pic = Arc::new(PocketIc::new());
+        Self::deploy(Arc::new(PocketIc::new()), false)
+    }
+
+    /// Like [`Self::new`], with the ledger on a second application
+    /// subnet. The panel transfers are then rounds apart, so a test can
+    /// stop the ledger between two of them.
+    fn with_ledger_on_another_subnet() -> Self {
+        let pic = PocketIcBuilder::new()
+            .with_application_subnet()
+            .with_application_subnet()
+            .build();
+        Self::deploy(Arc::new(pic), true)
+    }
+
+    fn deploy(pic: Arc<PocketIc>, ledger_on_another_subnet: bool) -> Self {
         let escrow = PicCanisterBuilder::new("escrow")
             .with_controllers(vec![admin()])
             .deploy_to(&pic);
-        let ledger = IcrcLedgerBuilder::new()
+        let mut ledger = IcrcLedgerBuilder::new()
             .with_initial_balance(payer(), 1_000_000_000_000)
-            .with_initial_balance(recipient(), 1_000_000_000_000)
-            .deploy_to(&pic);
+            .with_initial_balance(recipient(), 1_000_000_000_000);
+        if ledger_on_another_subnet {
+            let escrow_subnet = pic.get_subnet(escrow.canister_id()).expect("escrow subnet");
+            let ledger_subnet = pic
+                .topology()
+                .get_app_subnets()
+                .into_iter()
+                .find(|subnet| *subnet != escrow_subnet)
+                .expect("a second application subnet");
+            ledger = ledger.on_subnet(ledger_subnet);
+        }
+        let ledger = ledger.deploy_to(&pic);
         ledger.allow_in(&escrow, admin());
         let env = Self {
             pic,
@@ -368,6 +392,33 @@ impl Env {
         self.ledger
             .balance_of_subaccount(self.escrow.canister_id(), deal.escrow_subaccount.clone())
     }
+
+    /// Ticks until the first panel member is paid, then stops the
+    /// ledger so the rest of the panel payout fails.
+    fn stop_ledger_after_the_first_panel_payout(&self) {
+        let any_paid = || arbitrators().iter().any(|a| self.balance(*a) > 0);
+        for _ in 0..200 {
+            if any_paid() {
+                break;
+            }
+            self.pic.tick();
+        }
+        assert!(any_paid(), "no panel member was paid");
+        self.pic
+            .stop_canister(self.ledger.principal(), Some(self.ledger.controller))
+            .expect("stop ledger");
+    }
+
+    fn start_ledger(&self) {
+        self.pic
+            .start_canister(self.ledger.principal(), Some(self.ledger.controller))
+            .expect("start ledger");
+    }
+}
+
+/// How many panel members a dispute records as paid.
+fn paid_seats(view: &DisputeView) -> u128 {
+    view.panel.iter().filter(|m| m.paid_at_ns.is_some()).count() as u128
 }
 
 fn votes(view: &DisputeView) -> Vec<Option<Vote>> {
@@ -690,6 +741,121 @@ fn withdraw_retry_after_ledger_failure_keeps_the_recorded_agreement() {
         env.balance(recipient()) - recipient_before,
         AMOUNT + prevailing_share - 3 * lf - lf
     );
+    assert_eq!(env.subaccount_balance(&deal), 0);
+}
+
+#[test]
+fn finalize_retried_after_a_partial_panel_payout_closes_when_the_ledger_fee_drops() {
+    let mut env = Env::with_ledger_on_another_subnet();
+    let old_fee = env.ledger.fee;
+    let deal = env.funded_deal();
+    let reserve = deal.fees.dispute_reserve_per_party;
+    let dispute_id = env.open_dispute(deal.id);
+    let recipient_before = env.balance(recipient());
+
+    env.advance(PAST_EVIDENCE);
+    for arbitrator in arbitrators() {
+        env.vote(arbitrator, dispute_id, Vote::ConcludedCorrectly);
+    }
+    // Past the voting deadline the sweep starts the finalize. The
+    // ledger stops once it has paid the first arbitrator.
+    env.pic.advance_time(PAST_VOTING);
+    env.stop_ledger_after_the_first_panel_payout();
+    env.settle_sweeps();
+    let half_paid = env.dispute(dispute_id);
+    assert_ne!(half_paid.phase, DisputePhase::Resolved);
+    let paid_at_old_fee = paid_seats(&half_paid);
+    assert!((1..3).contains(&paid_at_old_fee), "{paid_at_old_fee}");
+
+    // The ledger comes back with a lower fee.
+    let new_fee = old_fee / 2;
+    env.ledger.set_transfer_fee(new_fee);
+    env.start_ledger();
+    env.finalize(dispute_id);
+
+    let pool = 2 * reserve;
+    let fee_per_arbitrator = pool / 3;
+    let unused = pool - 3 * fee_per_arbitrator;
+    let other_share = unused / 2;
+    let prevailing_share = unused - other_share;
+    let panel_fees = paid_at_old_fee * old_fee + (3 - paid_at_old_fee) * new_fee;
+
+    assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedSettled);
+    for arbitrator in arbitrators() {
+        assert_eq!(env.balance(arbitrator), fee_per_arbitrator);
+    }
+    assert_eq!(
+        env.balance(recipient()) - recipient_before,
+        AMOUNT + prevailing_share - panel_fees - new_fee,
+        "the winner bears the fees the panel transfers actually cost"
+    );
+    assert_eq!(env.subaccount_balance(&deal), other_share);
+
+    let recipient_after = env.balance(recipient());
+    env.finalize(dispute_id);
+    assert_eq!(env.balance(recipient()), recipient_after);
+    assert_eq!(env.subaccount_balance(&deal), other_share);
+}
+
+#[test]
+fn withdraw_retried_after_a_partial_panel_payout_leaves_nothing_when_the_ledger_fee_rises() {
+    let mut env = Env::with_ledger_on_another_subnet();
+    let old_fee = env.ledger.fee;
+    let deal = env.funded_deal();
+    let reserve = deal.fees.dispute_reserve_per_party;
+    let dispute_id = env.open_dispute(deal.id);
+    let recipient_before = env.balance(recipient());
+    let payer_before = env.balance(payer());
+
+    // The parties agree; the ledger stops once the first arbitrator
+    // has been paid.
+    env.propose_withdraw(payer(), dispute_id, Vote::ConcludedCorrectly);
+    let message = env
+        .pic
+        .submit_call(
+            env.escrow.canister_id(),
+            recipient(),
+            "withdraw_dispute",
+            encode_one(WithdrawDisputeArgs {
+                dispute_id,
+                proposal: Some(Vote::ConcludedCorrectly),
+            })
+            .expect("encode"),
+        )
+        .expect("submit withdraw_dispute");
+    env.stop_ledger_after_the_first_panel_payout();
+    let reply = env.pic.await_call(message).expect("escrow reply");
+    let stopped: WithdrawDisputeResult = decode_one(&reply).expect("decode");
+    assert!(
+        matches!(stopped, WithdrawDisputeResult::Err(_)),
+        "{stopped:?}"
+    );
+    let paid_at_old_fee = paid_seats(&env.dispute(dispute_id));
+    assert!((1..3).contains(&paid_at_old_fee), "{paid_at_old_fee}");
+
+    // The ledger comes back with a higher fee.
+    let new_fee = old_fee * 2;
+    env.ledger.set_transfer_fee(new_fee);
+    env.start_ledger();
+    env.propose_withdraw(recipient(), dispute_id, Vote::ConcludedCorrectly);
+
+    let pool = 2 * reserve * u128::from(deal.fees.withdraw_fee_pct) / 100;
+    let fee_per_arbitrator = pool / 3;
+    let unused = 2 * reserve - 3 * fee_per_arbitrator;
+    let other_share = unused / 2;
+    let prevailing_share = unused - other_share;
+    let panel_fees = paid_at_old_fee * old_fee + (3 - paid_at_old_fee) * new_fee;
+
+    assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedSettled);
+    for arbitrator in arbitrators() {
+        assert_eq!(env.balance(arbitrator), fee_per_arbitrator);
+    }
+    assert_eq!(
+        env.balance(recipient()) - recipient_before,
+        AMOUNT + prevailing_share - panel_fees - new_fee,
+        "the winner bears the fees the panel transfers actually cost"
+    );
+    assert_eq!(env.balance(payer()) - payer_before, other_share - new_fee);
     assert_eq!(env.subaccount_balance(&deal), 0);
 }
 

@@ -357,6 +357,7 @@ pub struct IcrcLedger {
     pub pic: Arc<PocketIc>,
     pub canister_id: Principal,
     pub minter: Principal,
+    pub controller: Principal,
     pub fee: u128,
 }
 
@@ -386,6 +387,23 @@ impl IcrcLedger {
             matches!(result, UpdateConfigResult::Ok),
             "admin_add_allowed_ledger: {result:?}"
         );
+    }
+
+    /// Upgrades the ledger to the same wasm with a new transfer fee, as a
+    /// token whose fee changes over time would. Works on a stopped
+    /// ledger too.
+    pub fn set_transfer_fee(&mut self, fee: u128) {
+        let wasm_path = icrc1_ledger_wasm_path();
+        let wasm_bytes = fs::read(&wasm_path)
+            .unwrap_or_else(|e| panic!("read icrc1 ledger wasm at {}: {e}", wasm_path.display()));
+        let arg = encode_one(LedgerArg::Upgrade(Some(UpgradeArgs {
+            transfer_fee: Some(Nat::from(fee)),
+        })))
+        .expect("encode ledger upgrade arg");
+        self.pic
+            .upgrade_canister(self.canister_id, wasm_bytes, arg, Some(self.controller))
+            .expect("upgrade ledger");
+        self.fee = fee;
     }
 
     /// Approves `spender` (typically the escrow canister) to pull up
@@ -722,6 +740,7 @@ impl IcrcLedgerBuilder {
             pic: pic.clone(),
             canister_id,
             minter: self.minter,
+            controller: self.controllers[0],
             fee: self.transfer_fee,
         }
     }

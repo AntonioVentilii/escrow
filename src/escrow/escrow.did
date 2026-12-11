@@ -907,6 +907,12 @@ type PanelMember = record {
 	vote : opt Vote;
 	// ICRC-1 ledger block index of the per-arbitrator payout transfer.
 	payout_tx : opt nat;
+	// Ledger fee the payout transfer cost, recorded with `payout_tx`.
+	// The ledger fee can change before a half-done payout is retried,
+	// and the prevailing party's payout must deduct what each panel
+	// transfer actually cost. `None` until paid, and on payouts
+	// recorded before this field existed (#101).
+	payout_ledger_fee : opt nat;
 	// `None` until the arbitrator's slice of the arbitration fee has been
 	// successfully transferred via the ICRC-1 ledger at finalize.
 	paid_at_ns : opt nat64

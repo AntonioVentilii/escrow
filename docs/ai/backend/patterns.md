@@ -190,7 +190,11 @@ lands, and a retry skips what is already recorded:
   `finish_pending_payout` runs first in `accept_deal`, `reclaim_deal`
   and the expiry sweep, and `validate_no_pending_payout` refuses
   signing and opening a dispute.
-- Dispute payouts mark each panel member with `paid_at_ns`.
+- Dispute payouts mark each panel member with `paid_at_ns` and the
+  `payout_ledger_fee` the transfer cost. A later transfer that
+  depends on the earlier ones (the prevailing payout) deducts the
+  recorded fees, never the current fee times the number of
+  transfers: the ledger fee can change between two attempts.
 
 These records cover a transfer whose reply came back. One whose
 outcome is unknown (the canister trapped after the call, a reject that
