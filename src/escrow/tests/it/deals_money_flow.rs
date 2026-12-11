@@ -46,7 +46,7 @@ use pocket_ic::{common::rest::RawMessageId, PocketIc, PocketIcBuilder};
 use serde::de::DeserializeOwned;
 
 use crate::utils::{
-    icrc_ledger::{IcrcLedger, IcrcLedgerBuilder},
+    icrc_ledger::{Account, IcrcLedger, IcrcLedgerBuilder},
     pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
 };
 
@@ -789,6 +789,58 @@ fn cancel_returns_the_reserve_when_the_creation_fee_and_its_refund_both_fail() {
         assert_eq!(
             ledger.balance_of_subaccount(escrow.canister_id(), subaccount.clone()),
             0
+        );
+    }
+}
+
+#[test]
+fn cancel_never_sends_an_unrecorded_counterparty_deposit_to_the_creator() {
+    let (pic, escrow, ledger) = setup();
+    let lf = ledger.fee;
+    let amount: u128 = 1_000_000_000;
+    ledger.approve(
+        payer(),
+        escrow.canister_id(),
+        payer_create_approval(amount, lf),
+    );
+    let deal = create_bound_deal_as(&escrow, payer(), &ledger, amount, far_future(&pic));
+    let reserve = deal.fees.dispute_reserve_per_party;
+    let subaccount = deal.escrow_subaccount.clone();
+
+    // The recipient's consent pull landed but its reply was lost: the
+    // reserve is in the deal subaccount while the consent is still
+    // `Pending`.
+    ledger.transfer(
+        recipient(),
+        Account {
+            owner: escrow.canister_id(),
+            subaccount: Some(subaccount.clone()),
+        },
+        reserve,
+    );
+    assert_eq!(
+        use_get_deal(&escrow, payer(), deal.id).status,
+        DealStatus::Created
+    );
+
+    // The cancel refunds only the payer's own deposit.
+    let payer_before = ledger.balance_of_owner(payer());
+    let cancelled = cancel(&escrow, payer(), deal.id);
+    assert_eq!(cancelled.status, DealStatus::Cancelled);
+    let payer_refunded = payer_before + amount + reserve - lf;
+    assert_eq!(ledger.balance_of_owner(payer()), payer_refunded);
+
+    // Retries by either party leave the recipient's reserve where it
+    // is: nothing on the deal says it is the payer's.
+    let recipient_before = ledger.balance_of_owner(recipient());
+    for caller in [payer(), recipient(), payer()] {
+        let again = cancel(&escrow, caller, deal.id);
+        assert_eq!(again.status, DealStatus::Cancelled);
+        assert_eq!(ledger.balance_of_owner(payer()), payer_refunded);
+        assert_eq!(ledger.balance_of_owner(recipient()), recipient_before);
+        assert_eq!(
+            ledger.balance_of_subaccount(escrow.canister_id(), subaccount.clone()),
+            reserve
         );
     }
 }

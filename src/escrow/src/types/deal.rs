@@ -224,6 +224,15 @@ pub struct Deal {
     /// same payout: a retry skips the transfer already made, and
     /// signing or opening a dispute is refused. `None` otherwise.
     pub pending_payout: Option<PendingPayout>,
+    /// The creator's create-time deposit on a deal that `create_deal`
+    /// itself cancelled (its creation fee failed, or the outcome of
+    /// the deposit was uncertain), until it is returned. `cancel_deal`
+    /// on the cancelled deal sends the creator at most this much and
+    /// clears it. `None` on every other deal: whatever is left in its
+    /// subaccount is not known to be the creator's (a counterparty
+    /// deposit whose consent was never recorded looks the same), so
+    /// it is never sent to anyone.
+    pub unreturned_create_deposit: Option<u128>,
     /// When the expiry sweep first found too few eligible arbitrators
     /// to open this deal's dispute. The deal stays `Funded`, its funds
     /// untouched, and the sweep tries again on every round with the
