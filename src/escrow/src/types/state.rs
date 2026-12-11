@@ -59,7 +59,8 @@ pub struct Config {
     /// is no per-field "leave unchanged" merge mechanism).
     pub dispute_config: DisputeConfig,
     /// Per-deal escrow service fee, as a multiple of the deal ledger's
-    /// transfer fee. Charged on every terminal state. Defaults to
+    /// transfer fee. Charged when a funded deal ends without arbitration
+    /// (see `DealFees::escrow_fee`). Defaults to
     /// [`DEFAULT_ESCROW_FEE_MULTIPLIER`]. The fee in tokens is
     /// snapshotted into each `Deal.fees.escrow_fee` at `create_deal`
     /// time; subsequent changes do not retroactively alter in-flight
