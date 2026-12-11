@@ -1230,6 +1230,22 @@ async fn execute_terminate(
     now: u64,
     new_status: DealStatus,
 ) -> Result<DealView, EscrowError> {
+    // The caller validated a snapshot taken before it locked the deal.
+    // Nothing can change the deal in between today, but a refund sent
+    // to a deal that is no longer `Created` would never be followed by
+    // the status flip below, so the status is checked again under the
+    // lock before any money moves.
+    let current = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
+    match current.status {
+        DealStatus::Created => {}
+        ref status if *status == new_status => return Ok(DealView::from(&current)),
+        ref status => {
+            return Err(EscrowError::InvalidState {
+                expected: "Created".to_owned(),
+                actual: format!("{status:?}"),
+            })
+        }
+    }
     let payer_refund_tx = recorded_first_transfer(deal_id, &new_status)?;
     count_unanswered_deposit(deal_id, caller, now).await?;
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
@@ -1385,7 +1401,7 @@ async fn execute_terminate_with_reject(
     now: u64,
     is_payer: bool,
 ) -> Result<DealView, EscrowError> {
-    let view = execute_terminate(deal_id, caller, now, DealStatus::Rejected).await?;
+    execute_terminate(deal_id, caller, now, DealStatus::Rejected).await?;
     with_deal(deal_id, |d| {
         if is_payer {
             d.payer_consent = Consent::Rejected;
@@ -1393,7 +1409,10 @@ async fn execute_terminate_with_reject(
             d.recipient_consent = Consent::Rejected;
         }
     });
-    Ok(view)
+    // Read again so the reply shows the rejection just stored.
+    load_deal(deal_id)
+        .map(|d| DealView::from(&d))
+        .ok_or(EscrowError::NotFound)
 }
 
 // ---------------------------------------------------------------------------
