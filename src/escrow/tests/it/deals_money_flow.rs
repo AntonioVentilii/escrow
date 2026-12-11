@@ -23,7 +23,7 @@
 use core::time::Duration;
 use std::sync::Arc;
 
-use candid::{decode_one, encode_one, Nat, Principal};
+use candid::{decode_one, encode_one, CandidType, Nat, Principal};
 use escrow::{
     api::deals::{
         errors::EscrowError,
@@ -43,9 +43,10 @@ use escrow::{
     },
 };
 use pocket_ic::{common::rest::RawMessageId, PocketIc, PocketIcBuilder};
+use serde::de::DeserializeOwned;
 
 use crate::utils::{
-    icrc_ledger::{IcrcLedger, IcrcLedgerBuilder},
+    icrc_ledger::{Account, IcrcLedger, IcrcLedgerBuilder},
     pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
 };
 
@@ -86,14 +87,9 @@ fn setup() -> (Arc<PocketIc>, PicCanister, IcrcLedger) {
     (pic, escrow, ledger)
 }
 
-fn create_bound_deal_as(
-    escrow: &PicCanister,
-    creator: Principal,
-    ledger: &IcrcLedger,
-    amount: u128,
-    expires_at_ns: u64,
-) -> DealView {
-    let args = CreateDealArgs {
+/// Arguments of a bound deal between [`payer`] and [`recipient`].
+fn bound_deal_args(ledger: &IcrcLedger, amount: u128, expires_at_ns: u64) -> CreateDealArgs {
+    CreateDealArgs {
         amount,
         asset: Asset::Icrc(ledger.principal()),
         expires_at_ns,
@@ -103,7 +99,17 @@ fn create_bound_deal_as(
         note: None,
         panel_size: None,
         expiry_policy: None,
-    };
+    }
+}
+
+fn create_bound_deal_as(
+    escrow: &PicCanister,
+    creator: Principal,
+    ledger: &IcrcLedger,
+    amount: u128,
+    expires_at_ns: u64,
+) -> DealView {
+    let args = bound_deal_args(ledger, amount, expires_at_ns);
     let result: CreateDealResult = escrow
         .update(creator, "create_deal", (args,))
         .expect("create_deal call");
@@ -120,17 +126,7 @@ fn try_create_bound_deal_as(
     amount: u128,
     expires_at_ns: u64,
 ) -> CreateDealResult {
-    let args = CreateDealArgs {
-        amount,
-        asset: Asset::Icrc(ledger.principal()),
-        expires_at_ns,
-        payer: Some(payer()),
-        recipient: Some(recipient()),
-        title: None,
-        note: None,
-        panel_size: None,
-        expiry_policy: None,
-    };
+    let args = bound_deal_args(ledger, amount, expires_at_ns);
     escrow
         .update(creator, "create_deal", (args,))
         .expect("create_deal call")
@@ -186,6 +182,16 @@ fn reject(escrow: &PicCanister, caller: Principal, deal_id: u64) -> DealView {
     match result {
         RejectDealResult::Ok(view) => *view,
         RejectDealResult::Err(e) => panic!("reject_deal: {e:?}"),
+    }
+}
+
+fn cancel(escrow: &PicCanister, caller: Principal, deal_id: u64) -> DealView {
+    let result: CancelDealResult = escrow
+        .update(caller, "cancel_deal", (CancelDealArgs { deal_id },))
+        .expect("cancel_deal call");
+    match result {
+        CancelDealResult::Ok(view) => *view,
+        CancelDealResult::Err(e) => panic!("cancel_deal: {e:?}"),
     }
 }
 
@@ -421,14 +427,14 @@ fn setup_with_ledger_on_another_subnet() -> (Arc<PocketIc>, PicCanister, IcrcLed
 }
 
 /// Runs the submitted escrow call until `first_transfer_landed`, stops
-/// the ledger so the payout's second transfer fails, checks the call
-/// answered with an error, and starts the ledger again.
-fn stop_ledger_between_transfers(
+/// the ledger so every later ledger call of it fails, starts the
+/// ledger again once the call answered, and returns that answer.
+fn stop_ledger_between_transfers<R: CandidType + DeserializeOwned>(
     pic: &PocketIc,
     ledger: &IcrcLedger,
     message: RawMessageId,
     first_transfer_landed: impl Fn() -> bool,
-) {
+) -> R {
     let ledger_controller = Principal::from_slice(&[10, 0, 1]);
     for _ in 0..200 {
         if first_transfer_landed() {
@@ -440,10 +446,9 @@ fn stop_ledger_between_transfers(
     pic.stop_canister(ledger.principal(), Some(ledger_controller))
         .expect("stop ledger");
     let reply = pic.await_call(message).expect("escrow reply");
-    let stopped: SignDealResult = decode_one(&reply).expect("decode");
-    assert!(matches!(stopped, SignDealResult::Err(_)), "{stopped:?}");
     pic.start_canister(ledger.principal(), Some(ledger_controller))
         .expect("start ledger");
+    decode_one(&reply).expect("decode")
 }
 
 #[test]
@@ -472,9 +477,10 @@ fn settlement_stopped_after_the_first_transfer_finishes_on_retry() {
             encode_one(FundDealArgs { deal_id: deal.id }).expect("encode"),
         )
         .expect("submit sign_yes");
-    stop_ledger_between_transfers(&pic, &ledger, message, || {
+    let stopped: SignDealResult = stop_ledger_between_transfers(&pic, &ledger, message, || {
         ledger.balance_of_owner(recipient()) == recipient_paid
     });
+    assert!(matches!(stopped, SignDealResult::Err(_)), "{stopped:?}");
 
     let half_paid = use_get_deal(&escrow, payer(), deal.id);
     assert_eq!(half_paid.status, DealStatus::Funded);
@@ -535,9 +541,10 @@ fn abort_stopped_after_the_first_transfer_finishes_from_the_expiry_sweep() {
             encode_one(FundDealArgs { deal_id: deal.id }).expect("encode"),
         )
         .expect("submit sign_no");
-    stop_ledger_between_transfers(&pic, &ledger, message, || {
+    let stopped: SignDealResult = stop_ledger_between_transfers(&pic, &ledger, message, || {
         ledger.balance_of_owner(payer()) == payer_refunded
     });
+    assert!(matches!(stopped, SignDealResult::Err(_)), "{stopped:?}");
 
     let half_paid = use_get_deal(&escrow, payer(), deal.id);
     assert_eq!(half_paid.status, DealStatus::Funded);
@@ -722,6 +729,120 @@ fn create_deal_refunds_the_reserve_and_keeps_the_deal_when_the_creation_fee_fail
         ledger.balance_of_subaccount(escrow.canister_id(), deal.escrow_subaccount.clone()),
         0
     );
+
+    // The deposit already came back: cancelling again moves nothing.
+    let recipient_after = ledger.balance_of_owner(recipient());
+    let again = cancel(&escrow, recipient(), deal.id);
+    assert_eq!(again.status, DealStatus::Cancelled);
+    assert_eq!(ledger.balance_of_owner(recipient()), recipient_after);
+}
+
+#[test]
+fn cancel_returns_the_reserve_when_the_creation_fee_and_its_refund_both_fail() {
+    let (pic, escrow, ledger) = setup_with_ledger_on_another_subnet();
+    let lf = ledger.fee;
+    let amount: u128 = 1_000_000_000;
+    let reserve = amount / 40;
+    ledger.approve(recipient(), escrow.canister_id(), reserve + lf);
+    let recipient_before = ledger.balance_of_owner(recipient());
+
+    // The ledger stops right after the reserve reaches the deal, so the
+    // creation fee pull, the fee query and the refund all fail.
+    let message = pic
+        .submit_call(
+            escrow.canister_id(),
+            recipient(),
+            "create_deal",
+            encode_one(bound_deal_args(&ledger, amount, far_future(&pic))).expect("encode"),
+        )
+        .expect("submit create_deal");
+    let created: CreateDealResult = stop_ledger_between_transfers(&pic, &ledger, message, || {
+        ledger.balance_of_owner(recipient()) == recipient_before - reserve - lf
+    });
+    assert!(
+        matches!(
+            created,
+            CreateDealResult::Err(EscrowError::CreationFeeRequired)
+        ),
+        "{created:?}"
+    );
+
+    let deal = use_get_deal(&escrow, recipient(), 1);
+    assert_eq!(deal.status, DealStatus::Cancelled);
+    let subaccount = deal.escrow_subaccount.clone();
+    assert_eq!(
+        ledger.balance_of_subaccount(escrow.canister_id(), subaccount.clone()),
+        reserve,
+        "the reserve is still in the deal subaccount"
+    );
+
+    // Cancelling the cancelled deal sends the reserve back, once.
+    for _ in 0..2 {
+        let cancelled = cancel(&escrow, recipient(), deal.id);
+        assert_eq!(cancelled.status, DealStatus::Cancelled);
+        assert!(cancelled.refunded_at_ns.is_some());
+        assert_eq!(
+            recipient_before - ledger.balance_of_owner(recipient()),
+            2 * lf,
+            "the reserve comes back minus the pull and refund ledger fees"
+        );
+        assert_eq!(
+            ledger.balance_of_subaccount(escrow.canister_id(), subaccount.clone()),
+            0
+        );
+    }
+}
+
+#[test]
+fn cancel_never_sends_an_unrecorded_counterparty_deposit_to_the_creator() {
+    let (pic, escrow, ledger) = setup();
+    let lf = ledger.fee;
+    let amount: u128 = 1_000_000_000;
+    ledger.approve(
+        payer(),
+        escrow.canister_id(),
+        payer_create_approval(amount, lf),
+    );
+    let deal = create_bound_deal_as(&escrow, payer(), &ledger, amount, far_future(&pic));
+    let reserve = deal.fees.dispute_reserve_per_party;
+    let subaccount = deal.escrow_subaccount.clone();
+
+    // The recipient's consent pull landed but its reply was lost: the
+    // reserve is in the deal subaccount while the consent is still
+    // `Pending`.
+    ledger.transfer(
+        recipient(),
+        Account {
+            owner: escrow.canister_id(),
+            subaccount: Some(subaccount.clone()),
+        },
+        reserve,
+    );
+    assert_eq!(
+        use_get_deal(&escrow, payer(), deal.id).status,
+        DealStatus::Created
+    );
+
+    // The cancel refunds only the payer's own deposit.
+    let payer_before = ledger.balance_of_owner(payer());
+    let cancelled = cancel(&escrow, payer(), deal.id);
+    assert_eq!(cancelled.status, DealStatus::Cancelled);
+    let payer_refunded = payer_before + amount + reserve - lf;
+    assert_eq!(ledger.balance_of_owner(payer()), payer_refunded);
+
+    // Retries by either party leave the recipient's reserve where it
+    // is: nothing on the deal says it is the payer's.
+    let recipient_before = ledger.balance_of_owner(recipient());
+    for caller in [payer(), recipient(), payer()] {
+        let again = cancel(&escrow, caller, deal.id);
+        assert_eq!(again.status, DealStatus::Cancelled);
+        assert_eq!(ledger.balance_of_owner(payer()), payer_refunded);
+        assert_eq!(ledger.balance_of_owner(recipient()), recipient_before);
+        assert_eq!(
+            ledger.balance_of_subaccount(escrow.canister_id(), subaccount.clone()),
+            reserve
+        );
+    }
 }
 
 #[test]

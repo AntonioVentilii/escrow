@@ -531,6 +531,15 @@ pub async fn raw_rand() -> Result<(Vec<u8>,), EscrowError> {
         .map_err(|e| EscrowError::LedgerError(format!("raw_rand decode failed: {e:?}")))
 }
 
+/// What a transfer of a whole `balance` can send once the ledger takes
+/// its `ledger_fee`, or `None` when the balance does not cover more
+/// than the fee. Sending this amount leaves the account empty, so a
+/// second pass over the same account finds nothing to move.
+#[must_use]
+pub fn amount_after_fee(balance: u128, ledger_fee: u128) -> Option<u128> {
+    balance.checked_sub(ledger_fee).filter(|amount| *amount > 0)
+}
+
 fn nat_to_u128(nat: &Nat) -> Result<u128, EscrowError> {
     u128::try_from(&nat.0)
         .map_err(|_| EscrowError::LedgerError("Block index exceeds u128".to_owned()))
@@ -541,8 +550,8 @@ mod tests {
     use candid::{Nat, Principal};
 
     use super::{
-        nat_to_u128, parse_token_metadata, recorded_transfer_landed, transfer_attempt,
-        transfer_from_attempt, Attempt, TokenMetadata, TransferKey,
+        amount_after_fee, nat_to_u128, parse_token_metadata, recorded_transfer_landed,
+        transfer_attempt, transfer_from_attempt, Attempt, TokenMetadata, TransferKey,
     };
     use crate::{
         api::deals::errors::EscrowError,
@@ -750,6 +759,25 @@ mod tests {
                 "icrc1:fee exceeds u128".to_owned()
             ))
         );
+    }
+
+    #[test]
+    fn amount_after_fee_sends_the_balance_minus_the_fee() {
+        assert_eq!(amount_after_fee(25_000_000, 10_000), Some(24_990_000));
+        assert_eq!(amount_after_fee(10_001, 10_000), Some(1));
+    }
+
+    #[test]
+    fn amount_after_fee_moves_nothing_the_fee_would_eat() {
+        assert_eq!(amount_after_fee(0, 10_000), None);
+        assert_eq!(amount_after_fee(9_999, 10_000), None);
+        assert_eq!(amount_after_fee(10_000, 10_000), None);
+    }
+
+    #[test]
+    fn amount_after_fee_with_no_fee_sends_any_balance() {
+        assert_eq!(amount_after_fee(0, 0), None);
+        assert_eq!(amount_after_fee(1, 0), Some(1));
     }
 
     #[test]

@@ -270,6 +270,7 @@ mod tests {
             recipient_signature: Signature::Empty,
             pending_payout: None,
             pending_transfer: None,
+            unreturned_create_deposit: None,
             awaiting_arbitrators_since_ns: None,
             expiry_policy: ExpiryPolicy::default(),
         }

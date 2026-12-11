@@ -23,8 +23,8 @@ pub enum DealStatus {
     /// unilateral settlement. Terminal.
     ArbitratedSettled,
     /// Dispute panel voted majority IC, OR both parties agreed
-    /// out-of-band on an IC outcome, OR the panel reached no quorum.
-    /// Funds refunded to payer. Distinct from `Refunded`. Terminal.
+    /// out-of-band on an IC outcome. Funds refunded to payer. Distinct
+    /// from `Refunded`. Terminal.
     ArbitratedRefunded,
     /// Both parties signed `No` on a `Funded` bound deal — mutual
     /// agreement that the off-chain part of the deal did NOT happen.
@@ -116,12 +116,16 @@ pub struct TokenSnapshot {
 /// always builds a `DealFees` via `services::deals::compute_deal_fees`.
 #[derive(CandidType, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct DealFees {
-    /// Escrow service fee in the deal's token. Charged on every
-    /// terminal state (`Settled`, `Refunded`, `Cancelled` with a
-    /// committed reserve, `Rejected` with a committed reserve,
-    /// `ArbitratedSettled`, `ArbitratedRefunded`). Snapshot, in tokens,
-    /// of `Config.escrow_fee_multiplier` times the ledger's transfer fee
-    /// at `create_deal` time.
+    /// Escrow service fee in the deal's token. Charged on the terminal
+    /// states reached after funding without arbitration (`Settled`,
+    /// `Refunded`, `Aborted`): the payout leaves it in the deal
+    /// subaccount until `admin_collect_escrow_fees` moves it to the
+    /// treasury. Not charged before funding (`Cancelled`, `Rejected`),
+    /// nor on an arbitrated outcome (`ArbitratedSettled`,
+    /// `ArbitratedRefunded`), where the parties already pay the panel
+    /// out of their dispute reserves. Snapshot, in tokens, of
+    /// `Config.escrow_fee_multiplier` times the ledger's transfer fee at
+    /// `create_deal` time.
     pub escrow_fee: u128,
 
     /// Per-party dispute reserve. Each party pre-commits this amount
@@ -231,6 +235,15 @@ pub struct Deal {
     /// than a change of the deal, so it does not move `updated_at_ns`.
     /// `None` otherwise, and on deals stored before it existed.
     pub pending_transfer: Option<PendingTransfer>,
+    /// The creator's create-time deposit on a deal that `create_deal`
+    /// itself cancelled (its creation fee failed, or the outcome of
+    /// the deposit was uncertain), until it is returned. `cancel_deal`
+    /// on the cancelled deal sends the creator at most this much and
+    /// clears it. `None` on every other deal: whatever is left in its
+    /// subaccount is not known to be the creator's (a counterparty
+    /// deposit whose consent was never recorded looks the same), so
+    /// it is never sent to anyone.
+    pub unreturned_create_deposit: Option<u128>,
     /// When the expiry sweep first found too few eligible arbitrators
     /// to open this deal's dispute. The deal stays `Funded`, its funds
     /// untouched, and the sweep tries again on every round with the

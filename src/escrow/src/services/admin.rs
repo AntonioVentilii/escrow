@@ -171,10 +171,9 @@ async fn collect_escrow_fee(
         ledger_fees.insert(ledger, fee);
         fee
     };
-    if balance <= ledger_fee {
+    let Some(amount) = ledger::amount_after_fee(balance, ledger_fee) else {
         return Ok(None);
-    }
-    let amount = balance.saturating_sub(ledger_fee);
+    };
     // A fresh `created_at_time` rather than the deal's recorded one:
     // the balance read above is this transfer's record, so a retry
     // finds nothing left to move, while a reused time would make the
