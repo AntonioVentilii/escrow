@@ -23,8 +23,8 @@ pub enum DealStatus {
     /// unilateral settlement. Terminal.
     ArbitratedSettled,
     /// Dispute panel voted majority IC, OR both parties agreed
-    /// out-of-band on an IC outcome, OR the panel reached no quorum.
-    /// Funds refunded to payer. Distinct from `Refunded`. Terminal.
+    /// out-of-band on an IC outcome. Funds refunded to payer. Distinct
+    /// from `Refunded`. Terminal.
     ArbitratedRefunded,
     /// Both parties signed `No` on a `Funded` bound deal — mutual
     /// agreement that the off-chain part of the deal did NOT happen.
@@ -116,12 +116,16 @@ pub struct TokenSnapshot {
 /// always builds a `DealFees` via `services::deals::compute_deal_fees`.
 #[derive(CandidType, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct DealFees {
-    /// Escrow service fee in the deal's token. Charged on every
-    /// terminal state (`Settled`, `Refunded`, `Cancelled` with a
-    /// committed reserve, `Rejected` with a committed reserve,
-    /// `ArbitratedSettled`, `ArbitratedRefunded`). Snapshot, in tokens,
-    /// of `Config.escrow_fee_multiplier` times the ledger's transfer fee
-    /// at `create_deal` time.
+    /// Escrow service fee in the deal's token. Charged on the terminal
+    /// states reached after funding without arbitration (`Settled`,
+    /// `Refunded`, `Aborted`): the payout leaves it in the deal
+    /// subaccount until `admin_collect_escrow_fees` moves it to the
+    /// treasury. Not charged before funding (`Cancelled`, `Rejected`),
+    /// nor on an arbitrated outcome (`ArbitratedSettled`,
+    /// `ArbitratedRefunded`), where the parties already pay the panel
+    /// out of their dispute reserves. Snapshot, in tokens, of
+    /// `Config.escrow_fee_multiplier` times the ledger's transfer fee at
+    /// `create_deal` time.
     pub escrow_fee: u128,
 
     /// Per-party dispute reserve. Each party pre-commits this amount
