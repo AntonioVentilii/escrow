@@ -1094,10 +1094,11 @@ pub(crate) async fn execute_refund(
 /// to whatever's in the subaccount would unfairly penalise the
 /// non-rejecting side (e.g. payer cancels a `Created` deal where
 /// the receiver had already deposited their `DC/2` per RFC-002 §
-/// Q5). The operator's revenue model fires only on post-funding
-/// terminal states (`Settled`, `Refunded`, `ArbitratedX`); pre-
-/// funding terminations are a wash with the operator absorbing
-/// the single outgoing ledger fee.
+/// Q5). The operator's revenue model fires only on the post-funding
+/// terminal states reached without arbitration (`Settled`,
+/// `Refunded`, `Aborted`); an arbitrated outcome pays the panel from
+/// the reserves instead, and pre-funding terminations are a wash with
+/// the operator absorbing the single outgoing ledger fee.
 async fn execute_terminate(
     deal_id: DealId,
     deal: &Deal,
