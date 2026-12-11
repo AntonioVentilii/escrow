@@ -1,6 +1,6 @@
 # Dispute flow
 
-A dispute opens on a `Funded` bound deal — manually via `open_dispute`, automatically when a sign-tally produces a mixed outcome, or automatically when the deal's expiry policy produces a mixed tally on an expired deal (auto-YES by default). A randomly-weighted panel of curated arbitrators votes; majority decides the outcome. Either party can also resolve out-of-band via matched `withdraw_dispute` proposals.
+A dispute opens on a `Funded` bound deal: manually via `open_dispute`, automatically when a sign-tally produces a mixed outcome, or automatically when the deal's expiry policy produces a mixed tally on an expired deal (by default a missing signature counts as `Yes`, so one `No` against silence is mixed). A randomly-weighted panel of curated arbitrators votes; majority decides the outcome. Either party can also resolve out-of-band via matched `withdraw_dispute` proposals.
 
 ## How a dispute opens
 
@@ -103,14 +103,14 @@ stateDiagram-v2
 
 ## Endpoints
 
-| Step                  | Endpoint                                                                                                                                               |
+| Step | Endpoint |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------ |
-| Open (manual)         | `open_dispute(deal_id)` — caller-as-`No` recorded                                                                                                      |
-| Submit evidence       | `submit_evidence({ note?, artefact_url?, artefact_sha256? })` (party or panel member, up to `MAX_EVIDENCE_PER_SUBMITTER` each, else `TooMuchEvidence`) |
-| Vote (panel only)     | `cast_vote({ vote })` during the voting window; latest-wins                                                                                            |
-| Force-finalize        | `finalize_dispute(dispute_id)` — anyone after `voting_deadline_ns`; sweep auto-runs                                                                    |
+| Open (manual) | `open_dispute(deal_id)` — caller-as-`No` recorded |
+| Submit evidence | `submit_evidence({ note?, artefact_url?, artefact_sha256? })` (party or panel member, up to `MAX_EVIDENCE_PER_SUBMITTER` each, else `TooMuchEvidence`) |
+| Vote (panel only) | `cast_vote({ vote })` during the voting window; latest-wins |
+| Force-finalize | `finalize_dispute(dispute_id)` — anyone after `voting_deadline_ns`; sweep auto-runs |
 | Out-of-band agreement | `withdraw_dispute({ proposal: Some(vote)                                                                                                               | None })` — Evidence phase only |
-| Public read           | `get_public_dispute(dispute_id)` — no party / panel principals, no evidence URLs                                                                       |
+| Public read | `get_public_dispute(dispute_id)` — no party / panel principals, no evidence URLs |
 
 ## Notes
 

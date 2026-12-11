@@ -42,18 +42,18 @@ Tips skip `Created` entirely — the payer's deposit is the only obligation, and
 
 ## Endpoints
 
-| Step                   | Endpoint                                                  |
-| ---------------------- | --------------------------------------------------------- |
-| Create + fund (atomic) | `create_deal({ recipient: None, … })`                     |
-| Claim                  | `accept_deal(deal_id, claim_code)`                        |
-| Refund (manual)        | `reclaim_deal(deal_id)` (payer only, after expiry)        |
-| Refund (auto)          | `process_expired_deals(limit)` (or 5-min housekeeping)    |
-| Public preview for QR  | `get_claimable_deal(deal_id)` (no auth, hides claim code) |
+| Step                   | Endpoint                                                                                  |
+| ---------------------- | ----------------------------------------------------------------------------------------- |
+| Create + fund (atomic) | `create_deal({ recipient: None, … })`                                                     |
+| Claim                  | `accept_deal(deal_id, claim_code)`                                                        |
+| Refund (manual)        | `reclaim_deal(deal_id)` (payer only, after expiry)                                        |
+| Refund (auto)          | `process_expired_deals(limit)` (or 5-min housekeeping)                                    |
+| Preview for QR         | `get_claimable_deal(deal_id, claim_code)` (the code from the link; hides it in the reply) |
 
 ## Notes
 
 - **No `creation_fee`.** Tips have no bound counterparty to spam, so no anti-spam deterrent applies.
 - **No signature tally.** `sign_yes` / `sign_no` reject tip deals with `DisputeRequiresBoundRecipient`.
 - **Disputes unavailable.** Same reason — no bound counterparty in canister state.
-- **Expiry default = refund payer.** This is the _only_ flow where silence at expiry refunds the payer; for bound deals silence flips to release-to-recipient.
+- **Expiry = refund payer.** A tip has no signatures, so an unclaimed tip always goes back to the payer. Bound deals instead follow their `expiry_policy`: by default (`ReleaseToRecipient`) silence releases to the recipient.
 - **Long-form guide:** [`TIPS.md`](../../TIPS.md) covers the bearer-token security model, node-provider visibility caveats, and frontend integration.

@@ -434,6 +434,26 @@ pub fn validate_can_accept(
     Ok(false)
 }
 
+/// Who may read a deal's claim preview (`get_claimable_deal`): its
+/// creator and its parties, or anyone holding the deal's claim code,
+/// which travels in the share link. Without it the preview would show
+/// the amount, title and note of every deal to anyone, deal ids being
+/// sequential.
+pub fn validate_can_preview_claim(
+    deal: &Deal,
+    caller: Principal,
+    claim_code: Option<&str>,
+) -> Result<(), EscrowError> {
+    if deal.created_by == caller || deal.payer == Some(caller) || deal.recipient == Some(caller) {
+        return Ok(());
+    }
+    let provided = claim_code.ok_or(EscrowError::MissingClaimCode)?;
+    match deal.claim_code.as_deref() {
+        Some(expected) if expected == provided => Ok(()),
+        _ => Err(EscrowError::InvalidClaimCode),
+    }
+}
+
 /// Returns `true` if the deal is already refunded (idempotent success).
 /// Returns `Err` if reclaim is not allowed.
 pub fn validate_can_reclaim(
@@ -631,8 +651,9 @@ pub fn validate_evidence(
 /// `allow_expired` is `false` for direct callers (the public
 /// `open_dispute` endpoint) and `true` for the system-driven post-
 /// expiry auto-dispute path used by `services::expiry` when the
-/// auto-YES tally rule produces a `Mixed` outcome on an expired
-/// deal. Direct callers cannot bypass this — only the
+/// tally after the deal's expiry policy (`apply_expiry_policy`)
+/// produces a `Mixed` outcome on an expired deal. Direct callers
+/// cannot bypass this: only the
 /// `pub(crate) disputes::open_post_expiry` entry point passes
 /// `true`, and it's only reachable from the expiry sweep.
 pub fn validate_can_open_dispute(
@@ -669,13 +690,13 @@ pub fn validate_can_open_dispute(
     validate_no_pending_payout(deal)?;
 
     // Expiry-at-open check: direct callers can't open a dispute
-    // after expiry — the auto-YES tally rule (run by the expiry
-    // sweep) is the canonical post-expiry dispatcher, and letting
-    // a direct caller race it would let one party hijack what
-    // would otherwise be an auto-settle. The sweep itself bypasses
-    // this check via `allow_expired = true` for the `Mixed` tally
-    // case (one party explicitly signed `No`, the other was
-    // upgraded from `Empty` to `Yes` by the auto-YES rule).
+    // after expiry. The expiry sweep, applying the deal's expiry
+    // policy, is the canonical post-expiry dispatcher, and letting
+    // a direct caller race it would let one party override what
+    // the policy decides. The sweep itself bypasses this check via
+    // `allow_expired = true` for the `Mixed` tally case (one
+    // effective signature `Yes`, the other `No`, once the policy
+    // has filled in any `Empty` one).
     if !allow_expired && deal.expires_at_ns <= now_ns {
         return Err(EscrowError::Expired);
     }
@@ -710,9 +731,9 @@ fn resolve_caller_role(deal: &Deal, caller: Principal) -> Result<bool, EscrowErr
 ///   `DisputeRequiresBoundRecipient` — same shape as `validate_can_open_dispute`, since both
 ///   features are bound-deal-only.
 /// - The caller is `payer` or `recipient` of the deal.
-/// - The deal has not yet expired. After expiry, the auto-YES tally (run by `services::expiry`)
-///   takes over and direct signing is no longer accepted; the caller gets `Expired` to make the
-///   transition explicit.
+/// - The deal has not yet expired. After expiry, the expiry sweep (`services::expiry`, applying the
+///   deal's expiry policy) takes over and direct signing is no longer accepted; the caller gets
+///   `Expired` to make the transition explicit.
 ///
 /// Re-signing while still `Funded` is allowed (latest-wins). Once the
 /// signature flips the tally to a terminal state (`Settled`,
@@ -785,9 +806,10 @@ pub fn is_fee_collectable(deal: &Deal) -> bool {
 
 /// Outcome of tallying a deal's `(payer_signature, recipient_signature)` pair.
 ///
-/// Drives the dispatch in `services::deals::sign` and the auto-YES
-/// path in `services::expiry`. `Pending` is the only non-terminal
-/// branch — it leaves the deal in `Funded`.
+/// Drives the dispatch in `services::deals::sign` and the expiry
+/// path in `services::expiry` (after `apply_expiry_policy`).
+/// `Pending` is the only non-terminal branch: it leaves the deal in
+/// `Funded`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignatureTally {
     /// Both parties signed `Yes` → settle (release to recipient).
@@ -882,8 +904,9 @@ mod tests {
 
     use super::{
         resolve_parties, validate_caller_deal_limit, validate_can_accept, validate_can_cancel,
-        validate_can_consent, validate_can_reclaim, validate_can_reject, validate_create,
-        validate_metadata, MAX_ACTIVE_DEALS_PER_PRINCIPAL, MAX_EXPIRY_WINDOW_NS,
+        validate_can_consent, validate_can_preview_claim, validate_can_reclaim,
+        validate_can_reject, validate_create, validate_metadata, MAX_ACTIVE_DEALS_PER_PRINCIPAL,
+        MAX_EXPIRY_WINDOW_NS,
     };
     use crate::{
         api::deals::errors::EscrowError,
@@ -1052,6 +1075,27 @@ mod tests {
             validate_can_accept(&deal, claimer, 150, None),
             Err(EscrowError::MissingClaimCode)
         ));
+    }
+
+    #[test]
+    fn claim_preview_answers_the_parties_without_a_code() {
+        let deal = make_deal(DealStatus::Funded, None, None);
+        assert!(validate_can_preview_claim(&deal, deal.created_by, None).is_ok());
+    }
+
+    #[test]
+    fn claim_preview_needs_the_right_code_from_anyone_else() {
+        let deal = make_deal(DealStatus::Funded, None, None);
+        let stranger = test_principal(77);
+        assert_eq!(
+            validate_can_preview_claim(&deal, stranger, None),
+            Err(EscrowError::MissingClaimCode)
+        );
+        assert_eq!(
+            validate_can_preview_claim(&deal, stranger, Some("wrong")),
+            Err(EscrowError::InvalidClaimCode)
+        );
+        assert!(validate_can_preview_claim(&deal, stranger, Some("test-code-abc")).is_ok());
     }
 
     #[test]
@@ -1903,10 +1947,11 @@ mod tests {
     #[test]
     fn open_dispute_rejects_expired_deal_for_direct_caller() {
         // Direct callers (allow_expired=false) cannot open a dispute
-        // after expiry — the auto-YES tally rule (run by the expiry
-        // sweep) is the canonical post-expiry dispatcher. Without
+        // after expiry: the expiry sweep, applying the deal's expiry
+        // policy, is the canonical post-expiry dispatcher. Without
         // this gate a malicious user could let the deal expire and
-        // then "dispute" it to deny the recipient their auto-settle.
+        // then "dispute" it to override the policy's outcome (by
+        // default, the recipient's auto-settle).
         let payer = test_principal(1);
         let recip = test_principal(2);
         let deal = make_deal(DealStatus::Funded, Some(payer), Some(recip));
@@ -2043,7 +2088,7 @@ mod tests {
 
     #[test]
     fn sign_rejects_expired_deal() {
-        // After expiry the auto-YES tally takes over; direct signs
+        // After expiry the expiry sweep takes over; direct signs
         // are surfaced as Expired so the caller can route to the
         // expiry sweep / process_expired_deals.
         let payer = test_principal(1);
@@ -2096,8 +2141,8 @@ mod tests {
     fn expiry_default_yes_only_overrides_empty() {
         // Empty sigs flip to Yes; explicit Yes / No are preserved.
         // Per user spec: "the party that has already signed keeps
-        // the signed". The auto-YES default only applies to the
-        // party that did nothing.
+        // the signed". The default policy (`ReleaseToRecipient`)
+        // only fills in the party that did nothing.
         let cases = [
             (
                 Signature::Empty,
