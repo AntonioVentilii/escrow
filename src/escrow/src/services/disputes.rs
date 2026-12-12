@@ -17,7 +17,7 @@ use crate::{
             results::{DisputeView, PublicDisputeView},
         },
     },
-    ledger::{self, send_deal_transfer},
+    ledger::{self, send_deal_payout, send_deal_transfer, PayoutSize},
     memory::{
         get_arbitrator, get_deal, get_dispute as load_dispute, insert_new_dispute, lock_deal,
         next_dispute_batch, with_arbitrator, with_arbitrators, with_deal, with_dispute,
@@ -96,8 +96,11 @@ pub fn split_unused_reserve(arbitration_fee: u128, paid_to_panel: u128) -> (u128
 /// the transfers an earlier attempt made are priced at the fee they
 /// cost, not at `ledger_fee`. Pricing them at today's fee would leave
 /// the prevailing payout larger than the subaccount (the retry never
-/// closes) or smaller (a residue stays). A payout recorded without its
-/// fee, before `payout_ledger_fee` existed, is priced at `ledger_fee`.
+/// closes) or smaller (a residue stays). The fee recorded for a
+/// transfer whose reply was lost is the one of the attempt that landed
+/// it, kept with the pending transfer ([`send_deal_payout`]). A payout
+/// recorded without its fee, before `payout_ledger_fee` existed, is
+/// priced at `ledger_fee`.
 fn paid_panel_ledger_fees(dispute_id: DisputeId, ledger_fee: u128) -> Result<u128, EscrowError> {
     let dispute = load_dispute(dispute_id).ok_or(EscrowError::DisputeNotFound)?;
     Ok(dispute
@@ -671,12 +674,17 @@ fn outcome_to_deal_status(outcome: &DisputeOutcome) -> DealStatus {
 ///    the dispute stays open, however many rounds it takes.
 /// 4. Per-arbitrator fan-out: for each non-abstain voter that hasn't been paid yet, transfer
 ///    `fee_per_arbitrator` from the escrow subaccount; record `paid_at_ns`, `payout_tx` and the
-///    `payout_ledger_fee` the transfer cost. The prevailing payout deducts these recorded fees
-///    ([`paid_panel_ledger_fees`]), so a retry after the ledger fee changed still closes.
+///    `payout_ledger_fee` the transfer cost. That fee is the one read for the attempt that landed
+///    the transfer ([`send_deal_payout`]): a retry whose resend the ledger answers with `Duplicate`
+///    after a fee change records the fee of the first attempt, not the new one. The prevailing
+///    payout deducts these recorded fees ([`paid_panel_ledger_fees`]), so a retry after the ledger
+///    fee changed still closes.
 /// 5. Reserve and prevailing party transfers: the reserve the panel was not paid is split between
 ///    the parties ([`split_unused_reserve`]); the other party's half goes out first and is recorded
 ///    on the dispute, then `prevailing_payout` (full amount plus its half, minus ledger fees) goes
-///    to recipient (`Settled`) or payer (`Refunded`).
+///    to recipient (`Settled`) or payer (`Refunded`). It never asks for more than the subaccount
+///    holds less its own ledger fee ([`PayoutSize::AtMostBalance`]), so a recorded fee that is
+///    wrong cannot leave the dispute unable to close.
 /// 6. Mark deal as `ArbitratedSettled` / `ArbitratedRefunded`.
 /// 7. Mark dispute as `Resolved` with the outcome.
 /// 8. Update arbitrator score counters, only now that every payout succeeded: bump `disputes_voted`
@@ -778,19 +786,19 @@ async fn finalize_locked(
                 owner: member.principal,
                 subaccount: None,
             };
-            let block_index = send_deal_transfer(
+            let paid = send_deal_payout(
                 deal.id,
                 TransferLeg::ArbitratorFee,
-                None,
                 arb_account,
                 fee_per_arbitrator,
+                PayoutSize::Exact,
             )
             .await?;
             with_dispute(dispute_id, |d| {
                 if let Some(m) = d.panel.iter_mut().find(|m| m.principal == member.principal) {
                     m.paid_at_ns = Some(now_ns);
-                    m.payout_tx = Some(block_index);
-                    m.payout_ledger_fee = Some(ledger_fee);
+                    m.payout_tx = Some(paid.block_index);
+                    m.payout_ledger_fee = Some(paid.ledger_fee);
                 }
             });
         }
@@ -849,14 +857,15 @@ async fn finalize_locked(
         owner: prevailing_principal,
         subaccount: None,
     };
-    let prevailing_block_index = send_deal_transfer(
+    let prevailing_block_index = send_deal_payout(
         deal.id,
         TransferLeg::DisputePayout,
-        None,
         prevailing_account,
         prevailing_payout,
+        PayoutSize::AtMostBalance,
     )
-    .await?;
+    .await?
+    .block_index;
 
     // 6 + 7: status flip on deal + dispute. Done in a single
     // with_dispute / with_deal pair to keep storage consistent.
@@ -1184,19 +1193,19 @@ async fn withdraw_finalize_locked(
                 owner: member.principal,
                 subaccount: None,
             };
-            let block_index = send_deal_transfer(
+            let paid = send_deal_payout(
                 deal.id,
                 TransferLeg::ArbitratorFee,
-                None,
                 arb_account,
                 fee_per_arbitrator,
+                PayoutSize::Exact,
             )
             .await?;
             with_dispute(dispute_id, |d| {
                 if let Some(m) = d.panel.iter_mut().find(|m| m.principal == member.principal) {
                     m.paid_at_ns = Some(now_ns);
-                    m.payout_tx = Some(block_index);
-                    m.payout_ledger_fee = Some(ledger_fee);
+                    m.payout_tx = Some(paid.block_index);
+                    m.payout_ledger_fee = Some(paid.ledger_fee);
                 }
             });
         }
@@ -1249,14 +1258,15 @@ async fn withdraw_finalize_locked(
         owner: prevailing_principal,
         subaccount: None,
     };
-    let prevailing_block_index = send_deal_transfer(
+    let prevailing_block_index = send_deal_payout(
         deal.id,
         TransferLeg::DisputePayout,
-        None,
         prevailing_account,
         prevailing_payout,
+        PayoutSize::AtMostBalance,
     )
-    .await?;
+    .await?
+    .block_index;
 
     let canister = canister_self();
     let new_status = new_deal_status.clone();
