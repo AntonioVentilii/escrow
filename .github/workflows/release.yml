@@ -31,8 +31,23 @@ jobs:
         with:
           lint-tools: 'false'
 
+      # The release wasm is installed as is, so it carries the
+      # `candid:service` metadata `dfx deploy` would add (see build.sh).
+      # cargo-binstall needs the token: see the prepare action. It goes
+      # in its own step because its setup adds it to the PATH of the
+      # following steps only.
+      - name: Install binstall
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: scripts/setup cargo-binstall
+
+      - name: Install ic-wasm
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: scripts/setup ic-wasm
+
       - name: Build
-        run: npm run build
+        run: npm run build -- --candid-metadata
 
       - name: Upload escrow.wasm.gz
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
