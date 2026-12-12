@@ -210,6 +210,16 @@ lands, and a retry skips what is already recorded:
   than the subaccount holds less one ledger fee, so a wrong record
   cannot leave the dispute unable to close.
 
+A tip has no recipient until it is paid: `execute_accept` binds the
+claimer in the write that stores the landed payout, never before, so a
+failed payout leaves an unclaimed tip that the tip path can claim
+again. While the payout is unanswered its `SettlementPayout` record in
+`Deal.pending_transfer` is the claim in flight
+(`validation::pending_tip_claimer`): `validate_can_accept` refuses any
+other claimer, and `finish_pending_payout` resends the payout to the
+claimer rather than letting `reclaim_deal` or the expiry sweep refund
+the tip.
+
 These records cover a transfer whose reply came back. One whose
 outcome is unknown (the canister trapped after the call, a reject that
 may have left the ledger changed, an unreadable reply) is covered by

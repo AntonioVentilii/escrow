@@ -476,7 +476,9 @@ pub async fn accept(
     claim_code: Option<String>,
 ) -> Result<DealView, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
-    if is_party(&deal, caller) {
+    // A tip's claimer whose payout is still unanswered retries it here,
+    // after expiry too: the claim was made in time.
+    if is_party(&deal, caller) || validation::pending_tip_claimer(&deal) == Some(caller) {
         if let Some(finished) = finish_pending_payout(deal_id, caller, now).await {
             return finished;
         }
@@ -497,9 +499,10 @@ pub async fn accept(
     // recipient` for bound deals, so the role is fixed.
     //
     // Tip flows (recipient unbound) keep the legacy unilateral
-    // claim + settle: the caller becomes the recipient via
-    // `execute_accept` and the funds release immediately. Tips have
-    // no payer-side signature concept so no tally applies.
+    // claim + settle: the funds release immediately and the caller
+    // becomes the recipient once the payout landed (`execute_accept`),
+    // so a tip whose payout failed is still a tip on the next claim.
+    // Tips have no payer-side signature concept so no tally applies.
     if deal.recipient.is_some() && deal.payer.is_some() {
         return record_signature_and_dispatch(deal_id, caller, false, Signature::Yes, now).await;
     }
@@ -898,13 +901,16 @@ async fn execute_counterparty_consent(
         .ok_or(EscrowError::NotFound)
 }
 
-/// Finishes a payout that stopped after its first transfer, or returns
-/// `None` when the deal has none.
+/// Finishes a payout that stopped after its first transfer, or a tip
+/// claim whose payout is still unanswered, or returns `None` when the
+/// deal has neither.
 ///
-/// The outcome is already decided and half paid, so anyone may push it
-/// to the end: `accept_deal`, `reclaim_deal` and the expiry sweep call
-/// this before their own checks. The recorded first transfer is not
-/// repeated.
+/// The outcome is already decided and may be paid in part, so anyone
+/// may push it to the end: `accept_deal`, `reclaim_deal` and the expiry
+/// sweep call this before their own checks. The recorded first transfer
+/// is not repeated, and a tip's recorded payout is resent to its
+/// claimer ([`validation::pending_tip_claimer`]) rather than refunded,
+/// since it may have landed.
 ///
 /// Only a `Funded` deal's payout is finished here. A `Created` deal
 /// with a payout recorded is a cancel or reject stopped halfway, which
@@ -916,6 +922,13 @@ pub(crate) async fn finish_pending_payout(
     now: u64,
 ) -> Option<Result<DealView, EscrowError>> {
     let deal = load_deal(deal_id)?;
+    if let Some(claimer) = validation::pending_tip_claimer(&deal) {
+        let _lock = match lock_deal(deal_id) {
+            Ok(lock) => lock,
+            Err(err) => return Some(Err(err)),
+        };
+        return Some(execute_accept(deal_id, &deal, claimer).await);
+    }
     let pending = deal.pending_payout.clone()?;
     if deal.status != DealStatus::Funded {
         return None;
@@ -1004,13 +1017,6 @@ pub(crate) async fn execute_accept(
             .ok_or(EscrowError::NotFound);
     }
 
-    with_deal(deal_id, |d| {
-        if d.recipient.is_none() {
-            d.recipient = Some(recipient);
-        }
-        d.recipient_consent = Consent::Accepted;
-    });
-
     let token_ledger = deal.asset.as_icrc()?;
     let ledger_fee = ledger::fee(token_ledger).await?;
     let reserve = deal.fees.dispute_reserve_per_party;
@@ -1048,6 +1054,17 @@ pub(crate) async fn execute_accept(
             recipient_payout,
         )
         .await?;
+        // A tip's claimer is bound only with the payout that landed:
+        // bound before it, a failed payout would leave the tip looking
+        // like a two-party deal, routed to the signature tally on the
+        // next claim. Until then the claim in flight is the
+        // `pending_transfer` record (`validation::pending_tip_claimer`).
+        with_deal(deal_id, |d| {
+            if d.recipient.is_none() {
+                d.recipient = Some(recipient);
+            }
+            d.recipient_consent = Consent::Accepted;
+        });
         record_first_transfer(deal_id, DealStatus::Settled, tx, recipient, time());
         tx
     };

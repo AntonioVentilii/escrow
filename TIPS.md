@@ -23,7 +23,7 @@ Every deal gets a **cryptographically random 128-bit claim code** (generated via
 For tips, consent is handled implicitly:
 
 - **Payer consent** → automatically `Accepted` at creation (the payer initiated the tip)
-- **Recipient consent** → automatically `Accepted` when the recipient claims (`accept_deal`)
+- **Recipient consent** → automatically `Accepted` when the recipient claims (`accept_deal`), in the same write that binds the claimer as recipient once the payout landed
 
 For two-party deals where both parties are known upfront, both must explicitly consent via `consent_deal` before funding can proceed.
 
@@ -75,11 +75,11 @@ sequenceDiagram
     R->>F: accept_deal(deal_id, claim_code)
     F->>E: accept_deal(deal_id, claim_code)
 
-    %% --- BIND RECIPIENT ---
-    E->>E: bind recipient if not set, set recipient_consent = Accepted
-
     %% --- SETTLEMENT ---
     E->>L: transfer(escrow_subaccount -> R)
+
+    %% --- BIND RECIPIENT (only once the payout landed) ---
+    E->>E: bind R as recipient, set recipient_consent = Accepted
     E-->>F: status = SETTLED
 
     %% --- EXPIRY PATH ---
