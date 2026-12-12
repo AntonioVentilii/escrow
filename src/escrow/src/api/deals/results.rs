@@ -120,8 +120,10 @@ pub struct DealView {
     pub recipient_signature: Signature,
     /// A payout stopped after its first transfer; see
     /// [`Deal::pending_payout`]. A client shows it as "payout in
-    /// progress": any retry of `accept_deal`, `reclaim_deal` or the
-    /// expiry sweep finishes it.
+    /// progress": on a `Funded` deal any retry of `accept_deal`,
+    /// `reclaim_deal` or the expiry sweep finishes it; on a `Created`
+    /// deal (target `Cancelled` or `Rejected`) a retry of the same
+    /// `cancel_deal` or `reject_deal` does.
     pub pending_payout: Option<PendingPayout>,
     /// A transfer that was sent and whose outcome is not stored yet;
     /// see [`Deal::pending_transfer`]. The next attempt of the same
