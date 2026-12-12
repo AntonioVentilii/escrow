@@ -131,8 +131,8 @@ The rebuild runs inside `post_upgrade`, so it is the one place where a
 full scan still happens: one decode per deal and per dispute, plus the
 index writes. It must fit in the upgrade's instruction limit. If it
 does not, `post_upgrade` traps and the IC rolls the whole upgrade back,
-stable memory included: the previous wasm keeps running on its own
-indexes, and the bump needs a rebuild spread over several messages
+stable memory included: the previous wasm keeps running unchanged,
+and the bump needs a rebuild spread over several messages
 instead. Bump `INDEX_VERSION` only while that cost is known to fit.
 
 In `with_deals` / `with_disputes` / `with_arbitrators`, use `keys()` /
