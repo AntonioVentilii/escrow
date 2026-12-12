@@ -39,7 +39,7 @@ use escrow::{
     },
     types::{
         asset::Asset,
-        deal::{DealStatus, Signature},
+        deal::{Consent, DealStatus, Signature},
     },
 };
 use pocket_ic::{common::rest::RawMessageId, PocketIc, PocketIcBuilder};
@@ -1108,6 +1108,11 @@ fn reject_after_receiver_consent_refunds_minus_ledger_fee() {
     // already in the treasury subaccount and stays there.
     let rejected = reject(&escrow, recipient(), deal.id);
     assert_eq!(rejected.status, DealStatus::Rejected);
+    assert_eq!(
+        rejected.recipient_consent,
+        Consent::Rejected,
+        "the reply shows the rejection it stored"
+    );
 
     assert_eq!(
         ledger.balance_of_owner(payer()) - payer_pre,
@@ -1151,6 +1156,7 @@ fn reject_by_payer_3b_refunds_recipient_deposit() {
 
     let rejected = reject(&escrow, payer(), deal.id);
     assert_eq!(rejected.status, DealStatus::Rejected);
+    assert_eq!(rejected.payer_consent, Consent::Rejected);
 
     assert_eq!(
         ledger.balance_of_owner(recipient()) - recipient_pre,

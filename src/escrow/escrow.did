@@ -400,8 +400,10 @@ type DealView = record {
 	asset : Asset;
 	// A payout stopped after its first transfer; see
 	// [`Deal::pending_payout`]. A client shows it as "payout in
-	// progress": any retry of `accept_deal`, `reclaim_deal` or the
-	// expiry sweep finishes it.
+	// progress": on a `Funded` deal any retry of `accept_deal`,
+	// `reclaim_deal` or the expiry sweep finishes it; on a `Created`
+	// deal (target `Cancelled` or `Rejected`) a retry of the same
+	// `cancel_deal` or `reject_deal` does.
 	pending_payout : opt PendingPayout;
 	// Per-deal arbitrator panel size override chosen by the creator
 	// at `create_deal` time. `Some(n)` locks `n` arbitrators for
@@ -921,10 +923,12 @@ type PanelMember = record {
 // second transfer so a retry can finish it without paying twice.
 type PendingPayout = record {
 	// The status the payout ends in: `Settled`, `Refunded` or
-	// `Aborted`.
+	// `Aborted` on a `Funded` deal, `Cancelled` or `Rejected` on a
+	// `Created` one.
 	target_status : DealStatus;
 	// Ledger block index of the first transfer: the recipient's
-	// payout for a settlement, the payer's refund otherwise.
+	// payout for a settlement, the payer's refund otherwise (on a
+	// cancel or reject, the return of the payer's deposit).
 	first_tx : nat
 };
 // A transfer of a deal that was sent but whose outcome the canister

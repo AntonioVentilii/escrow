@@ -223,10 +223,11 @@ pub struct Deal {
     /// Recipient's settlement signature. Mirrors
     /// [`Self::payer_signature`].
     pub recipient_signature: Signature,
-    /// A settlement or refund whose first transfer landed but whose
-    /// second did not. While it is set, the deal can only finish that
-    /// same payout: a retry skips the transfer already made, and
-    /// signing or opening a dispute is refused. `None` otherwise.
+    /// A settlement, refund, cancel or reject whose first transfer
+    /// landed but whose second did not. While it is set, the deal can
+    /// only finish that same payout: a retry skips the transfer already
+    /// made, and signing or opening a dispute is refused. A cancel or
+    /// reject is finished only by the same call. `None` otherwise.
     pub pending_payout: Option<PendingPayout>,
     /// A transfer of the deal that was sent but whose outcome is not
     /// stored yet, recorded before it goes out so a retry resends the
@@ -240,9 +241,8 @@ pub struct Deal {
     /// the deposit was uncertain), until it is returned. `cancel_deal`
     /// on the cancelled deal sends the creator at most this much and
     /// clears it. `None` on every other deal: whatever is left in its
-    /// subaccount is not known to be the creator's (a counterparty
-    /// deposit whose consent was never recorded looks the same), so
-    /// it is never sent to anyone.
+    /// subaccount is not known to be the creator's (money anyone sent
+    /// to it directly looks the same), so it is never sent to anyone.
     pub unreturned_create_deposit: Option<u128>,
     /// When the expiry sweep first found too few eligible arbitrators
     /// to open this deal's dispute. The deal stays `Funded`, its funds
@@ -341,9 +341,11 @@ pub struct ReliabilityCounts {
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct PendingPayout {
     /// The status the payout ends in: `Settled`, `Refunded` or
-    /// `Aborted`.
+    /// `Aborted` on a `Funded` deal, `Cancelled` or `Rejected` on a
+    /// `Created` one.
     pub target_status: DealStatus,
     /// Ledger block index of the first transfer: the recipient's
-    /// payout for a settlement, the payer's refund otherwise.
+    /// payout for a settlement, the payer's refund otherwise (on a
+    /// cancel or reject, the return of the payer's deposit).
     pub first_tx: u128,
 }

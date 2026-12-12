@@ -87,7 +87,11 @@ Note that `Funded` is now reached **at consent time** for bound deals (when the 
 
 If the payer cancels (or the recipient rejects) BEFORE the recipient consents, the payer's create-time deposit (`amount + DC/2`) is refunded back to them minus one outgoing ledger fee. The `creation_fee` is already in the treasury and stays there (forfeited by design — it's the cost of having created a deal that consumed system resources).
 
-If the `creation_fee` pull fails at create, `create_deal` returns `CreationFeeRequired`, cancels the deal and refunds the deposit. When that refund fails too, the deal records the deposit and it waits in the subaccount of the cancelled deal: `cancel_deal` on it sends the payer back at most that recorded deposit, minus one ledger fee, and a second call moves nothing. Money in the subaccount that the deal does not record (for example the recipient's reserve from a `consent_deal` whose pull landed but whose reply was lost, so the consent stayed `Pending`) is never sent to the payer: a cancel refunds only the payer's own deposit and the rest stays in the subaccount.
+If the `creation_fee` pull fails at create, `create_deal` returns `CreationFeeRequired`, cancels the deal and refunds the deposit. When that refund fails too, the deal records the deposit and it waits in the subaccount of the cancelled deal: `cancel_deal` on it sends the payer back at most that recorded deposit, minus one ledger fee, and a second call moves nothing. Money in the subaccount that the deal does not record (for example tokens someone sent to it directly) is never sent to anyone.
+
+If the recipient's `consent_deal` pulled its reserve but the reply was lost, the consent stays `Pending` and the deal records the pull as unanswered. A retry of the consent finishes it while the deal has not expired. A cancel or reject first checks the subaccount balance: if the reserve landed, it is returned to the recipient (minus one ledger fee) together with the payer's deposit, so it is never stranded, even after expiry, when the consent can no longer be finished.
+
+The payer's return and the recipient's are two transfers. The payer's is recorded on the deal (`pending_payout`, target `Cancelled` or `Rejected`) as soon as it lands, so if the recipient's fails (the ledger is unavailable, or raised its fee above `DC/2`), a retry of the same `cancel_deal` or `reject_deal` sends only the recipient's and never pays the payer twice. The other call is refused until it is done.
 
 ## At expiry
 
