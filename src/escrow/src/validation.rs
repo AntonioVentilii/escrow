@@ -817,7 +817,8 @@ pub fn validate_can_sign(deal: &Deal, caller: Principal, now_ns: u64) -> Result<
 
 /// Refuses an action that could change the outcome of a deal whose
 /// payout already made its first transfer. Such a deal can only finish
-/// that payout (`services::deals::finish_pending_payout`).
+/// that payout (`services::deals::finish_pending_payout`, or the same
+/// `cancel_deal` / `reject_deal` for a `Created` deal).
 pub fn validate_no_pending_payout(deal: &Deal) -> Result<(), EscrowError> {
     match &deal.pending_payout {
         None => Ok(()),

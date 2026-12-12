@@ -400,9 +400,11 @@ fn cancel_failed_create(deal_id: DealId, caller: Principal, now: u64, deposit: u
 ///
 /// Only the recorded deposit is ever sent, and never more than the
 /// subaccount holds. A deal cancelled any other way records nothing,
-/// so nothing moves: money left in its subaccount (such as a
-/// counterparty deposit whose consent was never recorded) cannot be
-/// attributed and stays there. The retry is idempotent: the refund
+/// so nothing moves: money left in its subaccount (such as money
+/// anyone sent to it directly) cannot be attributed and stays there. A
+/// counterparty deposit whose `consent_deal` reply was lost is not in
+/// that case: the cancel or reject that ended the deal returned it
+/// (see `count_unanswered_deposit`). The retry is idempotent: the refund
 /// goes through `send_deal_transfer`, so a retry after a lost reply
 /// resends the same recorded transaction, a successful refund clears
 /// the record, and an empty subaccount (a deposit that never landed,
@@ -574,7 +576,7 @@ pub async fn cancel(caller: Principal, deal_id: DealId, now: u64) -> Result<Deal
             .map(|d| DealView::from(&d))
             .ok_or(EscrowError::NotFound);
     }
-    execute_terminate(deal_id, &deal, caller, now, DealStatus::Cancelled).await
+    execute_terminate(deal_id, caller, now, DealStatus::Cancelled).await
 }
 
 pub async fn consent(
@@ -623,7 +625,7 @@ pub async fn reject(caller: Principal, deal_id: DealId, now: u64) -> Result<Deal
     let is_payer = validation::validate_can_reject(&deal, caller)?;
 
     let _lock = lock_deal(deal_id)?;
-    execute_terminate_with_reject(deal_id, &deal, caller, now, is_payer).await
+    execute_terminate_with_reject(deal_id, caller, now, is_payer).await
 }
 
 /// Records the caller's settlement signature on a `Funded` bound
@@ -909,6 +911,11 @@ async fn execute_counterparty_consent(
 /// is not repeated, and a tip's recorded payout is resent to its
 /// claimer ([`validation::pending_tip_claimer`]) rather than refunded,
 /// since it may have landed.
+///
+/// Only a `Funded` deal's payout is finished here. A `Created` deal
+/// with a payout recorded is a cancel or reject stopped halfway, which
+/// only the same `cancel_deal` / `reject_deal` finishes, so the other
+/// endpoints run their own checks on it.
 pub(crate) async fn finish_pending_payout(
     deal_id: DealId,
     caller: Principal,
@@ -923,6 +930,9 @@ pub(crate) async fn finish_pending_payout(
         return Some(execute_accept(deal_id, &deal, claimer).await);
     }
     let pending = deal.pending_payout.clone()?;
+    if deal.status != DealStatus::Funded {
+        return None;
+    }
     let _lock = match lock_deal(deal_id) {
         Ok(lock) => lock,
         Err(err) => return Some(Err(err)),
@@ -1201,67 +1211,74 @@ pub(crate) async fn execute_refund(
         .ok_or(EscrowError::NotFound)
 }
 
-/// Refunds any reserves deposited on a `Created` deal and flips
-/// the status to the supplied terminal (`Cancelled` or `Rejected`).
+/// Returns the deposits made on a `Created` deal and flips the status
+/// to the supplied terminal (`Cancelled` or `Rejected`). The caller
+/// holds the per-deal lock.
 ///
-/// State at entry:
-///   - The deal is `Created`.
-///   - The payer has NOT funded (status is `Created`, so `amount` is not in the subaccount).
-///   - The receiver MAY have deposited `DC/2` (iff `recipient_consent == Accepted` for a 3a flow,
-///     OR the receiver is the deal creator in a 3b flow).
+/// In the commit-at-first-action model, `Consent::Accepted` means the
+/// party has deposited its obligation, at `create_deal` as the creator
+/// or at `consent_deal` as the counterparty: the payer `amount + DC/2`,
+/// the recipient `DC/2`. Each gets it back minus one outgoing ledger
+/// fee. A counterparty deposit whose `consent_deal` reply was lost is
+/// counted first (see [`count_unanswered_deposit`]), so it comes back
+/// too.
 ///
-/// The receiver gets back their full deposited reserve minus one
-/// outgoing ledger fee (`DC/2 − LF`). The operator does NOT take
-/// `escrow_fee` on a pre-funding termination — `cancel_deal` /
-/// `reject_deal` are callable by either party, so charging `EF`
-/// to whatever's in the subaccount would unfairly penalise the
-/// non-rejecting side (e.g. payer cancels a `Created` deal where
-/// the receiver had already deposited their `DC/2` per RFC-002 §
-/// Q5). The operator's revenue model fires only on the post-funding
-/// terminal states reached without arbitration (`Settled`,
-/// `Refunded`, `Aborted`); an arbitrated outcome pays the panel from
-/// the reserves instead, and pre-funding terminations are a wash with
-/// the operator absorbing the single outgoing ledger fee.
+/// The operator does NOT take `escrow_fee` on a pre-funding
+/// termination: `cancel_deal` / `reject_deal` are callable by either
+/// party, so charging `EF` to whatever's in the subaccount would
+/// unfairly penalise the non-rejecting side. The operator's revenue
+/// model fires only on the post-funding terminal states reached
+/// without arbitration (`Settled`, `Refunded`, `Aborted`); an
+/// arbitrated outcome pays the panel from the reserves instead, and
+/// pre-funding terminations are a wash with the operator absorbing
+/// the outgoing ledger fees. The `creation_fee` is already in the
+/// treasury subaccount and stays there (forfeited by design).
+///
+/// The payer's return and the recipient's are two transfers, not
+/// atomic with each other. The payer's is recorded in `pending_payout`
+/// as soon as it lands, as in [`execute_accept`], so a retry of the
+/// same call after a failed recipient return skips it and sends only
+/// what is still owed. A retry through the other call (a reject after
+/// a cancel stopped halfway, or the reverse) is refused, so the deal
+/// ends in the status its first return was sent for.
 async fn execute_terminate(
     deal_id: DealId,
-    deal: &Deal,
     caller: Principal,
     now: u64,
     new_status: DealStatus,
 ) -> Result<DealView, EscrowError> {
+    // The caller validated a snapshot taken before it locked the deal.
+    // Nothing can change the deal in between today, but a refund sent
+    // to a deal that is no longer `Created` would never be followed by
+    // the status flip below, so the status is checked again under the
+    // lock before any money moves.
+    let current = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
+    match current.status {
+        DealStatus::Created => {}
+        ref status if *status == new_status => return Ok(DealView::from(&current)),
+        ref status => {
+            return Err(EscrowError::InvalidState {
+                expected: "Created".to_owned(),
+                actual: format!("{status:?}"),
+            })
+        }
+    }
+    let payer_refund_tx = recorded_first_transfer(deal_id, &new_status)?;
+    count_unanswered_deposit(deal_id, caller, now).await?;
+    let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
     let reserve = deal.fees.dispute_reserve_per_party;
+    let (payer_refund_to, recipient_refund_to) = termination_depositors(&deal);
 
-    // In the commit-at-first-action model, `Consent::Accepted`
-    // implies the party has already deposited their obligation:
-    //
-    // - Payer Accepted: deposited `amount + DC/2` (whether at create_deal as 3a creator, or at
-    //   consent_deal as 3b counterparty).
-    // - Recipient Accepted: deposited `DC/2` (whether at create_deal as 3b creator, or at
-    //   consent_deal as 3a counterparty).
-    //
-    // Cancel/reject before both have consented (status still
-    // `Created`) refunds whatever was actually deposited. The
-    // operator does NOT take `escrow_fee` on a pre-funding
-    // termination — same rationale as before. The `creation_fee`
-    // is already in the treasury subaccount and stays there
-    // (forfeited by design).
-    let token_ledger = deal.asset.as_icrc()?;
-    let needs_payer_refund =
-        matches!(deal.payer_consent, Consent::Accepted) && deal.payer.is_some();
-    let needs_recipient_refund = matches!(deal.recipient_consent, Consent::Accepted)
-        && deal.recipient.is_some()
-        && reserve > 0;
-    if needs_payer_refund || needs_recipient_refund {
-        let ledger_fee = ledger::fee(token_ledger).await?;
+    if payer_refund_to.is_some() || recipient_refund_to.is_some() {
+        let ledger_fee = ledger::fee(deal.asset.as_icrc()?).await?;
 
-        if needs_payer_refund {
-            let payer = deal.payer.expect("checked above");
+        if let (Some(payer), None) = (payer_refund_to, payer_refund_tx) {
             let refund = deal
                 .amount
                 .saturating_add(reserve)
                 .saturating_sub(ledger_fee);
             if refund > 0 {
-                send_deal_transfer(
+                let tx = send_deal_transfer(
                     deal_id,
                     TransferLeg::PayerDepositReturn,
                     None,
@@ -1272,18 +1289,17 @@ async fn execute_terminate(
                     refund,
                 )
                 .await?;
+                record_first_transfer(deal_id, new_status.clone(), tx, caller, time());
             }
         }
 
-        if needs_recipient_refund {
-            let recipient = deal.recipient.expect("checked above");
-            // `checked_sub` so a pathological `reserve < ledger_fee`
-            // configuration surfaces explicitly instead of silently
-            // confiscating the receiver's deposit. In production
-            // this branch is unreachable — `validate_min_amount`
-            // at create time guarantees `DC/2 > 0` and the live
-            // `ledger_fee` is bounded by the snapshotted
-            // `ledger_fee_at_create` in normal operation.
+        if let Some(recipient) = recipient_refund_to {
+            // `checked_sub` so a `reserve < ledger_fee` (the ledger
+            // raised its fee past the reserve after create) surfaces
+            // explicitly instead of silently confiscating the
+            // receiver's deposit. The payer's return above is
+            // recorded by then, so a retry once the fee allows it
+            // sends only this one.
             let refund = reserve.checked_sub(ledger_fee).ok_or_else(|| {
                 EscrowError::ValidationError(format!(
                     "reserve ({reserve}) too small to cover ledger_fee ({ledger_fee}); \
@@ -1309,6 +1325,7 @@ async fn execute_terminate(
     with_deal(deal_id, |d| {
         if d.status == DealStatus::Created {
             d.status = new_status;
+            d.pending_payout = None;
             d.updated_at_ns = Some(now);
             d.updated_by = Some(caller);
         }
@@ -1319,14 +1336,89 @@ async fn execute_terminate(
         .ok_or(EscrowError::NotFound)
 }
 
+/// The parties a cancel or reject of `deal` returns a deposit to, as
+/// `(payer, recipient)`: each is set when that party is bound and its
+/// consent is `Accepted`, which means it deposited. The recipient's
+/// deposit is the dispute reserve, so there is nothing to return to it
+/// when the reserve is zero.
+fn termination_depositors(deal: &Deal) -> (Option<Principal>, Option<Principal>) {
+    let payer = match (&deal.payer_consent, deal.payer) {
+        (Consent::Accepted, Some(payer)) => Some(payer),
+        _ => None,
+    };
+    let recipient = match (&deal.recipient_consent, deal.recipient) {
+        (Consent::Accepted, Some(recipient)) if deal.fees.dispute_reserve_per_party > 0 => {
+            Some(recipient)
+        }
+        _ => None,
+    };
+    (payer, recipient)
+}
+
+/// Settles a `consent_deal` deposit whose outcome the deal never
+/// stored (its reply was lost, so `pending_transfer` still holds it and
+/// the consent stayed `Pending`), before a cancel or reject returns the
+/// deposits.
+///
+/// The deal subaccount balance decides, as for any record another leg
+/// finds (`ledger::recorded_transfer_landed`). If the deposit landed,
+/// the depositor's consent becomes `Accepted`, so the termination
+/// returns it with the other party's; if it did not, nothing is owed.
+/// Either way the record is dropped in the same message, so a retry of
+/// the termination finds the outcome on the deal.
+async fn count_unanswered_deposit(
+    deal_id: DealId,
+    caller: Principal,
+    now: u64,
+) -> Result<(), EscrowError> {
+    let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
+    let Some(pending) = deal
+        .pending_transfer
+        .filter(|p| p.leg == TransferLeg::CounterpartyDeposit)
+    else {
+        return Ok(());
+    };
+    let Some(depositor) = pending.from.as_ref().map(|from| from.owner) else {
+        return Ok(());
+    };
+    let deal_account = Account {
+        owner: canister_self(),
+        subaccount: Some(deal.escrow_subaccount.clone()),
+    };
+    let balance = ledger::balance_of(deal.asset.as_icrc()?, deal_account).await?;
+    let landed = ledger::recorded_transfer_landed(&pending, balance);
+    with_deal(deal_id, |d| {
+        d.pending_transfer = None;
+        if landed {
+            record_landed_deposit(d, depositor, caller, now);
+        }
+    });
+    Ok(())
+}
+
+/// Marks `depositor`'s consent `Accepted` on a `Created` deal whose
+/// `consent_deal` deposit landed without the consent being stored. A
+/// principal that is not a party changes nothing.
+fn record_landed_deposit(deal: &mut Deal, depositor: Principal, actor: Principal, now: u64) {
+    let consent = if deal.payer == Some(depositor) {
+        &mut deal.payer_consent
+    } else if deal.recipient == Some(depositor) {
+        &mut deal.recipient_consent
+    } else {
+        return;
+    };
+    *consent = Consent::Accepted;
+    deal.updated_at_ns = Some(now);
+    deal.updated_by = Some(actor);
+}
+
 async fn execute_terminate_with_reject(
     deal_id: DealId,
-    deal: &Deal,
     caller: Principal,
     now: u64,
     is_payer: bool,
 ) -> Result<DealView, EscrowError> {
-    let view = execute_terminate(deal_id, deal, caller, now, DealStatus::Rejected).await?;
+    execute_terminate(deal_id, caller, now, DealStatus::Rejected).await?;
     with_deal(deal_id, |d| {
         if is_payer {
             d.payer_consent = Consent::Rejected;
@@ -1334,7 +1426,10 @@ async fn execute_terminate_with_reject(
             d.recipient_consent = Consent::Rejected;
         }
     });
-    Ok(view)
+    // Read again so the reply shows the rejection just stored.
+    load_deal(deal_id)
+        .map(|d| DealView::from(&d))
+        .ok_or(EscrowError::NotFound)
 }
 
 // ---------------------------------------------------------------------------
@@ -1514,6 +1609,118 @@ mod tests {
         let deal = store_tip(payer);
         let view = get(payer, deal.id).unwrap();
         assert_eq!(view.claim_code.as_deref(), Some("test-code-abc"));
+    }
+
+    // --- cancel / reject of a `Created` deal ---
+
+    use super::{
+        record_first_transfer, record_landed_deposit, recorded_first_transfer,
+        termination_depositors,
+    };
+    use crate::{
+        memory::{get_deal, with_deal},
+        types::deal::PendingPayout,
+    };
+
+    fn store_bound(payer_consent: Consent, recipient_consent: Consent, reserve: u128) -> Deal {
+        let deal = store_deal(
+            Some(test_principal(1)),
+            Some(test_principal(2)),
+            DealStatus::Created,
+            payer_consent,
+            recipient_consent,
+        );
+        with_deal(deal.id, |d| d.fees.dispute_reserve_per_party = reserve);
+        get_deal(deal.id).unwrap()
+    }
+
+    #[test]
+    fn termination_returns_a_deposit_to_each_party_that_consented() {
+        let both = store_bound(Consent::Accepted, Consent::Accepted, 500);
+        assert_eq!(
+            termination_depositors(&both),
+            (Some(test_principal(1)), Some(test_principal(2)))
+        );
+        let payer_only = store_bound(Consent::Accepted, Consent::Pending, 500);
+        assert_eq!(
+            termination_depositors(&payer_only),
+            (Some(test_principal(1)), None)
+        );
+        let recipient_only = store_bound(Consent::Pending, Consent::Accepted, 500);
+        assert_eq!(
+            termination_depositors(&recipient_only),
+            (None, Some(test_principal(2)))
+        );
+    }
+
+    #[test]
+    fn termination_returns_nothing_to_a_recipient_without_a_reserve() {
+        let deal = store_bound(Consent::Accepted, Consent::Accepted, 0);
+        assert_eq!(
+            termination_depositors(&deal),
+            (Some(test_principal(1)), None)
+        );
+    }
+
+    #[test]
+    fn termination_returns_nothing_to_an_unbound_party() {
+        let tip = store_tip(test_principal(1));
+        with_deal(tip.id, |d| d.recipient_consent = Consent::Accepted);
+        let tip = get_deal(tip.id).unwrap();
+        assert_eq!(
+            termination_depositors(&tip),
+            (Some(test_principal(1)), None)
+        );
+    }
+
+    #[test]
+    fn a_landed_consent_deposit_counts_as_the_depositor_s_consent() {
+        let mut deal = store_bound(Consent::Accepted, Consent::Pending, 500);
+        record_landed_deposit(&mut deal, test_principal(2), test_principal(1), 7);
+        assert_eq!(deal.recipient_consent, Consent::Accepted);
+        assert_eq!(deal.payer_consent, Consent::Accepted);
+        assert_eq!(deal.updated_at_ns, Some(7));
+        assert_eq!(deal.updated_by, Some(test_principal(1)));
+
+        let mut deal = store_bound(Consent::Pending, Consent::Accepted, 500);
+        record_landed_deposit(&mut deal, test_principal(1), test_principal(2), 7);
+        assert_eq!(deal.payer_consent, Consent::Accepted);
+    }
+
+    #[test]
+    fn a_landed_deposit_from_a_stranger_changes_nothing() {
+        let mut deal = store_bound(Consent::Accepted, Consent::Pending, 500);
+        record_landed_deposit(&mut deal, test_principal(9), test_principal(1), 7);
+        assert_eq!(deal.payer_consent, Consent::Accepted);
+        assert_eq!(deal.recipient_consent, Consent::Pending);
+        assert_eq!(deal.updated_at_ns, None);
+    }
+
+    #[test]
+    fn a_recorded_termination_return_is_found_by_the_same_call_only() {
+        let deal = store_bound(Consent::Accepted, Consent::Accepted, 500);
+        assert_eq!(
+            recorded_first_transfer(deal.id, &DealStatus::Cancelled),
+            Ok(None)
+        );
+
+        record_first_transfer(deal.id, DealStatus::Cancelled, 42, test_principal(1), 7);
+
+        assert_eq!(
+            get_deal(deal.id).unwrap().pending_payout,
+            Some(PendingPayout {
+                target_status: DealStatus::Cancelled,
+                first_tx: 42,
+            })
+        );
+        assert_eq!(
+            recorded_first_transfer(deal.id, &DealStatus::Cancelled),
+            Ok(Some(42))
+        );
+        assert!(matches!(
+            recorded_first_transfer(deal.id, &DealStatus::Rejected),
+            Err(EscrowError::InvalidState { .. })
+        ));
     }
 
     // --- fee snapshot + payout math ---

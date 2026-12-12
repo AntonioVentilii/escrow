@@ -20,16 +20,17 @@ use escrow::{
         errors::EscrowError,
         params::{
             AcceptDealArgs, CancelDealArgs, ConsentDealArgs, CreateDealArgs, ReclaimDealArgs,
+            RejectDealArgs,
         },
         results::{
             AcceptDealResult, CancelDealResult, ConsentDealResult, CreateDealResult, DealView,
-            GetDealResult, ReclaimDealResult,
+            GetDealResult, ReclaimDealResult, RejectDealResult,
         },
     },
     ledger::TransferKey,
     types::{
         asset::Asset,
-        deal::DealStatus,
+        deal::{Consent, DealStatus},
         ledger_types::{Account as EscrowAccount, PendingTransfer, TransferLeg},
     },
 };
@@ -667,4 +668,182 @@ fn the_expiry_sweep_pays_an_unanswered_tip_claim_to_its_claimer() {
         pending.amount
     );
     assert_eq!(ledger.balance_of_owner(payer()), payer_before);
+}
+
+fn cancel(escrow: &PicCanister, caller: Principal, deal_id: u64) -> CancelDealResult {
+    escrow
+        .update(caller, "cancel_deal", (CancelDealArgs { deal_id },))
+        .expect("cancel_deal call")
+}
+
+fn reject(escrow: &PicCanister, caller: Principal, deal_id: u64) -> RejectDealResult {
+    escrow
+        .update(caller, "reject_deal", (RejectDealArgs { deal_id },))
+        .expect("reject_deal call")
+}
+
+/// The recipient consents to `deal`, its reserve lands in the deal
+/// subaccount and the reply is lost: the deal stays `Created`, with the
+/// recipient's consent `Pending` and the deposit recorded.
+fn lose_consent_reply(pic: &PocketIc, escrow: &PicCanister, ledger: &IcrcLedger, deal: &DealView) {
+    let reserve = deal.fees.dispute_reserve_per_party;
+    ledger.approve(recipient(), escrow.canister_id(), reserve + ledger.fee);
+    let pending = leave_unanswered(
+        pic,
+        escrow,
+        ledger,
+        deal.id,
+        Duration::ZERO,
+        (
+            recipient(),
+            "consent_deal",
+            encode_one(ConsentDealArgs { deal_id: deal.id }).expect("encode"),
+        ),
+    );
+    assert_eq!(pending.leg, TransferLeg::CounterpartyDeposit);
+    land_as_escrow(escrow, ledger, deal, &pending);
+    let unrecorded = get_deal(escrow, deal.id);
+    assert_eq!(unrecorded.status, DealStatus::Created);
+    assert_eq!(unrecorded.recipient_consent, Consent::Pending);
+}
+
+#[test]
+fn a_cancel_returns_a_consent_deposit_whose_reply_was_lost() {
+    let (pic, escrow, ledger) = setup();
+    let deal = create_bound(&pic, &escrow, &ledger);
+    let reserve = deal.fees.dispute_reserve_per_party;
+    lose_consent_reply(&pic, &escrow, &ledger, &deal);
+    let payer_before = ledger.balance_of_owner(payer());
+    let recipient_before = ledger.balance_of_owner(recipient());
+
+    let result = cancel(&escrow, payer(), deal.id);
+
+    assert!(matches!(result, CancelDealResult::Ok(_)), "{result:?}");
+    let cancelled = get_deal(&escrow, deal.id);
+    assert_eq!(cancelled.status, DealStatus::Cancelled);
+    assert_eq!(cancelled.pending_transfer, None);
+    assert_eq!(cancelled.pending_payout, None);
+    assert_eq!(
+        ledger.balance_of_owner(payer()) - payer_before,
+        AMOUNT + reserve - ledger.fee
+    );
+    assert_eq!(
+        ledger.balance_of_owner(recipient()) - recipient_before,
+        reserve - ledger.fee
+    );
+    assert_eq!(ledger.balance_of(deal_account(&escrow, &deal)), 0);
+}
+
+#[test]
+fn a_reject_after_expiry_returns_a_consent_deposit_whose_reply_was_lost() {
+    let (pic, escrow, ledger) = setup();
+    let deal = create_bound(&pic, &escrow, &ledger);
+    let reserve = deal.fees.dispute_reserve_per_party;
+    lose_consent_reply(&pic, &escrow, &ledger, &deal);
+    let payer_before = ledger.balance_of_owner(payer());
+    let recipient_before = ledger.balance_of_owner(recipient());
+
+    // Past the deal's expiry the consent cannot be finished any more.
+    pass(&pic, hours(2));
+    let retried = consent(&escrow, deal.id);
+    assert!(
+        matches!(retried, ConsentDealResult::Err(EscrowError::Expired)),
+        "{retried:?}"
+    );
+
+    let result = reject(&escrow, recipient(), deal.id);
+
+    assert!(matches!(result, RejectDealResult::Ok(_)), "{result:?}");
+    let rejected = get_deal(&escrow, deal.id);
+    assert_eq!(rejected.status, DealStatus::Rejected);
+    assert_eq!(rejected.recipient_consent, Consent::Rejected);
+    assert_eq!(
+        ledger.balance_of_owner(payer()) - payer_before,
+        AMOUNT + reserve - ledger.fee
+    );
+    assert_eq!(
+        ledger.balance_of_owner(recipient()) - recipient_before,
+        reserve - ledger.fee
+    );
+    assert_eq!(ledger.balance_of(deal_account(&escrow, &deal)), 0);
+}
+
+#[test]
+fn a_cancel_retried_after_a_partial_refund_returns_the_payer_deposit_once() {
+    let (pic, escrow, ledger) = setup();
+    let deal = create_bound(&pic, &escrow, &ledger);
+    let reserve = deal.fees.dispute_reserve_per_party;
+    let old_fee = ledger.fee;
+    lose_consent_reply(&pic, &escrow, &ledger, &deal);
+    let payer_before = ledger.balance_of_owner(payer());
+    let recipient_before = ledger.balance_of_owner(recipient());
+
+    // The fee now exceeds the reserve: the payer's return lands, the
+    // recipient's cannot be sent.
+    let high_fee = reserve + 1;
+    ledger.change_transfer_fee(high_fee);
+    let result = cancel(&escrow, payer(), deal.id);
+
+    assert!(matches!(result, CancelDealResult::Err(_)), "{result:?}");
+    let half_done = get_deal(&escrow, deal.id);
+    assert_eq!(half_done.status, DealStatus::Created);
+    assert_eq!(
+        half_done
+            .pending_payout
+            .as_ref()
+            .map(|p| p.target_status.clone()),
+        Some(DealStatus::Cancelled)
+    );
+    let payer_refund = AMOUNT + reserve - high_fee;
+    assert_eq!(
+        ledger.balance_of_owner(payer()) - payer_before,
+        payer_refund
+    );
+    assert_eq!(ledger.balance_of_owner(recipient()), recipient_before);
+
+    // A reject cannot finish a cancel stopped halfway.
+    let other = reject(&escrow, recipient(), deal.id);
+    assert!(
+        matches!(
+            other,
+            RejectDealResult::Err(EscrowError::InvalidState { .. })
+        ),
+        "{other:?}"
+    );
+
+    // Once the fee allows it, the retry sends the recipient's return
+    // only.
+    ledger.change_transfer_fee(old_fee);
+    let result = cancel(&escrow, recipient(), deal.id);
+
+    assert!(matches!(result, CancelDealResult::Ok(_)), "{result:?}");
+    let cancelled = get_deal(&escrow, deal.id);
+    assert_eq!(cancelled.status, DealStatus::Cancelled);
+    assert_eq!(cancelled.pending_payout, None);
+    assert_eq!(cancelled.pending_transfer, None);
+    assert_eq!(
+        ledger.balance_of_owner(payer()) - payer_before,
+        payer_refund
+    );
+    assert_eq!(
+        ledger.balance_of_owner(recipient()) - recipient_before,
+        reserve - old_fee
+    );
+    assert_eq!(ledger.balance_of(deal_account(&escrow, &deal)), 0);
+
+    // Cancelling the cancelled deal again moves nothing.
+    let again = cancel(&escrow, payer(), deal.id);
+
+    assert!(matches!(again, CancelDealResult::Ok(_)), "{again:?}");
+    let still = get_deal(&escrow, deal.id);
+    assert_eq!(still.status, DealStatus::Cancelled);
+    assert_eq!(still.updated_at_ns, cancelled.updated_at_ns);
+    assert_eq!(
+        ledger.balance_of_owner(payer()) - payer_before,
+        payer_refund
+    );
+    assert_eq!(
+        ledger.balance_of_owner(recipient()) - recipient_before,
+        reserve - old_fee
+    );
 }
