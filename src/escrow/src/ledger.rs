@@ -69,10 +69,12 @@ impl TransferKey {
 /// What one transfer attempt tells about the transaction it sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Attempt {
-    /// The transaction is on the ledger at this block: it landed now,
-    /// or an earlier attempt landed it and the ledger answered
-    /// `Duplicate`.
+    /// This attempt put the transaction on the ledger, at this block.
     Landed(u128),
+    /// An earlier attempt of the same transaction is on the ledger at
+    /// this block: the ledger answered `Duplicate`. Unlike `Landed`, the
+    /// fee it paid is the one of that earlier attempt.
+    Duplicate(u128),
     /// This attempt moved nothing. `earlier_ruled_out` is set when the
     /// reply also proves that no earlier attempt of the same
     /// transaction landed: the ledger gives it only after looking for a
@@ -97,7 +99,7 @@ enum Attempt {
 impl Attempt {
     fn into_result(self) -> Result<u128, EscrowError> {
         match self {
-            Self::Landed(block_index) => Ok(block_index),
+            Self::Landed(block_index) | Self::Duplicate(block_index) => Ok(block_index),
             Self::NotLanded { error, .. } | Self::Unknown(error) => Err(error),
             Self::TooOld => Err(EscrowError::TransferFailed("TooOld".to_owned())),
         }
@@ -111,9 +113,9 @@ fn refused(error: impl Debug, earlier_ruled_out: bool) -> Attempt {
     }
 }
 
-fn landed(block_index: &Nat) -> Attempt {
+fn landed(block_index: &Nat, as_attempt: fn(u128) -> Attempt) -> Attempt {
     match nat_to_u128(block_index) {
-        Ok(block_index) => Attempt::Landed(block_index),
+        Ok(block_index) => as_attempt(block_index),
         Err(error) => Attempt::Unknown(error),
     }
 }
@@ -121,10 +123,8 @@ fn landed(block_index: &Nat) -> Attempt {
 /// Reads an `icrc1_transfer` reply.
 fn transfer_attempt(reply: Result<Nat, TransferError>) -> Attempt {
     match reply {
-        Ok(block_index)
-        | Err(TransferError::Duplicate {
-            duplicate_of: block_index,
-        }) => landed(&block_index),
+        Ok(block_index) => landed(&block_index, Attempt::Landed),
+        Err(TransferError::Duplicate { duplicate_of }) => landed(&duplicate_of, Attempt::Duplicate),
         Err(TransferError::TooOld) => Attempt::TooOld,
         Err(error @ TransferError::InsufficientFunds { .. }) => refused(error, true),
         Err(error) => refused(error, false),
@@ -134,10 +134,10 @@ fn transfer_attempt(reply: Result<Nat, TransferError>) -> Attempt {
 /// Reads an `icrc2_transfer_from` reply.
 fn transfer_from_attempt(reply: Result<Nat, TransferFromError>) -> Attempt {
     match reply {
-        Ok(block_index)
-        | Err(TransferFromError::Duplicate {
-            duplicate_of: block_index,
-        }) => landed(&block_index),
+        Ok(block_index) => landed(&block_index, Attempt::Landed),
+        Err(TransferFromError::Duplicate { duplicate_of }) => {
+            landed(&duplicate_of, Attempt::Duplicate)
+        }
         Err(TransferFromError::TooOld) => Attempt::TooOld,
         Err(
             error @ (TransferFromError::InsufficientFunds { .. }
@@ -293,6 +293,86 @@ pub async fn send_deal_transfer(
     to: Account,
     amount: u128,
 ) -> Result<u128, EscrowError> {
+    send_leg(deal_id, leg, from, to, amount, false, PayoutSize::Exact)
+        .await
+        .map(|(block_index, _)| block_index)
+}
+
+/// How [`send_deal_payout`] sizes a payout when it first sends it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PayoutSize {
+    /// The amount the caller computed.
+    Exact,
+    /// The amount the caller computed, but never more than the deal
+    /// subaccount holds less one ledger fee. For the payout that
+    /// empties the deal: it is computed from fees recorded earlier,
+    /// and a wrong record must not make it ask for more than is there,
+    /// which the ledger would refuse on every retry.
+    AtMostBalance,
+}
+
+/// A payout [`send_deal_payout`] landed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PaidTransfer {
+    pub block_index: u128,
+    /// The ledger fee the transfer paid: the one read just before the
+    /// attempt that landed it, taken from the record when a resend was
+    /// answered with `Duplicate`.
+    pub ledger_fee: u128,
+}
+
+/// Sends `leg` of deal `deal_id` out of the deal subaccount like
+/// [`send_deal_transfer`], for a flow that accounts for the ledger fee
+/// each of its transfers paid.
+///
+/// The ledger fee is read just before each attempt, not once by the
+/// caller: the fee may change while a flow awaits its earlier
+/// transfers. The fee read for the first attempt of the leg is recorded
+/// with it. When a retry resends that attempt and the ledger answers
+/// `Duplicate`, the fee returned is the recorded one, the fee the
+/// landed attempt paid; when the resend itself lands (the first
+/// attempt never reached the ledger), it is the fee read for the
+/// resend. A record written before the fee was kept falls back to the
+/// fee read now.
+///
+/// `size` applies when the leg is first sent; a resend sends the
+/// recorded amount, as always.
+pub async fn send_deal_payout(
+    deal_id: DealId,
+    leg: TransferLeg,
+    to: Account,
+    amount: u128,
+    size: PayoutSize,
+) -> Result<PaidTransfer, EscrowError> {
+    let (block_index, ledger_fee) = send_leg(deal_id, leg, None, to, amount, true, size).await?;
+    Ok(PaidTransfer {
+        block_index,
+        // Always `Some` here: `send_leg` reads the fee for every
+        // attempt of a fee-aware leg.
+        ledger_fee: ledger_fee.unwrap_or_default(),
+    })
+}
+
+/// The amount of a payout out of a subaccount holding `balance`:
+/// `amount`, but no more than `balance` less the `ledger_fee` the
+/// transfer itself costs, or `None` when that leaves nothing to send.
+#[must_use]
+pub fn payout_within_balance(amount: u128, balance: u128, ledger_fee: u128) -> Option<u128> {
+    Some(amount.min(balance.saturating_sub(ledger_fee))).filter(|amount| *amount > 0)
+}
+
+/// The body of [`send_deal_transfer`] and [`send_deal_payout`]. Returns
+/// the block index and, when `fee_aware`, the ledger fee the landed
+/// transaction paid (see [`send_deal_payout`]).
+async fn send_leg(
+    deal_id: DealId,
+    leg: TransferLeg,
+    from: Option<Account>,
+    to: Account,
+    amount: u128,
+    fee_aware: bool,
+    size: PayoutSize,
+) -> Result<(u128, Option<u128>), EscrowError> {
     let deal = get_deal(deal_id).ok_or(EscrowError::NotFound)?;
     let ledger = deal.asset.as_icrc()?;
     let deal_account = Account {
@@ -314,16 +394,34 @@ pub async fn send_deal_transfer(
     // At most twice: a resend the ledger refuses as `TooOld`, when the
     // balance shows it never landed, is followed by one fresh attempt.
     for _ in 0..2 {
+        let ledger_fee = if fee_aware {
+            Some(fee(ledger).await?)
+        } else {
+            None
+        };
         let (pending, fresh) = if let Some(pending) = resend.take() {
             (pending, false)
         } else {
+            let deal_balance_before = balance_of(ledger, deal_account.clone()).await?;
+            let amount = match (size, ledger_fee) {
+                (PayoutSize::AtMostBalance, Some(fee)) => {
+                    payout_within_balance(amount, deal_balance_before, fee).ok_or_else(|| {
+                        EscrowError::TransferFailed(format!(
+                            "the deal subaccount holds {deal_balance_before}, nothing above the \
+                             ledger fee {fee}"
+                        ))
+                    })?
+                }
+                _ => amount,
+            };
             let pending = PendingTransfer {
                 leg,
                 from: from.clone(),
                 to: to.clone(),
                 amount,
                 created_at_time: time(),
-                deal_balance_before: balance_of(ledger, deal_account.clone()).await?,
+                deal_balance_before,
+                ledger_fee,
             };
             set_pending_transfer(deal_id, Some(pending.clone()))?;
             (pending, true)
@@ -349,7 +447,11 @@ pub async fn send_deal_transfer(
         match attempt {
             Attempt::Landed(block_index) => {
                 set_pending_transfer(deal_id, None)?;
-                return Ok(block_index);
+                return Ok((block_index, ledger_fee));
+            }
+            Attempt::Duplicate(block_index) => {
+                set_pending_transfer(deal_id, None)?;
+                return Ok((block_index, pending.ledger_fee.or(ledger_fee)));
             }
             Attempt::NotLanded {
                 error,
@@ -550,8 +652,9 @@ mod tests {
     use candid::{Nat, Principal};
 
     use super::{
-        amount_after_fee, nat_to_u128, parse_token_metadata, recorded_transfer_landed,
-        transfer_attempt, transfer_from_attempt, Attempt, TokenMetadata, TransferKey,
+        amount_after_fee, nat_to_u128, parse_token_metadata, payout_within_balance,
+        recorded_transfer_landed, transfer_attempt, transfer_from_attempt, Attempt, TokenMetadata,
+        TransferKey,
     };
     use crate::{
         api::deals::errors::EscrowError,
@@ -594,13 +697,13 @@ mod tests {
             transfer_attempt(Err(TransferError::Duplicate {
                 duplicate_of: Nat::from(3_u32)
             })),
-            Attempt::Landed(3)
+            Attempt::Duplicate(3)
         );
         assert_eq!(
             transfer_from_attempt(Err(TransferFromError::Duplicate {
                 duplicate_of: Nat::from(3_u32)
             })),
-            Attempt::Landed(3)
+            Attempt::Duplicate(3)
         );
     }
 
@@ -664,6 +767,7 @@ mod tests {
             amount: 300,
             created_at_time: 7,
             deal_balance_before: 1_000,
+            ledger_fee: None,
         }
     }
 
@@ -778,6 +882,28 @@ mod tests {
     fn amount_after_fee_with_no_fee_sends_any_balance() {
         assert_eq!(amount_after_fee(0, 0), None);
         assert_eq!(amount_after_fee(1, 0), Some(1));
+    }
+
+    #[test]
+    fn a_payout_within_the_balance_is_sent_as_computed() {
+        assert_eq!(payout_within_balance(900, 1_000, 100), Some(900));
+        assert_eq!(payout_within_balance(500, 1_000, 100), Some(500));
+    }
+
+    #[test]
+    fn a_payout_above_the_balance_is_cut_to_the_balance_less_its_fee() {
+        // A recorded panel fee lower than the one paid makes the
+        // computed payout too large: it is cut to what the transfer can
+        // move, so the ledger does not refuse it on every retry.
+        assert_eq!(payout_within_balance(905, 1_000, 100), Some(900));
+        assert_eq!(payout_within_balance(u128::MAX, 1_000, 0), Some(1_000));
+    }
+
+    #[test]
+    fn a_payout_the_fee_would_eat_is_not_sent() {
+        assert_eq!(payout_within_balance(900, 100, 100), None);
+        assert_eq!(payout_within_balance(900, 50, 100), None);
+        assert_eq!(payout_within_balance(0, 1_000, 100), None);
     }
 
     #[test]
