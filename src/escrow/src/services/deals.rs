@@ -15,8 +15,8 @@ use crate::{
     },
     ledger::{self, send_deal_transfer, TransferKey},
     memory::{
-        get_deal as load_deal, get_dispute, insert_new_deal, lock_deal, remove_deal, with_deal,
-        with_deals, CONFIG,
+        deal_ids_of, get_deal as load_deal, get_dispute, insert_new_deal, lock_deal, remove_deal,
+        with_deal, CONFIG,
     },
     subaccounts::{derive_deal_subaccount, treasury_subaccount},
     types::{
@@ -756,17 +756,13 @@ fn is_on_dispute_panel(deal: &Deal, caller: Principal) -> bool {
 
 #[must_use]
 pub fn list_for_caller(caller: Principal, offset: usize, limit: usize) -> Vec<DealView> {
-    with_deals(|deals| {
-        let mut matched: Vec<DealView> = deals
-            .values()
-            .filter(|d| {
-                d.created_by == caller || d.payer == Some(caller) || d.recipient == Some(caller)
-            })
-            .map(|d| DealView::from(&d))
-            .collect();
-        matched.sort_by_key(|d| Reverse(d.created_at_ns));
-        matched.into_iter().skip(offset).take(limit).collect()
-    })
+    let mut matched: Vec<DealView> = deal_ids_of(caller)
+        .into_iter()
+        .filter_map(load_deal)
+        .map(|d| DealView::from(&d))
+        .collect();
+    matched.sort_by_key(|d| Reverse(d.created_at_ns));
+    matched.into_iter().skip(offset).take(limit).collect()
 }
 
 /// Reduced view for claim/share-link pages: the deal's creator and

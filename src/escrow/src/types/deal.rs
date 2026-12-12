@@ -258,6 +258,84 @@ pub struct Deal {
     pub expiry_policy: ExpiryPolicy,
 }
 
+impl DealStatus {
+    /// Whether the deal is not concluded yet. `Disputed` is open: the
+    /// funds are still in escrow until the dispute resolves.
+    #[must_use]
+    pub const fn is_open(&self) -> bool {
+        match self {
+            Self::Created | Self::Funded | Self::Disputed => true,
+            Self::Settled
+            | Self::Refunded
+            | Self::Cancelled
+            | Self::Rejected
+            | Self::ArbitratedSettled
+            | Self::ArbitratedRefunded
+            | Self::Aborted => false,
+        }
+    }
+}
+
+impl Deal {
+    /// How the deal counts for the reliability of `principal`:
+    /// `Some(true)` in its favour, `Some(false)` against it, `None` not
+    /// at all. `withdrawn` says whether the deal's dispute was withdrawn
+    /// by both parties.
+    ///
+    /// - Deals where `principal` is neither payer nor recipient, and deals not concluded yet
+    ///   (`Created`, `Funded`, `Disputed`), do not count.
+    /// - `Settled`, `Refunded` and `Aborted` end with both parties' agreement or without any
+    ///   objection: in favour of both.
+    /// - An arbitrated outcome decided by the panel is in favour of the party that prevailed and
+    ///   against the one that lost: `ArbitratedSettled` means the recipient prevailed,
+    ///   `ArbitratedRefunded` the payer.
+    /// - A withdrawn dispute also ends in `ArbitratedSettled` or `ArbitratedRefunded`, but both
+    ///   parties agreed on that outcome, as they do for `Settled` or `Aborted`: in favour of both.
+    /// - `Rejected` by the counterparty counts against the creator only: the party that declined an
+    ///   invitation did nothing wrong. A creator rejecting its own deal and `Cancelled` do not
+    ///   count.
+    #[must_use]
+    pub fn reliability_vote(&self, principal: Principal, withdrawn: bool) -> Option<bool> {
+        let is_payer = self.payer == Some(principal);
+        if !is_payer && self.recipient != Some(principal) {
+            return None;
+        }
+        match self.status {
+            DealStatus::Settled | DealStatus::Refunded | DealStatus::Aborted => Some(true),
+            DealStatus::ArbitratedSettled => Some(withdrawn || !is_payer),
+            DealStatus::ArbitratedRefunded => Some(withdrawn || is_payer),
+            DealStatus::Rejected => (self.created_by == principal
+                && self.updated_by.is_some_and(|by| by != principal))
+            .then_some(false),
+            DealStatus::Created
+            | DealStatus::Funded
+            | DealStatus::Disputed
+            | DealStatus::Cancelled => None,
+        }
+    }
+
+    /// Whether how the deal counts for reliability depends on its
+    /// dispute having been withdrawn.
+    #[must_use]
+    pub const fn reliability_depends_on_withdrawal(&self) -> bool {
+        matches!(
+            self.status,
+            DealStatus::ArbitratedSettled | DealStatus::ArbitratedRefunded
+        )
+    }
+}
+
+/// A principal's concluded deals, kept up to date by `memory` at every
+/// write of a deal or of its dispute (see [`Deal::reliability_vote`]).
+#[derive(CandidType, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReliabilityCounts {
+    /// Concluded deals that count in the principal's favour.
+    pub positive: u32,
+    /// Concluded deals that count for the principal, in its favour or
+    /// against it.
+    pub concluded: u32,
+}
+
 /// The first half of a two-transfer payout, recorded before the
 /// second transfer so a retry can finish it without paying twice.
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]

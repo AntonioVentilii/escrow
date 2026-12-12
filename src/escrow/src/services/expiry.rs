@@ -4,7 +4,7 @@ use ic_cdk::api::{canister_self, time};
 use super::{deals, disputes};
 use crate::{
     api::deals::errors::EscrowError,
-    memory::{get_deal, lock_deal, next_deal_batch, with_deal},
+    memory::{get_deal, lock_deal, next_expired_batch, with_deal},
     types::deal::{Deal, DealId, DealStatus, Signature},
     validation::{apply_expiry_policy, tally_signatures, SignatureTally},
 };
@@ -40,9 +40,7 @@ pub const MAX_EXPIRED_BATCH: u32 = 50;
 pub async fn process_expired(limit: u32) -> Result<Vec<DealId>, EscrowError> {
     let now = time();
 
-    let expired_ids = next_deal_batch(limit.min(MAX_EXPIRED_BATCH), |d| {
-        d.status == DealStatus::Funded && d.expires_at_ns <= now
-    });
+    let expired_ids = next_expired_batch(limit.min(MAX_EXPIRED_BATCH), now);
 
     let mut processed = Vec::new();
 
