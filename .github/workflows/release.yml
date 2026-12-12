@@ -33,11 +33,18 @@ jobs:
 
       # The release wasm is installed as is, so it carries the
       # `candid:service` metadata `dfx deploy` would add (see build.sh).
-      # cargo-binstall needs the token: see the prepare action.
+      # cargo-binstall needs the token: see the prepare action. It goes
+      # in its own step because its setup adds it to the PATH of the
+      # following steps only.
+      - name: Install binstall
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: scripts/setup cargo-binstall
+
       - name: Install ic-wasm
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: scripts/setup cargo-binstall ic-wasm
+        run: scripts/setup ic-wasm
 
       - name: Build
         run: npm run build -- --candid-metadata
