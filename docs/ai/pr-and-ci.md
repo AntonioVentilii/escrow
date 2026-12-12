@@ -152,7 +152,7 @@ passes trivially.
 Two rules keep the jobs from hanging on setup:
 
 - Every job sets `timeout-minutes`, so a stuck step fails instead of running until GitHub cancels it.
-- Jobs that only build and test (including the release wasm build) call `./.github/actions/prepare` with `lint-tools: 'false'`: they skip shfmt, cargo-binstall, cargo-sort, zizmor and yq. Steps that run `cargo-binstall` get `GITHUB_TOKEN`, because without it the tool hits GitHub's anonymous API limit and retries with no upper bound.
+- Jobs that only build and test (including the release wasm build) call `./.github/actions/prepare` with `lint-tools: 'false'`: they skip shfmt, cargo-binstall, cargo-sort, zizmor and yq. The release wasm build installs only cargo-binstall and ic-wasm, through `scripts/setup`. Steps that run `cargo-binstall` get `GITHUB_TOKEN`, because without it the tool hits GitHub's anonymous API limit and retries with no upper bound.
 
 ### Releases
 
@@ -166,7 +166,11 @@ Releases follow release-please, as in the maintainer's other canister repos:
    merge it.
 3. release-please then tags `vX.Y.Z` and publishes the GitHub Release.
    That fires `release.yml`, which builds `escrow.wasm.gz` and attaches it
-   with `escrow.did` to the release.
+   with `escrow.did` to the release. It builds with
+   `npm run build -- --candid-metadata`, which embeds the public
+   `candid:service` metadata that `dfx deploy` adds by itself: the asset
+   can be installed as is (`dfx canister install --wasm`) and still shows
+   its interface to dfx, the dashboard and Candid UI.
 
 Pre-1.0, `feat` bumps the patch and a breaking change bumps the minor.
 release-please runs with a GitHub App token (`vars.RELEASE_BOT_APP_ID`,
