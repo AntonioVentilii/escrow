@@ -582,6 +582,10 @@ extend them rather than duplicating setup boilerplate.
   or `ledger.rs` instead.
 - Inline `Call::unbounded_wait` in a service — go through `ledger.rs`.
 - Hand-editing `escrow.did` — regenerate via `npm run did`.
+- Issue or PR numbers in the doc comments of Candid types and
+  endpoints: `npm run did` copies them into `escrow.did`, which
+  PandaMe imports as generated code. Say what the field means; the
+  history belongs in the commit.
 - Removing or renaming a Candid variant / field / method without a
   user prompt asking for the breaking change.
 - Adding a new `EscrowError` variant without a corresponding
