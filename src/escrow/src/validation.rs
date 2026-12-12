@@ -1181,6 +1181,7 @@ mod tests {
             amount: 900,
             created_at_time: 150,
             deal_balance_before: 1000,
+            ledger_fee: None,
         });
         deal
     }

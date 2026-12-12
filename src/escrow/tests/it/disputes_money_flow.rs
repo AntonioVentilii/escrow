@@ -10,7 +10,7 @@
 use core::time::Duration;
 use std::sync::Arc;
 
-use candid::{decode_one, encode_one, Principal};
+use candid::{decode_one, encode_one, Nat, Principal};
 use escrow::{
     api::{
         admin::{
@@ -19,7 +19,7 @@ use escrow::{
         },
         deals::{
             errors::EscrowError,
-            params::{ConsentDealArgs, CreateDealArgs, FundDealArgs},
+            params::{ConsentDealArgs, CreateDealArgs, FundDealArgs, ListMyDealsArgs},
             results::{
                 ConsentDealResult, CreateDealResult, DealView, GetDealResult,
                 ProcessExpiredDealsResult, SignDealResult,
@@ -41,6 +41,7 @@ use escrow::{
         asset::Asset,
         deal::{DealStatus, ExpiryPolicy},
         dispute::{DisputeId, DisputePhase, Vote},
+        ledger_types::{Account, PendingTransfer, TransferLeg},
         state::Config,
     },
     validation::MAX_EVIDENCE_PER_SUBMITTER,
@@ -50,6 +51,7 @@ use pocket_ic::{PocketIc, PocketIcBuilder};
 use crate::utils::{
     icrc_ledger::{IcrcLedger, IcrcLedgerBuilder},
     pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
+    unanswered::{self, land_as_escrow},
 };
 
 const AMOUNT: u128 = 1_000_000_000;
@@ -92,9 +94,20 @@ struct Env {
     ledger: IcrcLedger,
 }
 
+/// Where [`Env`] installs the ledger.
+enum LedgerSubnet {
+    /// The escrow's subnet.
+    Same,
+    /// A second application subnet.
+    Another,
+    /// The NNS subnet, which runs before the escrow's in each round
+    /// (see [`unanswered`]).
+    Nns,
+}
+
 impl Env {
     fn new() -> Self {
-        Self::deploy(Arc::new(PocketIc::new()), false)
+        Self::deploy(Arc::new(PocketIc::new()), &LedgerSubnet::Same)
     }
 
     /// Like [`Self::new`], with the ledger on a second application
@@ -105,25 +118,42 @@ impl Env {
             .with_application_subnet()
             .with_application_subnet()
             .build();
-        Self::deploy(Arc::new(pic), true)
+        Self::deploy(Arc::new(pic), &LedgerSubnet::Another)
     }
 
-    fn deploy(pic: Arc<PocketIc>, ledger_on_another_subnet: bool) -> Self {
+    /// Like [`Self::new`], with the ledger on the NNS subnet, so a test
+    /// can leave a transfer of the escrow unanswered and land it itself
+    /// ([`unanswered`]).
+    fn with_ledger_on_the_nns_subnet() -> Self {
+        let pic = PocketIcBuilder::new()
+            .with_nns_subnet()
+            .with_application_subnet()
+            .build();
+        Self::deploy(Arc::new(pic), &LedgerSubnet::Nns)
+    }
+
+    fn deploy(pic: Arc<PocketIc>, ledger_subnet: &LedgerSubnet) -> Self {
         let escrow = PicCanisterBuilder::new("escrow")
             .with_controllers(vec![admin()])
             .deploy_to(&pic);
         let mut ledger = IcrcLedgerBuilder::new()
             .with_initial_balance(payer(), 1_000_000_000_000)
             .with_initial_balance(recipient(), 1_000_000_000_000);
-        if ledger_on_another_subnet {
-            let escrow_subnet = pic.get_subnet(escrow.canister_id()).expect("escrow subnet");
-            let ledger_subnet = pic
-                .topology()
-                .get_app_subnets()
-                .into_iter()
-                .find(|subnet| *subnet != escrow_subnet)
-                .expect("a second application subnet");
-            ledger = ledger.on_subnet(ledger_subnet);
+        match ledger_subnet {
+            LedgerSubnet::Same => {}
+            LedgerSubnet::Another => {
+                let escrow_subnet = pic.get_subnet(escrow.canister_id()).expect("escrow subnet");
+                let subnet = pic
+                    .topology()
+                    .get_app_subnets()
+                    .into_iter()
+                    .find(|subnet| *subnet != escrow_subnet)
+                    .expect("a second application subnet");
+                ledger = ledger.on_subnet(subnet);
+            }
+            LedgerSubnet::Nns => {
+                ledger = ledger.on_subnet(pic.topology().get_nns().expect("nns subnet"));
+            }
         }
         let ledger = ledger.deploy_to(&pic);
         ledger.allow_in(&escrow, admin());
@@ -301,6 +331,32 @@ impl Env {
             .expect("list_my_disputes call")
     }
 
+    fn my_deals(&self, caller: Principal) -> Vec<DealView> {
+        self.escrow
+            .query(
+                caller,
+                "list_my_deals",
+                (ListMyDealsArgs {
+                    offset: None,
+                    limit: None,
+                },),
+            )
+            .expect("list_my_deals call")
+    }
+
+    fn tokens_owned_by(&self, owner: Principal) -> Vec<Nat> {
+        self.escrow
+            .query(
+                owner,
+                "icrc7_balance_of",
+                (vec![Account {
+                    owner,
+                    subaccount: None,
+                }],),
+            )
+            .expect("icrc7_balance_of call")
+    }
+
     fn propose_withdraw(&self, caller: Principal, dispute_id: DisputeId, vote: Vote) {
         let result: WithdrawDisputeResult = self
             .escrow
@@ -414,6 +470,33 @@ impl Env {
             .start_canister(self.ledger.principal(), Some(self.ledger.controller))
             .expect("start ledger");
     }
+
+    /// [`unanswered::leave_unanswered`] for the next transfer of
+    /// `deal_id`. Needs [`Self::with_ledger_on_the_nns_subnet`].
+    fn leave_unanswered(
+        &self,
+        deal_id: u64,
+        wait: Duration,
+        call: (Principal, &str, Vec<u8>),
+    ) -> PendingTransfer {
+        unanswered::leave_unanswered(
+            &self.pic,
+            &self.escrow,
+            &self.ledger,
+            || self.deal(deal_id).pending_transfer,
+            wait,
+            call,
+        )
+    }
+}
+
+/// The fee recorded on the seat of the arbitrator `pending` paid.
+fn recorded_seat_fee(view: &DisputeView, pending: &PendingTransfer) -> Option<u128> {
+    view.panel
+        .iter()
+        .find(|m| m.principal == pending.to.owner)
+        .expect("the payout went to a panel member")
+        .payout_ledger_fee
 }
 
 /// How many panel members a dispute records as paid.
@@ -860,6 +943,179 @@ fn withdraw_retried_after_a_partial_panel_payout_leaves_nothing_when_the_ledger_
 }
 
 #[test]
+fn finalize_closes_after_a_panel_payout_landed_unanswered_and_the_ledger_fee_dropped() {
+    let env = Env::with_ledger_on_the_nns_subnet();
+    let old_fee = env.ledger.fee;
+    let deal = env.funded_deal();
+    let reserve = deal.fees.dispute_reserve_per_party;
+    let dispute_id = env.open_dispute(deal.id);
+    let recipient_before = env.balance(recipient());
+    let payer_before = env.balance(payer());
+
+    env.advance(PAST_EVIDENCE);
+    for arbitrator in arbitrators() {
+        env.vote(arbitrator, dispute_id, Vote::ConcludedCorrectly);
+    }
+    // The first panel transfer lands, but its reply never reaches the
+    // escrow: the seat stays unpaid and the transfer stays recorded.
+    let finalize_call = (
+        payer(),
+        "finalize_dispute",
+        encode_one(FinalizeDisputeArgs { dispute_id }).expect("encode"),
+    );
+    let pending = env.leave_unanswered(deal.id, PAST_VOTING, finalize_call);
+    assert_eq!(pending.leg, TransferLeg::ArbitratorFee);
+    assert_eq!(paid_seats(&env.dispute(dispute_id)), 0);
+    land_as_escrow(&env.escrow, &env.ledger, &deal, &pending);
+
+    // The fee drops before the retry, which resends the landed transfer
+    // and gets `Duplicate`: that transfer paid the old fee.
+    let new_fee = old_fee / 2;
+    env.ledger.change_transfer_fee(new_fee);
+    let resolved = env.finalize(dispute_id);
+
+    let pool = 2 * reserve;
+    let fee_per_arbitrator = pool / 3;
+    let unused = pool - 3 * fee_per_arbitrator;
+    let other_share = unused / 2;
+    let prevailing_share = unused - other_share;
+
+    assert_eq!(resolved.phase, DisputePhase::Resolved);
+    assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedSettled);
+    assert_eq!(env.deal(deal.id).pending_transfer, None);
+    assert_eq!(recorded_seat_fee(&resolved, &pending), Some(old_fee));
+    for arbitrator in arbitrators() {
+        assert_eq!(env.balance(arbitrator), fee_per_arbitrator);
+    }
+    assert_eq!(
+        env.balance(recipient()) - recipient_before,
+        AMOUNT + prevailing_share - old_fee - 2 * new_fee - new_fee,
+        "the winner bears the fees the panel transfers actually cost"
+    );
+    // The loser's share of the rounding dust does not cover a ledger fee.
+    assert_eq!(env.balance(payer()), payer_before);
+    assert_eq!(env.subaccount_balance(&deal), other_share);
+
+    let recipient_after = env.balance(recipient());
+    env.finalize(dispute_id);
+    assert_eq!(env.balance(recipient()), recipient_after);
+    assert_eq!(env.balance(payer()), payer_before);
+    for arbitrator in arbitrators() {
+        assert_eq!(env.balance(arbitrator), fee_per_arbitrator);
+    }
+    assert_eq!(env.subaccount_balance(&deal), other_share);
+}
+
+#[test]
+fn finalize_records_the_new_fee_for_a_panel_payout_that_never_reached_the_ledger() {
+    let env = Env::with_ledger_on_the_nns_subnet();
+    let old_fee = env.ledger.fee;
+    let deal = env.funded_deal();
+    let reserve = deal.fees.dispute_reserve_per_party;
+    let dispute_id = env.open_dispute(deal.id);
+    let recipient_before = env.balance(recipient());
+    let payer_before = env.balance(payer());
+
+    env.advance(PAST_EVIDENCE);
+    for arbitrator in arbitrators() {
+        env.vote(arbitrator, dispute_id, Vote::ConcludedCorrectly);
+    }
+    // The first panel transfer meets a stopped ledger and gets no
+    // answer, but unlike a lost reply it never lands.
+    let finalize_call = (
+        payer(),
+        "finalize_dispute",
+        encode_one(FinalizeDisputeArgs { dispute_id }).expect("encode"),
+    );
+    let pending = env.leave_unanswered(deal.id, PAST_VOTING, finalize_call);
+    assert_eq!(pending.leg, TransferLeg::ArbitratorFee);
+    assert_eq!(pending.ledger_fee, Some(old_fee));
+
+    // The fee drops before the retry, whose resend lands as a new
+    // transaction: it pays the new fee, not the one recorded with the
+    // first attempt.
+    let new_fee = old_fee / 2;
+    env.ledger.change_transfer_fee(new_fee);
+    let resolved = env.finalize(dispute_id);
+
+    let pool = 2 * reserve;
+    let fee_per_arbitrator = pool / 3;
+    let unused = pool - 3 * fee_per_arbitrator;
+    let other_share = unused / 2;
+    let prevailing_share = unused - other_share;
+
+    assert_eq!(resolved.phase, DisputePhase::Resolved);
+    assert_eq!(env.deal(deal.id).pending_transfer, None);
+    assert_eq!(recorded_seat_fee(&resolved, &pending), Some(new_fee));
+    for arbitrator in arbitrators() {
+        assert_eq!(env.balance(arbitrator), fee_per_arbitrator);
+    }
+    assert_eq!(
+        env.balance(recipient()) - recipient_before,
+        AMOUNT + prevailing_share - 3 * new_fee - new_fee,
+        "the winner bears the fees the panel transfers actually cost"
+    );
+    assert_eq!(env.balance(payer()), payer_before);
+    assert_eq!(env.subaccount_balance(&deal), other_share);
+}
+
+#[test]
+fn withdraw_leaves_nothing_after_a_panel_payout_landed_unanswered_and_the_ledger_fee_rose() {
+    let env = Env::with_ledger_on_the_nns_subnet();
+    let old_fee = env.ledger.fee;
+    let deal = env.funded_deal();
+    let reserve = deal.fees.dispute_reserve_per_party;
+    let dispute_id = env.open_dispute(deal.id);
+    let recipient_before = env.balance(recipient());
+    let payer_before = env.balance(payer());
+
+    // The parties agree; the first panel transfer lands, but its reply
+    // never reaches the escrow.
+    env.propose_withdraw(payer(), dispute_id, Vote::ConcludedCorrectly);
+    let agree_call = (
+        recipient(),
+        "withdraw_dispute",
+        encode_one(WithdrawDisputeArgs {
+            dispute_id,
+            proposal: Some(Vote::ConcludedCorrectly),
+        })
+        .expect("encode"),
+    );
+    let pending = env.leave_unanswered(deal.id, Duration::ZERO, agree_call);
+    assert_eq!(pending.leg, TransferLeg::ArbitratorFee);
+    assert_eq!(paid_seats(&env.dispute(dispute_id)), 0);
+    land_as_escrow(&env.escrow, &env.ledger, &deal, &pending);
+
+    // The fee rises before the retry. Recording the new fee for the
+    // landed transfer would deduct too much from the winner and leave
+    // the difference in the subaccount.
+    let new_fee = old_fee * 2;
+    env.ledger.change_transfer_fee(new_fee);
+    env.propose_withdraw(recipient(), dispute_id, Vote::ConcludedCorrectly);
+
+    let pool = 2 * reserve * u128::from(deal.fees.withdraw_fee_pct) / 100;
+    let fee_per_arbitrator = pool / 3;
+    let unused = 2 * reserve - 3 * fee_per_arbitrator;
+    let other_share = unused / 2;
+    let prevailing_share = unused - other_share;
+
+    let resolved = env.dispute(dispute_id);
+    assert_eq!(resolved.phase, DisputePhase::Resolved);
+    assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedSettled);
+    assert_eq!(recorded_seat_fee(&resolved, &pending), Some(old_fee));
+    for arbitrator in arbitrators() {
+        assert_eq!(env.balance(arbitrator), fee_per_arbitrator);
+    }
+    assert_eq!(
+        env.balance(recipient()) - recipient_before,
+        AMOUNT + prevailing_share - old_fee - 2 * new_fee - new_fee,
+        "the winner bears the fees the panel transfers actually cost"
+    );
+    assert_eq!(env.balance(payer()) - payer_before, other_share - new_fee);
+    assert_eq!(env.subaccount_balance(&deal), 0);
+}
+
+#[test]
 fn finalize_with_a_free_panel_charges_no_panel_ledger_fees() {
     let env = Env::new();
     let lf = env.ledger.fee;
@@ -964,9 +1220,19 @@ fn deals_disputes_and_arbitrators_survive_an_upgrade_and_the_sweep_still_runs() 
             format!("{:?}", env.deal(expiring.id)),
             format!("{:?}", env.dispute(dispute_id)),
             format!("{:?}", arbitrators().map(|a| env.arbitrator(a))),
+            // Read from the indexes, which live in stable memory too.
+            format!("{:?}", env.my_deals(recipient())),
+            format!("{:?}", env.my_disputes(arbitrators()[0])),
+            format!("{:?}", env.tokens_owned_by(payer())),
         )
     };
     let before = snapshot();
+    let ids = |deals: Vec<DealView>| deals.into_iter().map(|d| d.id).collect::<Vec<_>>();
+    let mut listed = ids(env.my_deals(recipient()));
+    listed.sort_unstable();
+    assert_eq!(listed, vec![disputed.id, expiring.id]);
+    assert_eq!(env.my_disputes(arbitrators()[0]).len(), 1);
+    assert_eq!(env.tokens_owned_by(payer()), vec![Nat::from(2_u64)]);
 
     // Twice: a canister that was itself upgraded upgrades just as well.
     env.upgrade();

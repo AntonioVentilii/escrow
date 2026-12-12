@@ -31,7 +31,7 @@ use escrow::{
     types::{
         asset::Asset,
         deal::{Consent, DealStatus},
-        ledger_types::{Account as EscrowAccount, PendingTransfer, TransferLeg},
+        ledger_types::{PendingTransfer, TransferLeg},
     },
 };
 use pocket_ic::{PocketIc, PocketIcBuilder};
@@ -39,6 +39,7 @@ use pocket_ic::{PocketIc, PocketIcBuilder};
 use crate::utils::{
     icrc_ledger::{Account, IcrcLedger, IcrcLedgerBuilder},
     pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
+    unanswered::{self, land_as_escrow},
 };
 
 const AMOUNT: u128 = 1_000_000_000;
@@ -210,90 +211,35 @@ fn deal_account(escrow: &PicCanister, deal: &DealView) -> Account {
     }
 }
 
-fn account(account: &EscrowAccount) -> Account {
-    Account {
-        owner: account.owner,
-        subaccount: account.subaccount.clone(),
-    }
-}
-
 fn pending_transfer(escrow: &PicCanister, deal_id: u64) -> PendingTransfer {
     get_deal(escrow, deal_id)
         .pending_transfer
         .expect("the unanswered transfer is recorded")
 }
 
-/// Lets `wait` pass, submits `method` and stops the ledger as soon
-/// as the escrow has recorded a transfer, so that transfer reaches a
-/// stopped ledger and gets no answer the escrow can rely on. Then
-/// starts the ledger again and returns the record (see [`setup`]).
-/// When `wait` lets the deal expire, the housekeeping timer may send
-/// the same leg first; it meets the same stopped ledger.
+/// [`unanswered::leave_unanswered`] for the transfer of `deal_id` (see
+/// [`setup`]).
 fn leave_unanswered(
     pic: &PocketIc,
     escrow: &PicCanister,
     ledger: &IcrcLedger,
     deal_id: u64,
     wait: Duration,
-    (sender, method, arg): (Principal, &str, Vec<u8>),
+    call: (Principal, &str, Vec<u8>),
 ) -> PendingTransfer {
-    pic.advance_time(wait);
-    let message = pic
-        .submit_call(escrow.canister_id(), sender, method, arg)
-        .expect("submit escrow call");
-    let mut recorded = None;
-    for _ in 0..200 {
-        recorded = get_deal(escrow, deal_id).pending_transfer;
-        if recorded.is_some() {
-            break;
-        }
-        pic.tick();
-    }
-    let recorded = recorded.expect("the escrow recorded a transfer");
-    ledger.stop();
-    pic.await_call(message).expect("escrow reply");
-    ledger.start();
-    assert_eq!(
-        get_deal(escrow, deal_id).pending_transfer.as_ref(),
-        Some(&recorded),
-        "the unanswered transfer stays recorded"
-    );
-    recorded
+    unanswered::leave_unanswered(
+        pic,
+        escrow,
+        ledger,
+        || get_deal(escrow, deal_id).pending_transfer,
+        wait,
+        call,
+    )
 }
 
 fn reclaim_call(deal_id: u64) -> (Principal, &'static str, Vec<u8>) {
     let args = ReclaimDealArgs { deal_id };
     (payer(), "reclaim_deal", encode_one(args).expect("encode"))
-}
-
-/// Lands the recorded transaction as the escrow itself would have:
-/// the attempt went through and only its reply was lost.
-fn land_as_escrow(
-    escrow: &PicCanister,
-    ledger: &IcrcLedger,
-    deal: &DealView,
-    pending: &PendingTransfer,
-) {
-    let memo = TransferKey::for_deal(deal.id, pending.leg, pending.created_at_time).memo;
-    match &pending.from {
-        Some(from) => ledger.transfer_from_as(
-            escrow.canister_id(),
-            account(from),
-            account(&pending.to),
-            pending.amount,
-            memo,
-            pending.created_at_time,
-        ),
-        None => ledger.transfer_as(
-            escrow.canister_id(),
-            Some(deal.escrow_subaccount.clone()),
-            account(&pending.to),
-            pending.amount,
-            memo,
-            pending.created_at_time,
-        ),
-    }
-    .expect("the recorded attempt lands");
 }
 
 #[test]

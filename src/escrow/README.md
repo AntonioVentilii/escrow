@@ -374,7 +374,8 @@ Deals, disputes and arbitrators live in `ic-stable-structures` `StableBTreeMap`s
 
 - **Upgrades** copy nothing but the small, bounded `Config`, which stays on the heap and is written to its own virtual memory by `pre_upgrade`. The cost of an upgrade no longer grows with the number of deals. `post_upgrade` reads `Config` back and re-arms the housekeeping timers.
 - **Capacity** is the stable memory budget of the subnet, not the Wasm heap.
-- **Reads** decode each entry from stable memory. Single-deal access is cheap; the queries and sweeps that scan every deal (`list_my_deals`, `icrc7_balance_of`, the per-creator active-deal count, the reliability score, the expiry sweep) pay one Candid decode per deal and are the next bottleneck as the state grows.
+- **Reads** decode each entry from stable memory. Single-deal access is cheap. The calls that need one principal's deals or the due ones read secondary indexes kept in stable memory next to the deals: `list_my_deals` and `list_my_disputes` decode only the caller's deals and disputes, `icrc7_balance_of`, `icrc7_tokens_of` and the per-creator open-deal count read keys only, the reliability score reads counters kept up to date at each write, the expiry sweep reads a queue of the `Funded` deals ordered by expiry, and the auto-finalize sweep decodes only the open disputes. The escrow fee collection still walks every concluded deal by design: any of them may receive tokens again.
+- **Growth**: closed deals are never pruned, so the deal map and the indexes keep growing. Archiving concluded deals (to an ICRC-3 log or an archive canister) would bound the live maps; it is not done yet.
 - **Schema changes**: a new field on a stored type must be `Option<T>` (old entries decode it as `None`) or ship with a reinstall. See [`docs/ai/backend/patterns.md`](../../docs/ai/backend/patterns.md#stable-storage-and-upgrades).
 
 ### ICRC-7 does not shard token state

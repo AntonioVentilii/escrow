@@ -786,6 +786,19 @@ the subaccount (the dispute never closed) nor leaves a residue in it.
 A payout recorded before the field existed is priced at the current
 fee.
 
+**Revised 2026-12-11 (#135):** the fee recorded on a seat is the one
+read for the first attempt of its transfer, kept on
+`Deal.pending_transfer` (`ledger_fee: Option<u128>`). A retry that
+resends a transfer which had landed, and gets `Duplicate` after a fee
+change, records that fee rather than the one read for the retry; a
+resend that lands itself, because the first attempt never reached the
+ledger, records the fee read just before it. The fee is read before
+each panel transfer, not once for the whole fan-out. As a
+backstop, the prevailing payout is capped, when first sent, at the
+deal subaccount balance less one ledger fee, so a wrong recorded fee
+can at worst leave dust, never a payout the ledger refuses on every
+retry.
+
 **Schema rider:** new `EscrowError::AmountTooSmallForArbitration {
 min: u128 }` emitted at `open_dispute` when the deal's amount
 cannot cover `MIN_FEE + N * estimated_ledger_fee`. New

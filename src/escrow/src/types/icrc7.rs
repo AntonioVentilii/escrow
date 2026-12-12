@@ -1,4 +1,4 @@
-use candid::{CandidType, Deserialize, Int, Nat};
+use candid::{CandidType, Deserialize, Int, Nat, Principal};
 
 use super::{
     asset::Asset,
@@ -103,17 +103,20 @@ pub fn token_owner(deal: &Deal) -> Account {
     }
 }
 
-/// Returns `true` if `account` matches the token owner of `deal`.
+/// The principal whose tokens `account` holds: its owner for the
+/// default account, none for any other.
 ///
 /// Ownership is always assigned to the default subaccount (`None` / all-zeros),
-/// so any account with a non-default subaccount will never match.
+/// so an account with a non-default subaccount holds no token.
+#[must_use]
+pub fn token_holder(account: &Account) -> Option<Principal> {
+    is_default_subaccount(&account.subaccount).then_some(account.owner)
+}
+
+/// Returns `true` if `account` matches the token owner of `deal`.
 #[must_use]
 pub fn account_owns_token(account: &Account, deal: &Deal) -> bool {
-    if !is_default_subaccount(&account.subaccount) {
-        return false;
-    }
-    let owner = token_owner(deal);
-    account.owner == owner.owner
+    token_holder(account) == Some(token_owner(deal).owner)
 }
 
 /// Checks whether a subaccount is the default (None or all-zeros).

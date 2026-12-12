@@ -107,10 +107,38 @@ Disputes (`with_dispute`, `with_disputes`, …) and arbitrators
 (`with_arbitrator`, `with_arbitrators`, …) follow the same shape.
 
 Every value a stable map yields is decoded from Candid, so iterating
-costs one decode per entry. In `with_deals` / `with_disputes` /
-`with_arbitrators`, use `keys()` / `keys_range()` when only the IDs
-are needed, and remember that `values()` and `range()` yield owned
-values (`range()` yields entries: `entry.key()`, `entry.value()`).
+costs one decode per entry, and the deal map grows with every deal
+ever created. Never scan it on a call or a sweep: read an index
+instead.
+
+| Index reader                                                    | Gives                                                                 |
+| --------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `deal_ids_of(p)`                                                | Deals `p` created, pays or receives.                                  |
+| `count_active_deals_for(p)`                                     | Open deals `p` created (`DealStatus::is_open`).                       |
+| `deal_ids_owned_by(p, from, limit)` / `count_deals_owned_by(p)` | Deals whose ICRC-7 token `p` owns.                                    |
+| `reliability_counts(p)`                                         | `p`'s concluded deals, as `Deal::reliability_vote` counts them.       |
+| `dispute_ids_of(p)`                                             | Disputes `p` sits on the panel of, or whose deal it pays or receives. |
+| `next_expired_batch` / `next_dispute_batch`                     | The sweeps' due deals and open disputes.                              |
+
+`insert_new_deal`, `with_deal`, `remove_deal`, `insert_new_dispute`
+and `with_dispute` update every index after the write, so a service
+never touches them. A new query that would scan gets its own index in
+`memory.rs`, updated in `reindex_deal` / `reindex_dispute`. When an
+index changes what it holds, bump `INDEX_VERSION`: the next upgrade
+rebuilds every index once from the deals and disputes.
+
+The rebuild runs inside `post_upgrade`, so it is the one place where a
+full scan still happens: one decode per deal and per dispute, plus the
+index writes. It must fit in the upgrade's instruction limit. If it
+does not, `post_upgrade` traps and the IC rolls the whole upgrade back,
+stable memory included: the previous wasm keeps running unchanged,
+and the bump needs a rebuild spread over several messages
+instead. Bump `INDEX_VERSION` only while that cost is known to fit.
+
+In `with_deals` / `with_disputes` / `with_arbitrators`, use `keys()` /
+`keys_range()` when only the IDs are needed, and remember that
+`values()` and `range()` yield owned values (`range()` yields entries:
+`entry.key()`, `entry.value()`).
 
 **Always update `updated_at_ns` and `updated_by` when mutating a
 deal**, otherwise the audit metadata drifts. Idiom:
@@ -127,9 +155,9 @@ memory::with_deal(deal_id, |deal| {
 
 ### Stable storage and upgrades
 
-Deals, disputes, arbitrators and the two ID counters live in
-`ic-stable-structures` maps and cells, each in its own virtual memory
-of one `MemoryManager`. The `MemoryId` constants at the top of
+Deals, disputes, arbitrators, the two ID counters and the indexes
+live in `ic-stable-structures` maps and cells, each in its own
+virtual memory of one `MemoryManager`. The `MemoryId` constants at the top of
 `memory.rs` are the layout: a new structure takes the next free id,
 and an id is never reused or renumbered. `Config` is small and
 bounded, so it stays on the heap (`memory::CONFIG`) and `pre_upgrade`
@@ -201,7 +229,14 @@ lands, and a retry skips what is already recorded:
   `payout_ledger_fee` the transfer cost. A later transfer that
   depends on the earlier ones (the prevailing payout) deducts the
   recorded fees, never the current fee times the number of
-  transfers: the ledger fee can change between two attempts.
+  transfers: the ledger fee can change between two attempts. The
+  panel transfers go through `ledger::send_deal_payout`, which keeps
+  the fee read for the first attempt on the pending transfer and
+  returns it when a resend is answered `Duplicate`, so the fee
+  recorded on the seat is the one the landed transfer paid. The
+  prevailing payout (`PayoutSize::AtMostBalance`) never asks for more
+  than the subaccount holds less one ledger fee, so a wrong record
+  cannot leave the dispute unable to close.
 
 A tip has no recipient until it is paid: `execute_accept` binds the
 claimer in the write that stores the landed payout, never before, so a
@@ -218,11 +253,14 @@ outcome is unknown (the canister trapped after the call, a reject that
 may have left the ledger changed, an unreadable reply) is covered by
 `Deal.pending_transfer` and the ledger's deduplication instead (see
 [ICRC ledger calls](#icrc-ledger-calls)). Test it with the ledger on a
-subnet that runs before the escrow's in each round (the NNS subnet in
-`tests/it/ledger_dedup.rs`): stop it once the record appears, so the
-transfer meets a stopped ledger, then send the recorded transaction to
-the ledger as the escrow canister (`IcrcLedger::transfer_as`) before
-the escrow's own retry.
+subnet that runs before the escrow's in each round (the NNS subnet, as
+in `tests/it/ledger_dedup.rs` and
+`Env::with_ledger_on_the_nns_subnet` in
+`tests/it/disputes_money_flow.rs`), with the helpers of
+`tests/it/utils/unanswered.rs`: `leave_unanswered` stops the ledger
+once the record appears, so the transfer meets a stopped ledger, then
+`land_as_escrow` sends the recorded transaction to the ledger as the
+escrow canister before the escrow's own retry.
 
 Test the stop between two transfers with the ledger on a second
 subnet (`IcrcLedgerBuilder::on_subnet`): on one subnet both transfers
@@ -328,7 +366,13 @@ pub async fn transfer_from(
   amount, the `created_at_time` taken at that first attempt (per leg,
   not per deal) and the subaccount balance read just before. A retry
   of the same leg resends that record exactly, whatever amount the
-  flow computes now. The record is dropped when the leg landed, or
+  flow computes now. A flow that accounts for the fee each transfer
+  paid (the panel payouts) uses `ledger::send_deal_payout` instead,
+  which reads the ledger fee just before each attempt, records the
+  one of the first attempt, and returns with the block the fee the
+  landed transaction paid (the recorded one on `Duplicate`, the one
+  just read when the attempt itself landed), and can cap the first attempt at the
+  subaccount balance less one fee (`PayoutSize::AtMostBalance`). The record is dropped when the leg landed, or
   when a reply proves it did not (a refusal on the first attempt, or
   `InsufficientFunds` / `InsufficientAllowance`, which the ledger
   gives only after its duplicate check).
@@ -557,7 +601,7 @@ extend them rather than duplicating setup boilerplate.
   the deal locked. Never pair a manual acquire with a manual release.)
 - A sweep that always takes the first N due items. A batch that keeps
   failing would then come back first forever and starve the rest. Take
-  batches with `memory::next_deal_batch` / `memory::next_dispute_batch`
+  batches with `memory::next_expired_batch` / `memory::next_dispute_batch`
   (or `memory::next_fee_batch` for the escrow fee collection), which
   start after the last item of the previous batch and wrap around. Each
   sweep keeps its own cursor so one does not make another skip items.

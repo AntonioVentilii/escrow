@@ -1,14 +1,6 @@
 use candid::Principal;
 
-use crate::{
-    api::deals::errors::EscrowError,
-    memory,
-    types::{
-        deal::{Deal, DealStatus},
-        dispute::DisputeOutcome,
-    },
-    validation,
-};
+use crate::{api::deals::errors::EscrowError, memory, types::deal::ReliabilityCounts, validation};
 
 /// Concluded deals a principal needs before it has a score.
 const MIN_CONCLUDED_DEALS: u32 = 5;
@@ -34,31 +26,19 @@ pub struct ReliabilityScore {
 
 /// Computes the reliability score for a principal.
 ///
-/// Scans every deal where `principal` is the payer or the recipient, whoever
-/// created it, and counts each concluded one as [`counts_for`] says.
+/// Reads the counts `memory` keeps up to date for every deal where
+/// `principal` is the payer or the recipient, whoever created it: each
+/// concluded one counts as `Deal::reliability_vote` says.
 ///
 /// Returns `score: None` when the principal has fewer than
 /// [`MIN_CONCLUDED_DEALS`] concluded deals — there is not enough history
 /// to produce a meaningful percentage.
 #[must_use]
 pub fn compute(principal: Principal) -> ReliabilityScore {
-    let (positive, concluded) = memory::with_deals(|deals| {
-        deals
-            .values()
-            .filter_map(|deal| {
-                let withdrawn = deal
-                    .dispute
-                    .and_then(memory::get_dispute)
-                    .is_some_and(|d| matches!(d.outcome, Some(DisputeOutcome::Withdrawn { .. })));
-                counts_for(&deal, principal, withdrawn)
-            })
-            .fold((0_u32, 0_u32), |(positive, concluded), in_favour| {
-                (
-                    positive.saturating_add(u32::from(in_favour)),
-                    concluded.saturating_add(1),
-                )
-            })
-    });
+    let ReliabilityCounts {
+        positive,
+        concluded,
+    } = memory::reliability_counts(principal);
     let score = if concluded < MIN_CONCLUDED_DEALS {
         None
     } else {
@@ -69,39 +49,6 @@ pub fn compute(principal: Principal) -> ReliabilityScore {
         score,
         positive,
         concluded,
-    }
-}
-
-/// How one deal counts for `principal`: `Some(true)` in its favour,
-/// `Some(false)` against it, `None` not at all. `withdrawn` says whether
-/// the deal's dispute was withdrawn by both parties.
-///
-/// - Deals where `principal` is neither payer nor recipient, and deals not concluded yet
-///   (`Created`, `Funded`, `Disputed`), do not count.
-/// - `Settled`, `Refunded` and `Aborted` end with both parties' agreement or without any objection:
-///   in favour of both.
-/// - An arbitrated outcome decided by the panel is in favour of the party that prevailed and
-///   against the one that lost: `ArbitratedSettled` means the recipient prevailed,
-///   `ArbitratedRefunded` the payer.
-/// - A withdrawn dispute also ends in `ArbitratedSettled` or `ArbitratedRefunded`, but both parties
-///   agreed on that outcome, as they do for `Settled` or `Aborted`: in favour of both.
-/// - `Rejected` by the counterparty counts against the creator only: the party that declined an
-///   invitation did nothing wrong. A creator rejecting its own deal and `Cancelled` do not count.
-fn counts_for(deal: &Deal, principal: Principal, withdrawn: bool) -> Option<bool> {
-    let is_payer = deal.payer == Some(principal);
-    if !is_payer && deal.recipient != Some(principal) {
-        return None;
-    }
-    match deal.status {
-        DealStatus::Settled | DealStatus::Refunded | DealStatus::Aborted => Some(true),
-        DealStatus::ArbitratedSettled => Some(withdrawn || !is_payer),
-        DealStatus::ArbitratedRefunded => Some(withdrawn || is_payer),
-        DealStatus::Rejected => (deal.created_by == principal
-            && deal.updated_by.is_some_and(|by| by != principal))
-        .then_some(false),
-        DealStatus::Created | DealStatus::Funded | DealStatus::Disputed | DealStatus::Cancelled => {
-            None
-        }
     }
 }
 
