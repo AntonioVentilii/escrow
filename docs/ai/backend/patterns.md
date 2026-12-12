@@ -190,6 +190,13 @@ lands, and a retry skips what is already recorded:
   `finish_pending_payout` runs first in `accept_deal`, `reclaim_deal`
   and the expiry sweep, and `validate_no_pending_payout` refuses
   signing and opening a dispute.
+- A cancel or reject of a `Created` deal (`execute_terminate`) returns
+  the payer's deposit, then the recipient's, and stores the payer's
+  return in `Deal.pending_payout` the same way, with `Cancelled` or
+  `Rejected` as the target. Only a retry of the same call finishes it
+  (`recorded_first_transfer` refuses the other one), and
+  `finish_pending_payout` leaves it alone: it only finishes the
+  payouts of `Funded` deals.
 - Dispute payouts mark each panel member with `paid_at_ns` and the
   `payout_ledger_fee` the transfer cost. A later transfer that
   depends on the earlier ones (the prevailing payout) deducts the
@@ -425,8 +432,13 @@ cancelled the deal itself (creation fee failed, or the deposit's
 outcome was uncertain) it recorded the creator's deposit in
 `Deal.unreturned_create_deposit`, and the retry sends the creator at
 most that much, then clears it. Money is only ever sent to a party the
-deal records it for: anything else left in a subaccount (such as a
-counterparty deposit whose consent reply was lost) stays there.
+deal records it for: anything else left in a subaccount (such as money
+sent to it directly) stays there. A counterparty deposit whose
+`consent_deal` reply was lost is recorded (`Deal.pending_transfer`):
+before returning the deposits, a cancel or reject judges it from the
+subaccount balance (`ledger::recorded_transfer_landed`) and, if it
+landed, counts the depositor's consent as `Accepted`, so it is returned
+with the rest.
 
 `validate_can_fund` was removed in PR #41 alongside the `fund_deal`
 endpoint — funding now happens inside `create_deal` (creator's
