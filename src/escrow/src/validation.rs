@@ -6,6 +6,7 @@ use crate::{
     types::{
         deal::{Consent, Deal, DealFees, DealStatus, ExpiryPolicy, Signature},
         dispute::{Dispute, DisputeConfig, PANEL_SIZE_CEILING},
+        ledger_types::TransferLeg,
         state::Config,
     },
 };
@@ -412,7 +413,8 @@ pub fn resolve_parties(
 /// Acceptance requires:
 /// - Deal is `Funded` and not expired.
 /// - If a recipient is bound, the caller must match.
-/// - For open deals (no bound recipient), a valid claim code is required.
+/// - For open deals (no bound recipient), a valid claim code is required, and the caller must be
+///   the claimer of any claim already in flight ([`pending_tip_claimer`]).
 pub fn validate_can_accept(
     deal: &Deal,
     caller: Principal,
@@ -449,9 +451,36 @@ pub fn validate_can_accept(
         if provided != expected.as_str() {
             return Err(EscrowError::InvalidClaimCode);
         }
+        // The payout recorded for an earlier claimer may have landed,
+        // so the tip stays theirs until its outcome is known.
+        if pending_tip_claimer(deal).is_some_and(|claimer| claimer != caller) {
+            return Err(EscrowError::RecipientMismatch);
+        }
     }
 
     Ok(false)
+}
+
+/// The claimer of a tip whose payout was sent but whose outcome is not
+/// stored yet, or `None`.
+///
+/// A tip's claimer becomes its recipient only in the write that stores
+/// the landed payout, so a payout that fails leaves the tip unclaimed
+/// and claimable again through the tip path. While the outcome is
+/// unknown, the `SettlementPayout` record that
+/// `ledger::send_deal_transfer` keeps on the deal is the claim in
+/// flight: it may have landed, so only that claimer may claim, and
+/// finishing the tip (a retry, `reclaim_deal`, the expiry sweep) means
+/// resending that payout to them.
+#[must_use]
+pub fn pending_tip_claimer(deal: &Deal) -> Option<Principal> {
+    if deal.recipient.is_some() {
+        return None;
+    }
+    deal.pending_transfer
+        .as_ref()
+        .filter(|pending| pending.leg == TransferLeg::SettlementPayout)
+        .map(|pending| pending.to.owner)
 }
 
 /// Who may read a deal's claim preview (`get_claimable_deal`): its
@@ -930,10 +959,10 @@ mod tests {
     use candid::Principal;
 
     use super::{
-        resolve_parties, validate_caller_deal_limit, validate_can_accept, validate_can_cancel,
-        validate_can_consent, validate_can_preview_claim, validate_can_reclaim,
-        validate_can_reject, validate_create, validate_metadata, MAX_ACTIVE_DEALS_PER_PRINCIPAL,
-        MAX_EXPIRY_WINDOW_NS,
+        pending_tip_claimer, resolve_parties, validate_caller_deal_limit, validate_can_accept,
+        validate_can_cancel, validate_can_consent, validate_can_preview_claim,
+        validate_can_reclaim, validate_can_reject, validate_create, validate_metadata,
+        MAX_ACTIVE_DEALS_PER_PRINCIPAL, MAX_EXPIRY_WINDOW_NS,
     };
     use crate::{
         api::deals::errors::EscrowError,
@@ -945,6 +974,7 @@ mod tests {
                 Consent, Deal, DealMetadata, DealStatus, ExpiryPolicy, PendingPayout, Signature,
                 TokenSnapshot,
             },
+            ledger_types::{Account, PendingTransfer, TransferLeg},
         },
     };
 
@@ -1136,6 +1166,70 @@ mod tests {
             validate_can_accept(&deal, claimer, 150, Some("wrong-code")),
             Err(EscrowError::InvalidClaimCode)
         ));
+    }
+
+    /// A tip whose payout to `claimer` was sent and not answered.
+    fn tip_with_claim_in_flight(claimer: Principal, leg: TransferLeg) -> Deal {
+        let mut deal = make_deal(DealStatus::Funded, Some(test_principal(1)), None);
+        deal.pending_transfer = Some(PendingTransfer {
+            leg,
+            from: None,
+            to: Account {
+                owner: claimer,
+                subaccount: None,
+            },
+            amount: 900,
+            created_at_time: 150,
+            deal_balance_before: 1000,
+        });
+        deal
+    }
+
+    #[test]
+    fn a_tip_payout_in_flight_names_its_claimer() {
+        let claimer = test_principal(2);
+        let deal = tip_with_claim_in_flight(claimer, TransferLeg::SettlementPayout);
+        assert_eq!(pending_tip_claimer(&deal), Some(claimer));
+    }
+
+    #[test]
+    fn only_a_settlement_payout_of_an_unbound_tip_is_a_claim_in_flight() {
+        let claimer = test_principal(2);
+        let refund = tip_with_claim_in_flight(claimer, TransferLeg::RefundPayout);
+        assert_eq!(pending_tip_claimer(&refund), None);
+
+        let mut bound = tip_with_claim_in_flight(claimer, TransferLeg::SettlementPayout);
+        bound.recipient = Some(claimer);
+        assert_eq!(pending_tip_claimer(&bound), None);
+
+        let idle = make_deal(DealStatus::Funded, Some(test_principal(1)), None);
+        assert_eq!(pending_tip_claimer(&idle), None);
+    }
+
+    #[test]
+    fn accept_lets_the_claimer_retry_a_tip_whose_payout_is_in_flight() {
+        let claimer = test_principal(2);
+        let deal = tip_with_claim_in_flight(claimer, TransferLeg::SettlementPayout);
+        assert_eq!(
+            validate_can_accept(&deal, claimer, 150, Some("test-code-abc")),
+            Ok(false)
+        );
+    }
+
+    #[test]
+    fn accept_refuses_another_claimer_while_a_tip_payout_is_in_flight() {
+        let claimer = test_principal(2);
+        let other = test_principal(3);
+        let deal = tip_with_claim_in_flight(claimer, TransferLeg::SettlementPayout);
+        assert_eq!(
+            validate_can_accept(&deal, other, 150, Some("test-code-abc")),
+            Err(EscrowError::RecipientMismatch)
+        );
+        // Without the code a stranger learns nothing about the claim.
+        assert_eq!(
+            validate_can_accept(&deal, other, 150, Some("wrong-code")),
+            Err(EscrowError::InvalidClaimCode)
+        );
     }
 
     #[test]

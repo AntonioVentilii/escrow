@@ -44,6 +44,10 @@ fn claimer() -> Principal {
     Principal::from_slice(&[3])
 }
 
+fn other_claimer() -> Principal {
+    Principal::from_slice(&[5])
+}
+
 fn admin() -> Principal {
     Principal::from_slice(&[200])
 }
@@ -101,9 +105,13 @@ fn create_tip(pic: &PocketIc, escrow: &PicCanister, ledger: &IcrcLedger) -> Deal
 }
 
 fn claim(escrow: &PicCanister, tip: &DealView) -> AcceptDealResult {
+    claim_as(escrow, tip, claimer())
+}
+
+fn claim_as(escrow: &PicCanister, tip: &DealView, who: Principal) -> AcceptDealResult {
     escrow
         .update(
-            claimer(),
+            who,
             "accept_deal",
             (AcceptDealArgs {
                 deal_id: tip.id,
@@ -185,6 +193,103 @@ fn claim_tip_twice_moves_no_more_funds() {
     );
     assert_eq!(get_deal(&escrow, tip.id).status, DealStatus::Settled);
     assert_eq!(ledger.balance_of_owner(claimer()), claimer_after);
+}
+
+/// Claims `tip` while the ledger fee is above the whole tip, so the
+/// ledger refuses the payout, then puts the fee back.
+fn claim_with_a_refused_payout(escrow: &PicCanister, ledger: &IcrcLedger, tip: &DealView) {
+    ledger.change_transfer_fee(2 * AMOUNT);
+    let failed = claim(escrow, tip);
+    ledger.change_transfer_fee(ledger.fee);
+    assert!(
+        matches!(
+            failed,
+            AcceptDealResult::Err(EscrowError::TransferFailed(_))
+        ),
+        "the payout is refused: {failed:?}"
+    );
+}
+
+#[test]
+fn a_tip_whose_payout_failed_is_claimed_again_as_a_tip() {
+    let (pic, escrow, ledger) = setup();
+    let tip = create_tip(&pic, &escrow, &ledger);
+
+    claim_with_a_refused_payout(&escrow, &ledger, &tip);
+
+    // Nothing moved, so the tip is still unclaimed.
+    let unclaimed = get_deal(&escrow, tip.id);
+    assert_eq!(unclaimed.status, DealStatus::Funded);
+    assert_eq!(unclaimed.recipient, None);
+    assert_eq!(unclaimed.pending_transfer, None);
+    assert_eq!(subaccount_balance(&escrow, &ledger, &tip), AMOUNT);
+
+    let retried = claim(&escrow, &tip);
+
+    assert!(
+        matches!(retried, AcceptDealResult::Ok(_)),
+        "retry: {retried:?}"
+    );
+    let settled = get_deal(&escrow, tip.id);
+    assert_eq!(settled.status, DealStatus::Settled);
+    assert_eq!(settled.recipient, Some(claimer()));
+    let paid = AMOUNT - tip.fees.escrow_fee - ledger.fee;
+    assert_eq!(ledger.balance_of_owner(claimer()), paid);
+
+    let again = claim(&escrow, &tip);
+
+    assert!(matches!(again, AcceptDealResult::Ok(_)), "again: {again:?}");
+    assert_eq!(get_deal(&escrow, tip.id).status, DealStatus::Settled);
+    assert_eq!(ledger.balance_of_owner(claimer()), paid);
+}
+
+#[test]
+fn a_tip_whose_payout_failed_can_be_claimed_by_another_holder_of_the_code() {
+    let (pic, escrow, ledger) = setup();
+    let tip = create_tip(&pic, &escrow, &ledger);
+    claim_with_a_refused_payout(&escrow, &ledger, &tip);
+
+    let result = claim_as(&escrow, &tip, other_claimer());
+
+    assert!(
+        matches!(result, AcceptDealResult::Ok(_)),
+        "accept_deal: {result:?}"
+    );
+    let settled = get_deal(&escrow, tip.id);
+    assert_eq!(settled.status, DealStatus::Settled);
+    assert_eq!(settled.recipient, Some(other_claimer()));
+    assert_eq!(ledger.balance_of_owner(claimer()), 0);
+}
+
+#[test]
+fn a_tip_whose_payout_failed_refunds_the_payer_after_expiry() {
+    let (pic, escrow, ledger) = setup();
+    let tip = create_tip(&pic, &escrow, &ledger);
+    claim_with_a_refused_payout(&escrow, &ledger, &tip);
+    let payer_before = ledger.balance_of_owner(payer());
+
+    pic.advance_time(Duration::from_hours(2));
+    pic.tick();
+    let result: ReclaimDealResult = escrow
+        .update(
+            payer(),
+            "reclaim_deal",
+            (ReclaimDealArgs { deal_id: tip.id },),
+        )
+        .expect("reclaim_deal call");
+
+    assert!(
+        matches!(result, ReclaimDealResult::Ok(_)),
+        "reclaim_deal: {result:?}"
+    );
+    let refunded = get_deal(&escrow, tip.id);
+    assert_eq!(refunded.status, DealStatus::Refunded);
+    assert_eq!(refunded.recipient, None);
+    assert_eq!(
+        ledger.balance_of_owner(payer()) - payer_before,
+        AMOUNT - tip.fees.escrow_fee - ledger.fee
+    );
+    assert_eq!(ledger.balance_of_owner(claimer()), 0);
 }
 
 #[test]

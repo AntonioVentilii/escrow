@@ -57,6 +57,10 @@ fn recipient() -> Principal {
     Principal::from_slice(&[2])
 }
 
+fn stranger() -> Principal {
+    Principal::from_slice(&[5])
+}
+
 fn admin() -> Principal {
     Principal::from_slice(&[200])
 }
@@ -163,16 +167,28 @@ fn get_deal(escrow: &PicCanister, deal_id: u64) -> DealView {
 }
 
 fn claim(escrow: &PicCanister, tip: &DealView) -> AcceptDealResult {
+    claim_as(escrow, tip, recipient())
+}
+
+fn claim_as(escrow: &PicCanister, tip: &DealView, who: Principal) -> AcceptDealResult {
     escrow
-        .update(
-            recipient(),
-            "accept_deal",
-            (AcceptDealArgs {
-                deal_id: tip.id,
-                claim_code: tip.claim_code.clone(),
-            },),
-        )
+        .update(who, "accept_deal", (claim_args(tip),))
         .expect("accept_deal call")
+}
+
+fn claim_args(tip: &DealView) -> AcceptDealArgs {
+    AcceptDealArgs {
+        deal_id: tip.id,
+        claim_code: tip.claim_code.clone(),
+    }
+}
+
+fn claim_call(tip: &DealView) -> (Principal, &'static str, Vec<u8>) {
+    (
+        recipient(),
+        "accept_deal",
+        encode_one(claim_args(tip)).expect("encode"),
+    )
 }
 
 fn reclaim(escrow: &PicCanister, deal_id: u64) -> ReclaimDealResult {
@@ -534,6 +550,124 @@ fn a_retry_past_the_window_pays_nothing_when_the_balance_shows_it_landed() {
     assert!(matches!(result, ReclaimDealResult::Err(_)), "{result:?}");
     assert_eq!(ledger.balance_of_owner(payer()), payer_after_refund);
     assert_eq!(pending_transfer(&escrow, tip.id), pending);
+}
+
+#[test]
+fn an_unanswered_tip_claim_is_retried_by_its_claimer_and_refused_to_anyone_else() {
+    let (pic, escrow, ledger) = setup();
+    let tip = create_tip(&pic, &escrow, &ledger, hours(1));
+    let claimer_before = ledger.balance_of_owner(recipient());
+
+    let pending = leave_unanswered(
+        &pic,
+        &escrow,
+        &ledger,
+        tip.id,
+        Duration::ZERO,
+        claim_call(&tip),
+    );
+    assert_eq!(pending.leg, TransferLeg::SettlementPayout);
+    assert_eq!(pending.to.owner, recipient());
+    // The claimer is bound only with a payout that landed.
+    let in_flight = get_deal(&escrow, tip.id);
+    assert_eq!(in_flight.status, DealStatus::Funded);
+    assert_eq!(in_flight.recipient, None);
+
+    // The recorded payout may have landed: the tip is the claimer's.
+    let hijack = claim_as(&escrow, &tip, stranger());
+    assert!(
+        matches!(
+            hijack,
+            AcceptDealResult::Err(EscrowError::RecipientMismatch)
+        ),
+        "{hijack:?}"
+    );
+    assert_eq!(
+        get_deal(&escrow, tip.id).pending_transfer,
+        Some(pending.clone())
+    );
+
+    let retried = claim(&escrow, &tip);
+
+    assert!(matches!(retried, AcceptDealResult::Ok(_)), "{retried:?}");
+    let settled = get_deal(&escrow, tip.id);
+    assert_eq!(settled.status, DealStatus::Settled);
+    assert_eq!(settled.recipient, Some(recipient()));
+    assert_eq!(settled.pending_transfer, None);
+    assert_eq!(
+        ledger.balance_of_owner(recipient()) - claimer_before,
+        pending.amount
+    );
+
+    let again = claim(&escrow, &tip);
+
+    assert!(matches!(again, AcceptDealResult::Ok(_)), "{again:?}");
+    assert_eq!(
+        ledger.balance_of_owner(recipient()) - claimer_before,
+        pending.amount
+    );
+    assert_eq!(ledger.balance_of_owner(stranger()), 0);
+}
+
+#[test]
+fn a_tip_claim_that_landed_unanswered_is_paid_once() {
+    let (pic, escrow, ledger) = setup();
+    let tip = create_tip(&pic, &escrow, &ledger, hours(1));
+    let claimer_before = ledger.balance_of_owner(recipient());
+    let pending = leave_unanswered(
+        &pic,
+        &escrow,
+        &ledger,
+        tip.id,
+        Duration::ZERO,
+        claim_call(&tip),
+    );
+    land_as_escrow(&escrow, &ledger, &tip, &pending);
+
+    let retried = claim(&escrow, &tip);
+
+    assert!(matches!(retried, AcceptDealResult::Ok(_)), "{retried:?}");
+    let settled = get_deal(&escrow, tip.id);
+    assert_eq!(settled.status, DealStatus::Settled);
+    assert_eq!(settled.recipient, Some(recipient()));
+    assert_eq!(
+        ledger.balance_of_owner(recipient()) - claimer_before,
+        pending.amount
+    );
+    assert_eq!(
+        ledger.balance_of(deal_account(&escrow, &tip)),
+        tip.fees.escrow_fee
+    );
+}
+
+#[test]
+fn the_expiry_sweep_pays_an_unanswered_tip_claim_to_its_claimer() {
+    let (pic, escrow, ledger) = setup();
+    let tip = create_tip(&pic, &escrow, &ledger, hours(1));
+    let claimer_before = ledger.balance_of_owner(recipient());
+    let pending = leave_unanswered(
+        &pic,
+        &escrow,
+        &ledger,
+        tip.id,
+        Duration::ZERO,
+        claim_call(&tip),
+    );
+    land_as_escrow(&escrow, &ledger, &tip, &pending);
+    let payer_before = ledger.balance_of_owner(payer());
+
+    // The expiry sweep finds the claim in flight and resends it rather
+    // than refunding the tip.
+    pass(&pic, hours(2));
+
+    let settled = get_deal(&escrow, tip.id);
+    assert_eq!(settled.status, DealStatus::Settled);
+    assert_eq!(settled.recipient, Some(recipient()));
+    assert_eq!(
+        ledger.balance_of_owner(recipient()) - claimer_before,
+        pending.amount
+    );
+    assert_eq!(ledger.balance_of_owner(payer()), payer_before);
 }
 
 fn cancel(escrow: &PicCanister, caller: Principal, deal_id: u64) -> CancelDealResult {
