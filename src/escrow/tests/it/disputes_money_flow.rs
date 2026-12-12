@@ -10,7 +10,7 @@
 use core::time::Duration;
 use std::sync::Arc;
 
-use candid::{decode_one, encode_one, Principal};
+use candid::{decode_one, encode_one, Nat, Principal};
 use escrow::{
     api::{
         admin::{
@@ -19,7 +19,7 @@ use escrow::{
         },
         deals::{
             errors::EscrowError,
-            params::{ConsentDealArgs, CreateDealArgs, FundDealArgs},
+            params::{ConsentDealArgs, CreateDealArgs, FundDealArgs, ListMyDealsArgs},
             results::{
                 ConsentDealResult, CreateDealResult, DealView, GetDealResult,
                 ProcessExpiredDealsResult, SignDealResult,
@@ -41,6 +41,7 @@ use escrow::{
         asset::Asset,
         deal::{DealStatus, ExpiryPolicy},
         dispute::{DisputeId, DisputePhase, Vote},
+        ledger_types::Account,
         state::Config,
     },
     validation::MAX_EVIDENCE_PER_SUBMITTER,
@@ -299,6 +300,32 @@ impl Env {
                 },),
             )
             .expect("list_my_disputes call")
+    }
+
+    fn my_deals(&self, caller: Principal) -> Vec<DealView> {
+        self.escrow
+            .query(
+                caller,
+                "list_my_deals",
+                (ListMyDealsArgs {
+                    offset: None,
+                    limit: None,
+                },),
+            )
+            .expect("list_my_deals call")
+    }
+
+    fn tokens_owned_by(&self, owner: Principal) -> Vec<Nat> {
+        self.escrow
+            .query(
+                owner,
+                "icrc7_balance_of",
+                (vec![Account {
+                    owner,
+                    subaccount: None,
+                }],),
+            )
+            .expect("icrc7_balance_of call")
     }
 
     fn propose_withdraw(&self, caller: Principal, dispute_id: DisputeId, vote: Vote) {
@@ -964,9 +991,19 @@ fn deals_disputes_and_arbitrators_survive_an_upgrade_and_the_sweep_still_runs() 
             format!("{:?}", env.deal(expiring.id)),
             format!("{:?}", env.dispute(dispute_id)),
             format!("{:?}", arbitrators().map(|a| env.arbitrator(a))),
+            // Read from the indexes, which live in stable memory too.
+            format!("{:?}", env.my_deals(recipient())),
+            format!("{:?}", env.my_disputes(arbitrators()[0])),
+            format!("{:?}", env.tokens_owned_by(payer())),
         )
     };
     let before = snapshot();
+    let ids = |deals: Vec<DealView>| deals.into_iter().map(|d| d.id).collect::<Vec<_>>();
+    let mut listed = ids(env.my_deals(recipient()));
+    listed.sort_unstable();
+    assert_eq!(listed, vec![disputed.id, expiring.id]);
+    assert_eq!(env.my_disputes(arbitrators()[0]).len(), 1);
+    assert_eq!(env.tokens_owned_by(payer()), vec![Nat::from(2_u64)]);
 
     // Twice: a canister that was itself upgraded upgrades just as well.
     env.upgrade();
