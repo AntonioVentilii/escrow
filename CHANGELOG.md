@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.13](https://github.com/AntonioVentilii/escrow/compare/v0.0.12...v0.0.13) (2026-12-12)
+
+
+### Continuous Integration
+
+* **release:** embed the candid interface in the released wasm ([#142](https://github.com/AntonioVentilii/escrow/issues/142)) ([580b5f1](https://github.com/AntonioVentilii/escrow/commit/580b5f11a66d45afb29fc96aac665afe48c8f212))
+
 ## [0.0.12](https://github.com/AntonioVentilii/escrow/compare/v0.0.11...v0.0.12) (2026-12-12)
 
 
