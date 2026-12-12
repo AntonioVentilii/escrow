@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.0.12](https://github.com/AntonioVentilii/escrow/compare/v0.0.11...v0.0.12) (2026-12-12)
+
+
+### Bug Fixes
+
+* **deals:** let the claimer retry a tip whose payout failed ([#136](https://github.com/AntonioVentilii/escrow/issues/136)) ([fd906a4](https://github.com/AntonioVentilii/escrow/commit/fd906a4ff0cd47c83bf9232aa73e26800107f301)), closes [#132](https://github.com/AntonioVentilii/escrow/issues/132)
+* **deals:** record each termination refund so a retry never pays it twice ([#138](https://github.com/AntonioVentilii/escrow/issues/138)) ([5f55125](https://github.com/AntonioVentilii/escrow/commit/5f551259827225d910796f39f51794b49e7ca921)), closes [#131](https://github.com/AntonioVentilii/escrow/issues/131)
+* **disputes:** record the ledger fee each panel transfer actually paid ([#137](https://github.com/AntonioVentilii/escrow/issues/137)) ([84438e3](https://github.com/AntonioVentilii/escrow/commit/84438e375203b8708063e0a797bd51f0897ef1e2)), closes [#135](https://github.com/AntonioVentilii/escrow/issues/135)
+
+
+### Performance Improvements
+
+* **storage:** index deals and disputes so calls and sweeps stop scanning every deal ([#140](https://github.com/AntonioVentilii/escrow/issues/140)) ([a0dabb8](https://github.com/AntonioVentilii/escrow/commit/a0dabb84b1d981f69f4bd6085a55301e0e85dbd5))
+
+
+### Documentation
+
+* **disputes:** mend the endpoint table split by the pipe in withdraw_dispute ([#141](https://github.com/AntonioVentilii/escrow/issues/141)) ([f077c4d](https://github.com/AntonioVentilii/escrow/commit/f077c4dfb624edad463d279140adc562f23155c0))
+
+
+### Tests
+
+* integration` (147 passed). ([fd906a4](https://github.com/AntonioVentilii/escrow/commit/fd906a4ff0cd47c83bf9232aa73e26800107f301))
+
 ## [0.0.11](https://github.com/AntonioVentilii/escrow/compare/v0.0.10...v0.0.11) (2026-12-11)
 
 
