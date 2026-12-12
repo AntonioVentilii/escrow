@@ -107,10 +107,38 @@ Disputes (`with_dispute`, `with_disputes`, …) and arbitrators
 (`with_arbitrator`, `with_arbitrators`, …) follow the same shape.
 
 Every value a stable map yields is decoded from Candid, so iterating
-costs one decode per entry. In `with_deals` / `with_disputes` /
-`with_arbitrators`, use `keys()` / `keys_range()` when only the IDs
-are needed, and remember that `values()` and `range()` yield owned
-values (`range()` yields entries: `entry.key()`, `entry.value()`).
+costs one decode per entry, and the deal map grows with every deal
+ever created. Never scan it on a call or a sweep: read an index
+instead.
+
+| Index reader                                                    | Gives                                                                 |
+| --------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `deal_ids_of(p)`                                                | Deals `p` created, pays or receives.                                  |
+| `count_active_deals_for(p)`                                     | Open deals `p` created (`DealStatus::is_open`).                       |
+| `deal_ids_owned_by(p, from, limit)` / `count_deals_owned_by(p)` | Deals whose ICRC-7 token `p` owns.                                    |
+| `reliability_counts(p)`                                         | `p`'s concluded deals, as `Deal::reliability_vote` counts them.       |
+| `dispute_ids_of(p)`                                             | Disputes `p` sits on the panel of, or whose deal it pays or receives. |
+| `next_expired_batch` / `next_dispute_batch`                     | The sweeps' due deals and open disputes.                              |
+
+`insert_new_deal`, `with_deal`, `remove_deal`, `insert_new_dispute`
+and `with_dispute` update every index after the write, so a service
+never touches them. A new query that would scan gets its own index in
+`memory.rs`, updated in `reindex_deal` / `reindex_dispute`. When an
+index changes what it holds, bump `INDEX_VERSION`: the next upgrade
+rebuilds every index once from the deals and disputes.
+
+The rebuild runs inside `post_upgrade`, so it is the one place where a
+full scan still happens: one decode per deal and per dispute, plus the
+index writes. It must fit in the upgrade's instruction limit. If it
+does not, `post_upgrade` traps and the IC rolls the whole upgrade back,
+stable memory included: the previous wasm keeps running unchanged,
+and the bump needs a rebuild spread over several messages
+instead. Bump `INDEX_VERSION` only while that cost is known to fit.
+
+In `with_deals` / `with_disputes` / `with_arbitrators`, use `keys()` /
+`keys_range()` when only the IDs are needed, and remember that
+`values()` and `range()` yield owned values (`range()` yields entries:
+`entry.key()`, `entry.value()`).
 
 **Always update `updated_at_ns` and `updated_by` when mutating a
 deal**, otherwise the audit metadata drifts. Idiom:
@@ -127,9 +155,9 @@ memory::with_deal(deal_id, |deal| {
 
 ### Stable storage and upgrades
 
-Deals, disputes, arbitrators and the two ID counters live in
-`ic-stable-structures` maps and cells, each in its own virtual memory
-of one `MemoryManager`. The `MemoryId` constants at the top of
+Deals, disputes, arbitrators, the two ID counters and the indexes
+live in `ic-stable-structures` maps and cells, each in its own
+virtual memory of one `MemoryManager`. The `MemoryId` constants at the top of
 `memory.rs` are the layout: a new structure takes the next free id,
 and an id is never reused or renumbered. `Config` is small and
 bounded, so it stays on the heap (`memory::CONFIG`) and `pre_upgrade`
@@ -573,7 +601,7 @@ extend them rather than duplicating setup boilerplate.
   the deal locked. Never pair a manual acquire with a manual release.)
 - A sweep that always takes the first N due items. A batch that keeps
   failing would then come back first forever and starve the rest. Take
-  batches with `memory::next_deal_batch` / `memory::next_dispute_batch`
+  batches with `memory::next_expired_batch` / `memory::next_dispute_batch`
   (or `memory::next_fee_batch` for the escrow fee collection), which
   start after the last item of the previous batch and wrap around. Each
   sweep keeps its own cursor so one does not make another skip items.

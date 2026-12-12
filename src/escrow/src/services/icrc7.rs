@@ -5,7 +5,7 @@ use crate::{
     types::{
         deal::DealId,
         icrc7::{
-            self, account_owns_token, Icrc7TransferArg, Icrc7TransferError, Icrc7TransferResponse,
+            self, token_holder, Icrc7TransferArg, Icrc7TransferError, Icrc7TransferResponse,
             SupportedStandard, Value, COLLECTION_DESCRIPTION, COLLECTION_NAME, COLLECTION_SYMBOL,
             DEFAULT_TAKE, MAX_QUERY_BATCH_SIZE, MAX_TAKE,
         },
@@ -153,19 +153,11 @@ pub fn owner_of(token_ids: Vec<Nat>) -> Vec<Option<Account>> {
 #[must_use]
 pub fn balance_of(accounts: Vec<Account>) -> Vec<Nat> {
     let max = usize::try_from(MAX_QUERY_BATCH_SIZE).unwrap_or(usize::MAX);
-    memory::with_deals(|deals| {
-        accounts
-            .into_iter()
-            .take(max)
-            .map(|account| {
-                let count = deals
-                    .values()
-                    .filter(|d| account_owns_token(&account, d))
-                    .count();
-                Nat::from(count as u64)
-            })
-            .collect()
-    })
+    accounts
+        .into_iter()
+        .take(max)
+        .map(|account| Nat::from(token_holder(&account).map_or(0, memory::count_deals_owned_by)))
+        .collect()
 }
 
 /// Returns a page of token IDs in ascending order.
@@ -207,14 +199,13 @@ pub fn tokens_of(account: Account, prev: Option<Nat>, take: Option<Nat>) -> Vec<
         return vec![];
     };
 
-    memory::with_deals(|deals| {
-        deals
-            .range(start..)
-            .filter(|entry| account_owns_token(&account, &entry.value()))
-            .take(effective_take)
-            .map(|entry| Nat::from(*entry.key()))
-            .collect()
-    })
+    let Some(holder) = token_holder(&account) else {
+        return vec![];
+    };
+    memory::deal_ids_owned_by(holder, start, effective_take)
+        .into_iter()
+        .map(Nat::from)
+        .collect()
 }
 
 // ---------------------------------------------------------------------------

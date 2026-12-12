@@ -19,9 +19,9 @@ use crate::{
     },
     ledger::{self, send_deal_payout, send_deal_transfer, PayoutSize},
     memory::{
-        get_arbitrator, get_deal, get_dispute as load_dispute, insert_new_dispute, lock_deal,
-        next_dispute_batch, with_arbitrator, with_arbitrators, with_deal, with_dispute,
-        with_disputes, CONFIG,
+        dispute_ids_of, get_arbitrator, get_deal, get_dispute as load_dispute, insert_new_dispute,
+        lock_deal, next_dispute_batch, with_arbitrator, with_arbitrators, with_deal, with_dispute,
+        CONFIG,
     },
     types::{
         arbitrator::{ArbitratorProfile, ArbitratorStatus},
@@ -1450,26 +1450,17 @@ pub fn list_for_caller(caller: Principal, args: &ListMyDisputesArgs) -> Vec<Disp
         .limit
         .map_or(50_usize, |l| usize::try_from(l.min(100)).unwrap_or(100));
 
-    with_disputes(|disputes| {
-        let mut matched: Vec<DisputeView> = disputes
-            .values()
-            .filter(|d| match &args.phase {
-                Some(p) => &d.phase == p,
-                None => true,
-            })
-            .filter(|d| {
-                let deal = get_deal(d.deal_id);
-                let on_panel = d.panel.iter().any(|m| m.principal == caller);
-                let party = deal.is_some_and(|deal| {
-                    deal.payer == Some(caller) || deal.recipient == Some(caller)
-                });
-                on_panel || party
-            })
-            .map(|d| DisputeView::for_viewer(&d, caller))
-            .collect();
-        matched.sort_by_key(|d| Reverse(d.opened_at_ns));
-        matched.into_iter().skip(offset).take(limit).collect()
-    })
+    let mut matched: Vec<DisputeView> = dispute_ids_of(caller)
+        .into_iter()
+        .filter_map(load_dispute)
+        .filter(|d| match &args.phase {
+            Some(p) => &d.phase == p,
+            None => true,
+        })
+        .map(|d| DisputeView::for_viewer(&d, caller))
+        .collect();
+    matched.sort_by_key(|d| Reverse(d.opened_at_ns));
+    matched.into_iter().skip(offset).take(limit).collect()
 }
 
 fn authorize_dispute_view(

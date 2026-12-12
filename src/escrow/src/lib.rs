@@ -60,6 +60,7 @@ pub mod validation;
 
 #[init]
 fn init() {
+    memory::init_state();
     services::housekeeping::start_expiry_sweep();
     services::housekeeping::start_dispute_sweep();
 }
