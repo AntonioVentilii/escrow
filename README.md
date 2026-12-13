@@ -1,4 +1,4 @@
-# Escrow
+# Escrow   
 
 An escrow engine for the [Internet Computer](https://internetcomputer.org/): a single Rust canister that holds ICRC tokens for two parties until they agree on how the deal ended, and calls in a randomly drawn panel of arbitrators when they don't.
 
