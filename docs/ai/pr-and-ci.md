@@ -154,6 +154,8 @@ Two rules keep the jobs from hanging on setup:
 - Every job sets `timeout-minutes`, so a stuck step fails instead of running until GitHub cancels it.
 - Jobs that only build and test (including the release wasm build) call `./.github/actions/prepare` with `lint-tools: 'false'`: they skip shfmt, cargo-binstall, cargo-sort, zizmor and yq. The release wasm build installs only cargo-binstall and ic-wasm, through `scripts/setup`. Steps that run `cargo-binstall` get `GITHUB_TOKEN`, because without it the tool hits GitHub's anonymous API limit and retries with no upper bound.
 
+The `lint` job restores `~/.cargo/registry`, `~/.cargo/git` and `target` (key: `Cargo.lock` and `rust-toolchain.toml`) so clippy does not rebuild every dependency, and only a push to `main` saves them (`actions/cache/restore` and `actions/cache/save`, as in icdc-core): no pull request, queue or tag run can write a cache that a later run restores. Never use plain `actions/cache` here: it saves on every run, and zizmor's cache-poisoning audit fails on a workflow that also runs on tags.
+
 ### Releases
 
 Releases follow release-please, as in the maintainer's other canister repos:
