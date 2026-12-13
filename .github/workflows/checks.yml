@@ -101,8 +101,33 @@ jobs:
       - name: Prepare
         uses: ./.github/actions/prepare
 
+      # Clippy recompiles every dependency on a clean runner, which is most of
+      # this job's time. Only a push to main saves the cache, so no other run
+      # can plant what a later one restores.
+      - name: Restore cargo cache
+        id: cache-lint
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-lint-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'rust-toolchain.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-lint-
+
       - name: Lint
         run: npm run lint
+
+      - name: Save cargo cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache-lint.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cache-lint.outputs.cache-primary-key }}
 
   checks-pass:
     name: Checks Pass
