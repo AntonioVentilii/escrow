@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.14](https://github.com/AntonioVentilii/escrow/compare/v0.0.13...v0.0.14) (2026-12-12)
+
+
+### Documentation
+
+* **disputes:** drop the issue number from the payout_ledger_fee doc comment ([#144](https://github.com/AntonioVentilii/escrow/issues/144)) ([91f93dd](https://github.com/AntonioVentilii/escrow/commit/91f93ddf0cf6fed30a6efd0fce5568e7b98cde60))
+
 ## [0.0.13](https://github.com/AntonioVentilii/escrow/compare/v0.0.12...v0.0.13) (2026-12-12)
 
 
