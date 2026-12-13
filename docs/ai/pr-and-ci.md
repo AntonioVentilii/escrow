@@ -126,9 +126,9 @@ workflow runs unit + integration. On a pull request, the `format` job
 commits what `npm run format` changed (`🤖 Apply formatting changes`) with
 the av-automation app token (`vars.RELEASE_BOT_APP_ID`,
 `secrets.RELEASE_BOT_PRIVATE_KEY`), Dependabot's pull requests included: the
-key is both an Actions and a Dependabot secret. On forks, `main`, tags and
-the merge queue it can't commit, so it fails and you run `npm run format`
-locally. The app has no `workflows` permission: a formatting change to
+key is both an Actions and a Dependabot secret. The job's own token is
+read only: only the app token writes. On forks, `main`, tags and the merge
+queue it can't commit, so it fails and you run `npm run format` locally. The app has no `workflows` permission: a formatting change to
 `.github/workflows/` is always committed by hand.
 
 ## 5. CI jobs you must keep green
