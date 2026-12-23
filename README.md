@@ -65,7 +65,7 @@ The flows are also drawn, with sequence and state diagrams, in [`docs/flows/`](d
 | Arbitrators | Registered by the controllers.                                                  | Open registration with stake.                                                                                |
 | Settlement  | ICRC tokens only, chain-key tokens included.                                    | Native settlement on other chains through threshold signatures. Not started; `Asset` is the extension point. |
 | Evidence    | A note, a URL and the SHA-256 of the file.                                      | Verifiable proofs of an off-chain payment.                                                                   |
-| Storage     | Heap memory, saved in full on every upgrade.                                    | `ic-stable-structures`, see [scalability](src/escrow/README.md#scalability--limitations).                    |
+| Storage     | In `ic-stable-structures`. Closed deals are never pruned, so it keeps growing.  | Archiving concluded deals, see [scalability](src/escrow/README.md#scalability--limitations).                 |
 | Audit       | None.                                                                           | Before any 1.0.                                                                                              |
 
 ## Documentation
