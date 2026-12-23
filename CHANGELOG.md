@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.0.15](https://github.com/AntonioVentilii/escrow/compare/v0.0.14...v0.0.15) (2026-12-23)
+
+
+### Documentation
+
+* say the deals live in stable structures ([#151](https://github.com/AntonioVentilii/escrow/issues/151)) ([2efb61b](https://github.com/AntonioVentilii/escrow/commit/2efb61b6535401458adc49187d854fb0bca5e15a))
+
+
+### Continuous Integration
+
+* **checks:** cache cargo in the lint job ([#146](https://github.com/AntonioVentilii/escrow/issues/146)) ([d18e410](https://github.com/AntonioVentilii/escrow/commit/d18e4106adc09a22fe4fee689d139eb1cda6c424))
+* **checks:** run the format job with a read-only token ([#147](https://github.com/AntonioVentilii/escrow/issues/147)) ([f7e4aa5](https://github.com/AntonioVentilii/escrow/commit/f7e4aa54fbf408763298ac85ccc4f4b8df63d6bd))
+
 ## [0.0.14](https://github.com/AntonioVentilii/escrow/compare/v0.0.13...v0.0.14) (2026-12-12)
 
 
