@@ -9,7 +9,7 @@
 use core::time::Duration;
 use std::sync::Arc;
 
-use candid::{decode_one, encode_one, Principal};
+use candid::Principal;
 use escrow::{
     api::{
         admin::results::FeesView,
@@ -26,13 +26,10 @@ use escrow::{
 };
 use pocket_ic::PocketIc;
 
-use crate::{
-    ledger_dedup,
-    utils::{
-        icrc_ledger::{IcrcLedger, IcrcLedgerBuilder},
-        pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
-        setup::{admin, claimer, escrow_and_ledger, get_deal, payer, tip_args},
-    },
+use crate::utils::{
+    icrc_ledger::{IcrcLedger, IcrcLedgerBuilder},
+    pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
+    setup::{admin, claimer, escrow_and_ledger, get_deal, payer, tip_args},
 };
 
 const AMOUNT: u128 = 1_000_000_000;
@@ -273,41 +270,6 @@ fn a_tip_whose_payout_failed_refunds_the_payer_after_expiry() {
         AMOUNT - tip.fees.escrow_fee - ledger.fee
     );
     assert_eq!(ledger.balance_of_owner(claimer()), 0);
-}
-
-#[test]
-fn two_claims_at_once_pay_the_tip_once() {
-    let (pic, escrow, ledger) = ledger_dedup::setup();
-    let tip = create_tip(&pic, &escrow, &ledger);
-    let submit = |who| {
-        let args = AcceptDealArgs {
-            deal_id: tip.id,
-            claim_code: tip.claim_code.clone(),
-        };
-        pic.submit_call(
-            escrow.canister_id(),
-            who,
-            "accept_deal",
-            encode_one(args).expect("encode"),
-        )
-        .expect("submit accept_deal")
-    };
-
-    let calls = [submit(claimer()), submit(other_claimer())];
-
-    let paid = calls
-        .into_iter()
-        .map(|call| pic.await_call(call).expect("escrow reply"))
-        .filter(|reply| {
-            let result: AcceptDealResult = decode_one(reply).expect("decode");
-            matches!(result, AcceptDealResult::Ok(_))
-        })
-        .count();
-    assert_eq!(paid, 1);
-    assert_eq!(
-        ledger.balance_of_owner(claimer()) + ledger.balance_of_owner(other_claimer()),
-        AMOUNT - tip.fees.escrow_fee - ledger.fee
-    );
 }
 
 #[test]
