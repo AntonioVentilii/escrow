@@ -14,6 +14,12 @@
 > conversation surface: questions become decisions in the same PR.
 > Once accepted, the implementation is split across multiple atomic
 > PRs that each reference RFC-001 in their commit body.
+>
+> **It is built, and the code has moved on since.** Read this for the
+> reasons. For what the canister does today read
+> [`docs/flows/dispute.md`](../flows/dispute.md) and the
+> [canister README](../../src/escrow/README.md). One example:
+> `finalize_dispute` answers only the parties and the panel, not anyone.
 
 ---
 
@@ -703,6 +709,11 @@ shouldn't enrich the recipient. Default-to-settle creates a
 perverse incentive to engineer abstentions; re-arbitrate adds a
 phase + timer that's not justified for v1; controller escalation
 breaks the trust model.
+
+**Revised 2026-12-10 (#85):** no fallback. A round without a majority
+moves no funds: it replaces each arbitrator who did not vote or
+abstained with a newly drawn one (the votes cast stay) and opens a new
+voting window, until a majority decides.
 
 ### Q10. Arbitration fee: model + sourcing
 

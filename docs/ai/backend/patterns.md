@@ -168,11 +168,18 @@ change a stored type (`Deal`, `Dispute`, `ArbitratorProfile`,
 
 - **A new field is `Option<T>`.** Entries written before it decode it
   as `None`. A new required field cannot be decoded from those
-  entries: `restore_state` decodes the oldest entry of each map, so
-  such an upgrade traps and is rolled back rather than breaking every
-  later read.
+  entries.
 - **A new enum variant is fine.** Renaming or removing a variant, or
   renaming a field, breaks the entries that hold it.
+- **An upgrade stops only some of these mistakes.** `restore_state`
+  decodes the oldest entry of each map, and traps, which rolls the
+  upgrade back, if that entry no longer decodes. It sees nothing in a
+  type nested in a list that is empty there. Worse, an `opt` field
+  that was renamed, or whose value no longer decodes, reads as `None`
+  without a trap: a `pending_transfer` or a `pending_payout` lost that
+  way lets a retry pay twice. `types/stored_tests.rs` decodes a deal,
+  a dispute and those records from the bytes an earlier release wrote.
+  When it fails, the type is wrong, never the bytes.
 - **A required field or a breaking rename needs a reinstall**, which
   wipes every deal. While the canister is pre-1.0 and the staging
   instance holds nothing worth keeping, that is acceptable when asked
