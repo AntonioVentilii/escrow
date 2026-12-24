@@ -91,10 +91,10 @@ async fn finalize_inner(dispute_id: DisputeId, now_ns: u64) -> Result<Dispute, E
     }
 
     if now_ns < dispute.voting_deadline_ns {
-        return Err(EscrowError::InvalidDisputePhase {
-            expected: "Voting (deadline passed)".to_owned(),
-            actual: format!("{:?} (voting still open)", dispute.phase),
-        });
+        return Err(EscrowError::wrong_phase(
+            "Voting (deadline passed)",
+            format!("{:?} (voting still open)", dispute.phase),
+        ));
     }
 
     // Per-deal lock — finalize is async + multiple-step ledger calls.
