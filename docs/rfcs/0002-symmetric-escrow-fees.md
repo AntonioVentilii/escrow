@@ -271,9 +271,8 @@ Accepted`. (Step is optional; `fund_deal` auto-sets the consent.)
 
 > **Arbitrated rows:** the panel is paid out of the two reserves, never
 > out of `A`. `k` is the number of arbitrators paid and `U` is the part
-> of `DC` they were not paid: rounding dust on a verdict, all of `DC`
-> on `NoQuorum`, `DC × (100 − withdraw_fee_pct) / 100` plus dust on a
-> withdrawal. `U` goes back to the parties in equal halves (the odd
+> of `DC` they were not paid: rounding dust on a verdict,
+> `DC × (100 − withdraw_fee_pct) / 100` plus dust on a withdrawal. `U` goes back to the parties in equal halves (the odd
 > unit to the prevailing party), so no reserve is left in the deal
 > subaccount. A half that does not cover a ledger fee stays as dust.
 > The prevailing party pays the ledger fees of the panel transfers.
@@ -425,6 +424,10 @@ halves to their respective owners. Rationale:
   lifetime.
 - "Auto-settle on expiry" can be added later as an opt-in per-deal
   flag if a use-case demands it.
+
+**Revised.** As implemented, the deal's `expiry_policy` decides what a
+missing signature counts as, and the default settles to the recipient.
+Only a tip is refunded at expiry by itself.
 
 ### Q5: Accept transfer fan-out
 

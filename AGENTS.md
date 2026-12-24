@@ -43,7 +43,7 @@ number and name. What it says about this repository in particular:
 
 | Command                    | What it does                                                                 |
 | -------------------------- | ---------------------------------------------------------------------------- |
-| `npm ci`                   | Installs the JavaScript tooling (prettier and its plugins, bindgen).         |
+| `npm ci`                   | Installs the JavaScript tooling (prettier and its plugins, jscpd, bindgen).  |
 | `npm run build`            | Builds the release wasm. The integration tests load it.                      |
 | `npm run test`             | Unit tests.                                                                  |
 | `npm run test:integration` | PocketIC tests, against the wasm of the last build.                          |
