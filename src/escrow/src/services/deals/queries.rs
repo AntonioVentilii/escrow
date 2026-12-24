@@ -1,7 +1,5 @@
 //! Reading deals.
 
-use core::cmp::Reverse;
-
 use candid::Principal;
 
 use crate::{
@@ -41,15 +39,16 @@ fn is_on_dispute_panel(deal: &Deal, caller: Principal) -> bool {
         .is_some_and(|dispute| dispute.panel.iter().any(|m| m.principal == caller))
 }
 
+/// The caller's deals, newest first. Ids grow with each deal, so the page
+/// is cut from the ids and only its deals are read: anyone can name a
+/// principal in a deal, and a long list must not cost it the call.
 #[must_use]
 pub fn list_for_caller(caller: Principal, page: Page) -> Vec<DealView> {
-    let mut matched: Vec<DealView> = deal_ids_of(caller)
+    page.of(deal_ids_of(caller).into_iter().rev())
         .into_iter()
         .filter_map(load_deal)
         .map(|d| DealView::from(&d))
-        .collect();
-    matched.sort_by_key(|d| Reverse(d.created_at_ns));
-    page.of(matched)
+        .collect()
 }
 
 /// Reduced view for claim/share-link pages: the deal's creator and
@@ -147,6 +146,17 @@ mod tests {
 
         let theirs = list_for_caller(other, Page::new(Some(0), Some(50)));
         assert!(!theirs.iter().any(|d| d.id == deal.id));
+    }
+
+    #[test]
+    fn list_cuts_the_page_from_the_newest_deal_on() {
+        let payer = test_principal(1);
+        let ids: Vec<_> = (0..4).map(|_| store_tip(payer).id).collect();
+        let page = list_for_caller(payer, Page::new(Some(1), Some(2)));
+        assert_eq!(
+            page.iter().map(|d| d.id).collect::<Vec<_>>(),
+            vec![ids[2], ids[1]]
+        );
     }
 
     #[test]
