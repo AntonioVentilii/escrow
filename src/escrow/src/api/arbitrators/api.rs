@@ -3,7 +3,9 @@ use ic_cdk::api::msg_caller;
 use ic_cdk_macros::{query, update};
 
 use super::{params::ListArbitratorsArgs, results::DeregisterArbitratorResult};
-use crate::{guards::caller_is_not_anonymous, services, types::arbitrator::ArbitratorProfile};
+use crate::{
+    api::Page, guards::caller_is_not_anonymous, services, types::arbitrator::ArbitratorProfile,
+};
 
 // ---------------------------------------------------------------------------
 // Update methods
@@ -48,10 +50,5 @@ pub fn list_arbitrators(
         min_score,
     }: ListArbitratorsArgs,
 ) -> Vec<ArbitratorProfile> {
-    services::arbitrators::list(&ListArbitratorsArgs {
-        offset,
-        limit,
-        status,
-        min_score,
-    })
+    services::arbitrators::list(status.as_ref(), min_score, Page::new(offset, limit))
 }

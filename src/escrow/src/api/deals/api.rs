@@ -13,6 +13,7 @@ use super::{
     },
 };
 use crate::{
+    api::Page,
     guards::caller_is_not_anonymous,
     services,
     types::deal::{DealId, Signature},
@@ -199,11 +200,7 @@ pub fn get_deal(deal_id: DealId) -> GetDealResult {
 #[query(guard = "caller_is_not_anonymous")]
 #[must_use]
 pub fn list_my_deals(ListMyDealsArgs { offset, limit }: ListMyDealsArgs) -> Vec<DealView> {
-    let offset_u64 = offset.unwrap_or(0);
-    let offset_usize = usize::try_from(offset_u64).unwrap_or(usize::MAX);
-    let limit_u64 = limit.unwrap_or(50).min(100);
-    let limit_usize = usize::try_from(limit_u64).unwrap_or(100);
-    services::deals::list_for_caller(msg_caller(), offset_usize, limit_usize)
+    services::deals::list_for_caller(msg_caller(), Page::new(offset, limit))
 }
 
 /// Reduced view for claim/share-link pages: limited info (no payer, no

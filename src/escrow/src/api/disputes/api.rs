@@ -11,7 +11,7 @@ use super::{
         GetPublicDisputeResult, OpenDisputeResult, SubmitEvidenceResult, WithdrawDisputeResult,
     },
 };
-use crate::{guards::caller_is_not_anonymous, services, types::dispute::DisputeId};
+use crate::{api::Page, guards::caller_is_not_anonymous, services, types::dispute::DisputeId};
 
 // ---------------------------------------------------------------------------
 // Update methods
@@ -132,12 +132,5 @@ pub fn list_my_disputes(
         phase,
     }: ListMyDisputesArgs,
 ) -> Vec<DisputeView> {
-    services::disputes::list_for_caller(
-        msg_caller(),
-        &ListMyDisputesArgs {
-            offset,
-            limit,
-            phase,
-        },
-    )
+    services::disputes::list_for_caller(msg_caller(), phase.as_ref(), Page::new(offset, limit))
 }
