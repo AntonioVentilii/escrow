@@ -25,9 +25,10 @@ $n{$ARGV} += () = /\x{2014}|\s\x{2013}\s/g;
 END { print "$n{$_} $_\n" for sort grep { $n{$_} } keys %n }
 PERL
 
-# Prints "<count> <file>" for every file with at least one.
+# Prints "<count> <file>" for every file with at least one. Reads whole files: a line can start or
+# end with the dash.
 counts() {
-  git ls-files -z | xargs -0 perl -CSD -ne "$COUNT_DASHES"
+  git ls-files -z | xargs -0 perl -0777 -CSD -ne "$COUNT_DASHES"
 }
 
 limit_of() {
@@ -46,9 +47,13 @@ case "${1:-}" in
   ;;
 esac
 
+# Read first: a failure inside the loop's input would pass for "no dashes".
+found_counts="$(counts)"
+
 status=0
 lowered=""
 while read -r found file; do
+  [[ -n "$file" ]] || continue
   limit="$(limit_of "$file")"
   if ((found > limit)); then
     echo "ERROR: $file has $found em dashes or spaced en dashes, the limit is $limit."
@@ -56,7 +61,7 @@ while read -r found file; do
     found="$limit"
   fi
   ((found == 0)) || lowered+="$found $file"$'\n'
-done < <(counts)
+done <<<"$found_counts"
 
 [[ "${1:-}" != "--update" ]] || printf '%s' "$lowered" >"$BASELINE"
 
