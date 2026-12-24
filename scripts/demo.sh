@@ -62,11 +62,15 @@ LEDGER_WASM="$LEDGER_DIR/ic-icrc1-ledger.wasm"
 if [[ ! -f "$LEDGER_WASM" ]]; then
   step "Downloading the ICRC ledger ($LEDGER_TAG)"
   mkdir -p "$LEDGER_DIR"
+  # The tests read the same cache and trust the file they find there, so it
+  # only gets its name once it is whole. The process id keeps two demos apart.
+  download="$LEDGER_WASM.$$"
   curl --silent --show-error --fail --location \
-    --output "$LEDGER_DIR/ic-icrc1-ledger.wasm.gz" \
+    --output "$download.gz" \
     "https://github.com/dfinity/ic/releases/download/$LEDGER_TAG/ic-icrc1-ledger.wasm.gz"
-  echo "$LEDGER_SHA  $LEDGER_DIR/ic-icrc1-ledger.wasm.gz" | shasum -a 256 -c - >/dev/null
-  gunzip -c "$LEDGER_DIR/ic-icrc1-ledger.wasm.gz" >"$LEDGER_WASM"
+  echo "$LEDGER_SHA  $download.gz" | shasum -a 256 -c - >/dev/null
+  gunzip "$download.gz"
+  mv "$download" "$LEDGER_WASM"
 fi
 
 # ---------------------------------------------------------------------------
