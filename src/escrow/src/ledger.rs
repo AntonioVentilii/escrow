@@ -402,8 +402,7 @@ impl LegRequest {
             (Some(PayoutSize::AtMostBalance), Some(fee)) => {
                 payout_within_balance(self.amount, deal_balance, fee).ok_or_else(|| {
                     EscrowError::TransferFailed(format!(
-                        "the deal subaccount holds {deal_balance}, nothing above the ledger fee \
-                         {fee}"
+                        "the deal subaccount holds {deal_balance}, not above the fee {fee}"
                     ))
                 })?
             }
