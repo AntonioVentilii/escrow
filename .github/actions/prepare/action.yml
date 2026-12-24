@@ -46,7 +46,7 @@ runs:
       shell: bash
       env:
         GITHUB_TOKEN: ${{ github.token }}
-      run: cargo binstall --no-confirm cargo-sort@1.0.9
+      run: scripts/setup cargo-sort
 
     - name: Install zizmor
       if: inputs.lint-tools == 'true'
