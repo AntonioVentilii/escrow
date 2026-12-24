@@ -1,16 +1,7 @@
-use candid::Principal;
-use ic_cdk::api::{canister_self, time};
+use ic_cdk::api::time;
 
-use super::{deals, disputes};
-use crate::{
-    api::deals::errors::EscrowError,
-    memory::{get_deal, lock_deal, next_expired_batch, with_deal},
-    types::{
-        deal::{Deal, DealId, DealStatus, Signature},
-        dispute::DisputeOpening,
-    },
-    validation::{apply_expiry_policy, tally_signatures, SignatureTally},
-};
+use super::deals;
+use crate::{api::deals::errors::EscrowError, memory::next_expired_batch, types::deal::DealId};
 
 /// Most expired deals one call handles, for the timer and for any caller of
 /// `process_expired_deals`: a larger `limit` is lowered to this.
@@ -21,25 +12,7 @@ pub const MAX_EXPIRED_BATCH: u32 = 50;
 /// starts after the last deal of the previous one, so deals whose dispatch
 /// keeps failing cannot hold back the others.
 ///
-/// Two flows depending on whether the deal has a bound recipient:
-///
-/// - **Tip flow** (`recipient = None`): no signatures apply (signing is bound-deal-only). The deal
-///   refunds to the payer, as tips always have on expiry. A tip whose claim payout is still
-///   unanswered is not refunded: that payout may have landed, so it is resent to its claimer
-///   ([`deals::finish_pending_payout`]). A claim whose payout failed left the tip unclaimed, so it
-///   refunds.
-/// - **Bound deal**: the deal's expiry policy (`apply_expiry_policy`) fills in any `Empty`
-///   signature (by default as `Yes`: the party that didn't act defaults to release); a signature a
-///   party gave always stands. The resulting tally dispatches:
-///   - both effective `Yes` → settle to recipient (via [`deals::execute_accept`] under a per-deal
-///     lock; bypasses `validate_can_accept`'s expiry rejection — the sweep IS the canonical
-///     post-expiry dispatcher).
-///   - both `No` → abort (via [`deals::execute_refund`] with `target_status = Aborted`, same lock
-///     pattern).
-///   - mixed → auto-open a dispute (via [`disputes::open`] with [`DisputeOpening::AtExpiry`], which
-///     bypasses the normal `Expired` gate). The opener is the party whose effective signature is
-///     `No`. When too few arbitrators are eligible to fill the deal's panel, the deal stays
-///     `Funded`, is marked with `awaiting_arbitrators_since_ns`, and the next sweep tries again.
+/// What happens to each deal is decided by [`deals::resolve_expired`].
 ///
 /// Safe to call repeatedly — idempotent and lock-guarded. Returns
 /// the list of deal IDs that were successfully dispatched.
@@ -51,131 +24,10 @@ pub async fn process_expired(limit: u32) -> Result<Vec<DealId>, EscrowError> {
     let mut processed = Vec::new();
 
     for deal_id in expired_ids {
-        if dispatch_one_expired(deal_id, now).await.is_ok() {
+        if deals::resolve_expired(deal_id, now).await.is_ok() {
             processed.push(deal_id);
         }
     }
 
     Ok(processed)
-}
-
-/// Inspects a single expired `Funded` deal and routes it to the
-/// terminal flow dictated by its signatures (bound deal) or directly
-/// to refund (tip). Used by the sweep loop above and by
-/// `services::deals::reclaim` for the bound-deal post-expiry path.
-pub(crate) async fn dispatch_one_expired(deal_id: DealId, now: u64) -> Result<(), EscrowError> {
-    let deal = get_deal(deal_id).ok_or(EscrowError::NotFound)?;
-
-    // Concurrent flip after the snapshot was taken — nothing to do.
-    if deal.status != DealStatus::Funded {
-        return Err(EscrowError::AlreadyFinalised);
-    }
-
-    // A payout that stopped after its first transfer, or a tip claim
-    // whose payout is unanswered, finishes as recorded, whatever the
-    // signatures or the expiry say now.
-    if let Some(finished) = deals::finish_pending_payout(deal_id, canister_self()).await {
-        return finished.map(|_| ());
-    }
-
-    // Tip flow: refund to payer (legacy behaviour). Signing is
-    // disabled for tips so signatures are irrelevant here. Same
-    // refund as `reclaim_deal`, so its first transfer is recorded in
-    // `pending_payout` before any second one.
-    if deal.recipient.is_none() {
-        let _lock = lock_deal(deal_id)?;
-        return deals::execute_refund(deal_id, &deal, canister_self(), DealStatus::Refunded)
-            .await
-            .map(|_| ());
-    }
-
-    // Bound deal: apply the deal's expiry policy + dispatch. The settle / abort
-    // branches call the private `execute_*` helpers directly under
-    // a freshly-acquired per-deal lock — going through the public
-    // `deals::accept` would re-validate `validate_can_accept`, which
-    // rejects expired deals. The expiry sweep IS the canonical
-    // post-expiry dispatcher and must bypass that validator. (There
-    // is no symmetric `deals::abort` public entry — abort is only
-    // ever a consequence of mutual `No`, dispatched here from the
-    // tally rather than as a standalone caller-facing primitive.)
-    //
-    // Mixed dispatches via `disputes::open`, which acquires its own lock.
-    let (eff_payer, eff_recipient) = apply_expiry_policy(
-        deal.expiry_policy,
-        &deal.payer_signature,
-        &deal.recipient_signature,
-    );
-    match tally_signatures(&eff_payer, &eff_recipient) {
-        SignatureTally::BothYes => {
-            let recipient = deal.recipient.expect("bound deal in dispatch_one_expired");
-            let _lock = lock_deal(deal_id)?;
-            deals::execute_accept(deal_id, &deal, recipient)
-                .await
-                .map(|_| ())
-        }
-        SignatureTally::BothNo => {
-            // Use the canister principal as the abort initiator —
-            // neither party "won", the system is just dispatching
-            // the agreed-upon outcome.
-            let _lock = lock_deal(deal_id)?;
-            deals::execute_refund(deal_id, &deal, canister_self(), DealStatus::Aborted)
-                .await
-                .map(|_| ())
-        }
-        SignatureTally::Mixed => {
-            // The party whose effective signature is `No` is the
-            // dispute's opener of record: the explicit `No`-signer, or
-            // the silent party when the policy counts silence as `No`.
-            let opener = no_signer_for_dispute(&eff_payer, &eff_recipient, &deal).ok_or(
-                EscrowError::ValidationError("Mixed tally at expiry has no No-signer".to_owned()),
-            )?;
-            let opened = disputes::open(opener, deal_id, now, DisputeOpening::AtExpiry).await;
-            if matches!(opened, Err(EscrowError::InsufficientArbitrators { .. })) {
-                mark_awaiting_arbitrators(deal_id, now);
-            }
-            opened.map(|_| ())
-        }
-        SignatureTally::Pending => Err(EscrowError::ValidationError(
-            "apply_expiry_policy should never leave Pending".to_owned(),
-        )),
-    }
-}
-
-/// Records that the deal waits for arbitrators, keeping the time of
-/// the first failed attempt; the first marking is a change of the
-/// deal, so it also sets `updated_at_ns` / `updated_by` (the canister).
-/// The deal stays `Funded` with its funds, and the next sweep tries
-/// again with the deal's panel size: its locked `panel_size`, or the
-/// canister default at that attempt when it has none, as for any
-/// dispute. The panel is never shrunk below that.
-fn mark_awaiting_arbitrators(deal_id: DealId, now: u64) {
-    with_deal(deal_id, |d| {
-        if d.awaiting_arbitrators_since_ns.is_none() {
-            d.awaiting_arbitrators_since_ns = Some(now);
-            d.updated_at_ns = Some(now);
-            d.updated_by = Some(canister_self());
-        }
-    });
-}
-
-/// Returns the principal of the party who explicitly signed `No`
-/// (i.e. the `Mixed` tally's dissenter). Used to attribute the
-/// system-opened dispute to the right party in the audit trail.
-///
-/// Order of precedence is fixed (payer first, then recipient) — the
-/// `Mixed` tally guarantees exactly one explicit `No`, so only one
-/// branch matches. Returns `None` if neither side has a `No`
-/// (defensive — `Mixed` shouldn't be reachable without one).
-fn no_signer_for_dispute(
-    payer_sig: &Signature,
-    recipient_sig: &Signature,
-    deal: &Deal,
-) -> Option<Principal> {
-    if matches!(payer_sig, Signature::No) {
-        return deal.payer;
-    }
-    if matches!(recipient_sig, Signature::No) {
-        return deal.recipient;
-    }
-    None
 }

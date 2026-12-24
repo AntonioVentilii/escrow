@@ -1,7 +1,10 @@
 use core::{cmp::Reverse, fmt::Write};
 
 use candid::Principal;
-use ic_cdk::{api::time, println};
+use ic_cdk::{
+    api::{canister_self, time},
+    println,
+};
 
 use super::{disputes, reliability};
 use crate::{
@@ -24,7 +27,7 @@ use crate::{
         dispute::{DisputeConfig, DisputeOpening},
         ledger_types::{Account, TransferLeg},
     },
-    validation,
+    validation::{self, SignatureTally},
 };
 
 // ---------------------------------------------------------------------------
@@ -535,8 +538,7 @@ pub async fn reclaim(
     // Tips (recipient unbound) keep the legacy unilateral refund
     // since signatures don't apply to tip flows.
     if deal.recipient.is_some() {
-        super::expiry::dispatch_one_expired(deal_id, now).await?;
-        return view(deal_id);
+        return resolve_expired(deal_id, now).await;
     }
 
     let _lock = lock_deal(deal_id)?;
@@ -674,31 +676,103 @@ async fn record_signature_and_dispatch(
     set_result?;
 
     let updated = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
-    if updated.status != DealStatus::Funded {
-        return Ok(DealView::from(&updated));
+    let tally =
+        validation::tally_signatures(&updated.payer_signature, &updated.recipient_signature);
+    dispatch_tally(&updated, tally, caller, now, DisputeOpening::ByParty).await
+}
+
+/// Ends a `Funded` two-party deal as the tally of its signatures says.
+///
+/// A mixed tally opens a dispute on behalf of `opener`. When that fails
+/// (`InsufficientArbitrators`, `AmountTooSmallForArbitration`) the deal
+/// stays `Funded` with its signatures: a party can sign again or call
+/// `open_dispute`, and the expiry sweep tries on every round.
+async fn dispatch_tally(
+    deal: &Deal,
+    tally: SignatureTally,
+    opener: Principal,
+    now: u64,
+    opening: DisputeOpening,
+) -> Result<DealView, EscrowError> {
+    match tally {
+        SignatureTally::BothYes => {
+            let recipient = deal.recipient.ok_or(EscrowError::NeitherPartySet)?;
+            let _lock = lock_deal(deal.id)?;
+            execute_accept(deal.id, deal, recipient).await
+        }
+        SignatureTally::BothNo => {
+            // At expiry nobody acted: the canister applies the outcome.
+            let actor = match opening {
+                DisputeOpening::ByParty => opener,
+                DisputeOpening::AtExpiry => canister_self(),
+            };
+            let _lock = lock_deal(deal.id)?;
+            execute_refund(deal.id, deal, actor, DealStatus::Aborted).await
+        }
+        SignatureTally::Mixed => {
+            disputes::open(opener, deal.id, now, opening).await?;
+            view(deal.id)
+        }
+        SignatureTally::Pending => Ok(DealView::from(deal)),
     }
-    match validation::tally_signatures(&updated.payer_signature, &updated.recipient_signature) {
-        validation::SignatureTally::BothYes => {
-            let recipient = updated.recipient.ok_or(EscrowError::NeitherPartySet)?;
-            let _lock = lock_deal(deal_id)?;
-            execute_accept(deal_id, &updated, recipient).await
-        }
-        validation::SignatureTally::BothNo => {
-            let _lock = lock_deal(deal_id)?;
-            execute_refund(deal_id, &updated, caller, DealStatus::Aborted).await
-        }
-        validation::SignatureTally::Mixed => {
-            // Auto-open a dispute. `disputes::open` acquires its own
-            // per-deal lock. If opening fails (e.g.
-            // `InsufficientArbitrators` / `AmountTooSmallForArbitration`)
-            // the signature is still recorded, the deal stays `Funded`,
-            // and the caller can retry by signing again or calling
-            // `open_dispute` explicitly.
-            disputes::open(caller, deal_id, now, DisputeOpening::ByParty).await?;
-            view(deal_id)
-        }
-        validation::SignatureTally::Pending => Ok(DealView::from(&updated)),
+}
+
+/// Ends an expired `Funded` deal, for the expiry sweep and for
+/// `reclaim_deal` on a two-party deal.
+///
+/// - A payout already under way finishes as recorded, whatever the signatures or the expiry say now
+///   ([`finish_pending_payout`]).
+/// - A tip carries no signatures: it refunds the payer.
+/// - A two-party deal has its missing signatures filled in by its expiry policy
+///   (`validation::apply_expiry_policy`), then the tally decides. The endpoints' own validators
+///   refuse an expired deal, so this does not go through them.
+pub(crate) async fn resolve_expired(deal_id: DealId, now: u64) -> Result<DealView, EscrowError> {
+    let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
+    if deal.status != DealStatus::Funded {
+        return Err(EscrowError::AlreadyFinalised);
     }
+    if let Some(finished) = finish_pending_payout(deal_id, canister_self()).await {
+        return finished;
+    }
+    let Some(recipient) = deal.recipient else {
+        let _lock = lock_deal(deal_id)?;
+        return execute_refund(deal_id, &deal, canister_self(), DealStatus::Refunded).await;
+    };
+
+    let (payer_signature, recipient_signature) = validation::apply_expiry_policy(
+        deal.expiry_policy,
+        &deal.payer_signature,
+        &deal.recipient_signature,
+    );
+    // Only a mixed tally uses the opener: the party whose signature, given
+    // or filled in, is `No`.
+    let opener = match payer_signature {
+        Signature::No => deal.payer.ok_or(EscrowError::PayerNotSet)?,
+        Signature::Yes | Signature::Empty => recipient,
+    };
+    let tally = validation::tally_signatures(&payer_signature, &recipient_signature);
+    let resolved = dispatch_tally(&deal, tally, opener, now, DisputeOpening::AtExpiry).await;
+    if matches!(resolved, Err(EscrowError::InsufficientArbitrators { .. })) {
+        mark_awaiting_arbitrators(deal_id, now);
+    }
+    resolved
+}
+
+/// Records that the deal waits for arbitrators, keeping the time of
+/// the first failed attempt; the first marking is a change of the
+/// deal, so it also sets `updated_at_ns` / `updated_by` (the canister).
+/// The deal stays `Funded` with its funds, and the next sweep tries
+/// again with the deal's panel size: its locked `panel_size`, or the
+/// canister default at that attempt when it has none, as for any
+/// dispute. The panel is never shrunk below that.
+fn mark_awaiting_arbitrators(deal_id: DealId, now: u64) {
+    with_deal(deal_id, |d| {
+        if d.awaiting_arbitrators_since_ns.is_none() {
+            d.awaiting_arbitrators_since_ns = Some(now);
+            d.updated_at_ns = Some(now);
+            d.updated_by = Some(canister_self());
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------

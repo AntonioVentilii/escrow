@@ -892,7 +892,7 @@ fn assert_no_deal_stored(escrow: &PicCanister) {
 // settle to recipient (silence = release). Both `reclaim_deal`
 // (manual, payer-initiated) and the `process_expired_deals`
 // housekeeping sweep dispatch through the same
-// `services::expiry::dispatch_one_expired` path so they produce
+// `services::deals::resolve_expired` path so they produce
 // identical settlement money flow.
 // ---------------------------------------------------------------------------
 
@@ -965,7 +965,7 @@ fn process_expired_deals_auto_settles_bound_deal_when_both_silent_at_expiry() {
     assert_eq!(processed, vec![deal.id]);
 
     // Same money flow as the manual reclaim path — both go through
-    // `services::expiry::dispatch_one_expired`.
+    // `services::deals::resolve_expired`.
     assert_eq!(
         ledger.balance_of_owner(recipient()) - recipient_pre,
         amount - escrow_fee + dc_half - lf,

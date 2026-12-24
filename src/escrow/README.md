@@ -356,7 +356,7 @@ All three are gated by `caller_is_controller`. Non-controller callers are reject
 | `services/disputes.rs`       | Dispute lifecycle (open, submit_evidence, cast_vote, finalize, withdraw, queries) + tally + panel selection + auto-finalize sweep                                |
 | `services/arbitrators.rs`    | Arbitrator registry service (register / deregister / get / list)                                                                                                 |
 | `services/admin.rs`          | Controller-only treasury wrappers (`treasury_balance`, `treasury_withdraw`, `collect_escrow_fees`) for the canister-owned treasury subaccount                    |
-| `services/expiry.rs`         | Expired-deal dispatcher: tip → refund payer; bound → expiry policy + tally → settle / abort / open-dispute. Skips `Disputed`.                                    |
+| `services/expiry.rs`         | The expiry sweep: takes the expired deals in turn and has `services/deals.rs` end each one. Skips `Disputed`.                                                    |
 | `services/housekeeping.rs`   | Two repeating timers: expiry sweep (every 5 min) + dispute auto-finalize (every 5 min), with independent re-entrancy guards                                      |
 | `services/icrc7.rs`          | ICRC-7 service logic (token metadata, ownership, pagination, transfer rejection)                                                                                 |
 | `services/reliability.rs`    | Reliability score as payer or recipient, and the open-deal limits `create_deal` applies (lower for principals without a score)                                   |
