@@ -1,6 +1,6 @@
 //! What happens while a dispute is open: rounds, evidence, who sees what, upgrades.
 
-use candid::{Nat, Principal};
+use candid::{decode_one, encode_one, Nat, Principal};
 use escrow::{
     api::{
         deals::{
@@ -257,6 +257,35 @@ fn a_party_opens_a_dispute_once_and_before_the_deal_expires() {
         matches!(refused, OpenDisputeResult::Err(EscrowError::Expired)),
         "{refused:?}"
     );
+}
+
+#[test]
+fn two_parties_opening_at_once_open_one_dispute() {
+    let env = Env::with_ledger_on_another_subnet();
+    let deal = env.funded_deal();
+    let submit = |who| {
+        env.pic
+            .submit_call(
+                env.escrow.canister_id(),
+                who,
+                "open_dispute",
+                encode_one(OpenDisputeArgs { deal_id: deal.id }).expect("encode"),
+            )
+            .expect("submit open_dispute")
+    };
+
+    let calls = [submit(payer()), submit(recipient())];
+
+    let opened = calls
+        .into_iter()
+        .map(|call| env.pic.await_call(call).expect("escrow reply"))
+        .filter(|reply| {
+            let result: OpenDisputeResult = decode_one(reply).expect("decode");
+            matches!(result, OpenDisputeResult::Ok(_))
+        })
+        .count();
+    assert_eq!(opened, 1);
+    assert_eq!(env.my_disputes(payer()).len(), 1);
 }
 
 #[test]
