@@ -210,9 +210,9 @@ lands, and a retry skips what is already recorded:
 
 - Deal settlement and refund (`execute_accept` / `execute_refund`)
   store the first transfer in `Deal.pending_payout` before the second
-  one runs. From the moment the first transfer is sent until the last
-  one lands (`validation::payout_under_way`) the deal can only finish
-  that payout: `finish_pending_payout` runs first in `accept_deal`,
+  one runs. From the moment both parties signed the same, or a first
+  transfer is sent, until the last one lands (`validation::decided_outcome`)
+  the deal can only finish that payout: `finish_pending_payout` runs first in `accept_deal`,
   `reclaim_deal`, a repeated signature and the expiry sweep, and
   `validate_no_pending_payout` refuses another signature and a dispute.
 - A cancel or reject of a `Created` deal (`execute_terminate`) returns

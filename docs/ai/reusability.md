@@ -35,15 +35,15 @@ What each accessor guarantees is in
 
 ### Rules, `validation.rs`
 
-| Item                                                                                                                                                                       | What it does                                             |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `validate_can_*`                                                                                                                                                           | One gate per state-machine edge.                         |
-| `validate_create`, `validate_metadata`, `validate_min_amount`, `validate_min_tip_amount`, `validate_panel_size_choice`, `validate_expiry_policy_choice`, `resolve_parties` | The arguments of `create_deal`.                          |
-| `validate_evidence`, `validate_evidence_count`                                                                                                                             | A piece of evidence and its cap.                         |
-| `validate_config`, `validate_dispute_config`, `validate_allowed_ledger_count`                                                                                              | What a controller may configure.                         |
-| `payout_under_way`, `validate_no_pending_payout`, `pending_tip_claimer`                                                                                                    | What a half-done payout allows.                          |
-| `tally_signatures`, `SignatureTally`, `apply_expiry_policy`                                                                                                                | Which outcome two signatures give, before and at expiry. |
-| `is_fee_collectable`                                                                                                                                                       | Whether what a deal left behind belongs to the operator. |
+| Item                                                                                                                                                                       | What it does                                                    |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `validate_can_*`                                                                                                                                                           | One gate per state-machine edge.                                |
+| `validate_create`, `validate_metadata`, `validate_min_amount`, `validate_min_tip_amount`, `validate_panel_size_choice`, `validate_expiry_policy_choice`, `resolve_parties` | The arguments of `create_deal`.                                 |
+| `validate_evidence`, `validate_evidence_count`                                                                                                                             | A piece of evidence and its cap.                                |
+| `validate_config`, `validate_dispute_config`, `validate_allowed_ledger_count`                                                                                              | What a controller may configure.                                |
+| `decided_outcome`, `validate_no_pending_payout`, `pending_tip_claimer`                                                                                                     | Which outcome a deal can no longer leave, and what that allows. |
+| `tally_signatures`, `SignatureTally`, `apply_expiry_policy`                                                                                                                | Which outcome two signatures give, before and at expiry.        |
+| `is_fee_collectable`                                                                                                                                                       | Whether what a deal left behind belongs to the operator.        |
 
 ### Everything else
 
@@ -61,7 +61,7 @@ What each accessor guarantees is in
 | `execute_accept`, `execute_refund`                                                  | `services/deals/payout.rs`                 | Pay out a funded deal without a panel.                         |
 | `resolve_expired`, `dispatch_tally`                                                 | `services/deals/`                          | End a deal by its signatures, at expiry or when a party signs. |
 | `compute_deal_fees`, `Config::fees_for`                                             | `services/deals/fees.rs`, `types/state.rs` | The fee snapshot of a deal.                                    |
-| `finish_pending_payout`                                                             | `services/deals/payout.rs`                 | Finishes a payout that stopped halfway.                        |
+| `finish_pending_payout`                                                             | `services/deals/payout.rs`                 | Pays the outcome of a decided deal.                            |
 | `ReliabilityScore`, `compute`                                                       | `services/reliability.rs`                  | A principal's score.                                           |
 
 ## Types and constants
