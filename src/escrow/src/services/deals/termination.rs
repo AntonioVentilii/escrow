@@ -134,9 +134,8 @@ fn create_deposit_refund(deposit: u128, balance: u128, ledger_fee: u128) -> Opti
 /// unfairly penalise the non-rejecting side. The operator's revenue
 /// model fires only on the post-funding terminal states reached
 /// without arbitration (`Settled`, `Refunded`, `Aborted`); an
-/// arbitrated outcome pays the panel from the reserves instead, and
-/// pre-funding terminations are a wash with the operator absorbing
-/// the outgoing ledger fees. The `creation_fee` is already in the
+/// arbitrated outcome pays the panel from the reserves instead. The
+/// `creation_fee` is already in the
 /// treasury subaccount and stays there (forfeited by design).
 ///
 /// The payer's return and the recipient's are two transfers, not

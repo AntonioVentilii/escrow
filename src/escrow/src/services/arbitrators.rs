@@ -72,9 +72,8 @@ pub fn set_status(
     .ok_or(EscrowError::NotFound)
 }
 
-/// Self-deregister. Caller's profile flips to `Deregistered`. In-flight
-/// assignments are honoured (a non-vote then counts as `Vote::Abstain`
-/// at finalize time).
+/// Self-deregister. Caller's profile flips to `Deregistered`: votes
+/// already cast stand, and no other can be cast.
 ///
 /// Returns `EscrowError::NotFound` if the caller isn't registered.
 /// Idempotent: calling on an already-deregistered profile returns the
