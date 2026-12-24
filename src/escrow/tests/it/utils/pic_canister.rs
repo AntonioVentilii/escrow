@@ -91,19 +91,6 @@ pub trait PicCanisterTrait {
             .unwrap()
             .to_owned()
     }
-
-    /// The path to the wasm after `dfx deploy`.  Expects the Wasm to be gzipped.
-    ///
-    /// If not already gzipped, please add this to the canister declaration in `dfx.json`: `"gzip":
-    /// true`
-    #[expect(dead_code)]
-    fn dfx_wasm_path(name: &str) -> String {
-        Self::workspace_dir()
-            .join(format!(".dfx/local/canisters/{name}/{name}.wasm.gz"))
-            .to_str()
-            .unwrap()
-            .to_owned()
-    }
 }
 
 /// A typical canister running on `PocketIC`.
@@ -143,156 +130,50 @@ impl PicCanisterTrait for PicCanister {
     }
 }
 
-/// Canister installer, using the builder pattern, for use in test environmens using `PocketIC`.
+/// Installs a canister on `PocketIC` from its cargo build.
 ///
-/// # Example
-/// For a default test environment:
 /// ```
-/// let pic_canister = BackendBuilder::default().deploy();
-/// ```
-/// To add a backend canister to an existing `PocketIC`:
-/// ```
-/// let pic = PocketIc::new();
-/// let canister_id = BackendBuilder::default().deploy_to(&pic);
-/// ```
-/// To redeploy an existing canister:
-/// ```
-/// // First deployment:
-/// let (pic, canister_id) = BackendBuilder::default().deploy();
-/// // Subsequent deployment:
-/// let canister_id = BackendBuilder::default().with_canister(canister_id).deploy_to(&pic);
-/// ```
-/// To customise the deployment, use the `.with_*` modifiers.  E.g.:
-/// ```
-/// let (pic, canister_id) = BackendBuilder::default()
-///    .with_wasm("path/to/ic_chainfusion_signer.wasm")
-///    .with_arg(vec![1, 2, 3])
-///    .with_controllers(vec![Principal::from_text("controller").unwrap()])
-///    .with_cycles(1_000_000_000_000)
-///    .deploy();
+/// let pic = Arc::new(PocketIc::new());
+/// let escrow = PicCanisterBuilder::new("escrow")
+///     .with_controllers(vec![admin])
+///     .deploy_to(&pic);
 /// ```
 #[derive(Debug)]
 pub struct PicCanisterBuilder {
-    /// Canister ID of the backend canister.  If not set, a new canister will be created.
-    pub canister_id: Option<Principal>,
-    /// Cycles to add to the backend canister.
-    pub cycles: u128,
-    /// Path to the backend wasm file.
-    pub wasm_path: String,
-    /// Argument to pass to the backend canister.
-    pub arg: Vec<u8>,
-    /// Controllers of the backend canister.
-    ///
-    /// If the list is not specified, controllers will be unchnaged from the `PocketIc` defaults.
-    pub controllers: Option<Vec<Principal>>,
+    wasm_path: String,
+    /// `None` keeps the default controller of `PocketIc`.
+    controllers: Option<Vec<Principal>>,
 }
 
-#[expect(dead_code)]
 impl PicCanisterBuilder {
-    /// The default number of cycles to add to the backend canister on deployment.
-    ///
-    /// To override, please use `with_cycles()`.
-    pub const DEFAULT_CYCLES: u128 = 2_000_000_000_000;
-
-    /// The default argument to pass to the backend canister:  `()`.
-    ///
-    /// To override, please use `with_arg()`.
-    pub fn default_arg() -> Vec<u8> {
-        encode_one(()).unwrap()
-    }
+    /// Cycles a canister is created with.
+    const CYCLES: u128 = 2_000_000_000_000;
 
     pub fn new(wasm_name: &str) -> Self {
         Self {
             wasm_path: PicCanister::cargo_wasm_path(wasm_name),
-            ..Self::default()
+            controllers: None,
         }
     }
 
-    /// Sets a custom argument for the backend canister.
-    pub fn with_arg(mut self, arg: Vec<u8>) -> Self {
-        self.arg = arg;
-        self
-    }
-
-    /// Sets custom controllers for the backend canister.
     pub fn with_controllers(mut self, controllers: Vec<Principal>) -> Self {
         self.controllers = Some(controllers);
         self
     }
 
-    /// Reads the backend Wasm bytes from the configured path.
-    fn wasm_bytes(&self) -> Vec<u8> {
-        fs::read(self.wasm_path.clone())
-            .unwrap_or_else(|_| panic!("Could not find the backend wasm: {}", self.wasm_path))
-    }
-
-    /// Get or create canister.
-    fn canister_id(&mut self, pic: &PocketIc) -> Principal {
-        if let Some(canister_id) = self.canister_id {
-            canister_id
-        } else {
-            let canister_id = pic.create_canister();
-            self.canister_id = Some(canister_id);
-            canister_id
-        }
-    }
-
-    /// Add cycles to the backend canister.
-    fn add_cycles(&mut self, pic: &PocketIc) {
-        if self.cycles > 0 {
-            let canister_id = self.canister_id(pic);
-            pic.add_cycles(canister_id, self.cycles);
-        }
-    }
-
-    /// Install the backend canister.
-    fn install(&mut self, pic: &PocketIc) {
-        let wasm_bytes = self.wasm_bytes();
-        let canister_id = self.canister_id(pic);
-        let arg = self.arg.clone();
-        pic.install_canister(canister_id, wasm_bytes, arg, None);
-    }
-
-    /// Set controllers of the backend canister.
-    fn set_controllers(&mut self, pic: &PocketIc) {
-        if let Some(controllers) = self.controllers.clone() {
-            let canister_id = self.canister_id(pic);
+    pub fn deploy_to(self, pic: &Arc<PocketIc>) -> PicCanister {
+        let wasm_bytes = fs::read(&self.wasm_path)
+            .unwrap_or_else(|_| panic!("Could not find the wasm: {}", self.wasm_path));
+        let canister_id = pic.create_canister();
+        pic.add_cycles(canister_id, Self::CYCLES);
+        pic.install_canister(canister_id, wasm_bytes, encode_one(()).unwrap(), None);
+        if let Some(controllers) = self.controllers {
             pic.set_controllers(canister_id, None, controllers)
                 .expect("Test setup error: Failed to set controllers");
         }
-    }
-
-    /// Setup the backend canister.
-    pub fn deploy_to(mut self, pic: &Arc<PocketIc>) -> PicCanister {
-        let canister_id = if let Some(id) = self.canister_id {
-            if !pic.canister_exists(id) {
-                pic.create_canister_with_id(None, None, id)
-                    .expect("Failed to create canister with pre-assigned ID");
-            }
-            id
-        } else {
-            pic.create_canister()
-        };
-        self.canister_id = Some(canister_id);
-
-        self.add_cycles(pic);
-        self.install(pic);
-        self.set_controllers(pic);
         PicCanister {
             pic: pic.clone(),
             canister_id,
-        }
-    }
-}
-
-impl Default for PicCanisterBuilder {
-    fn default() -> Self {
-        Self {
-            canister_id: None,
-            cycles: Self::DEFAULT_CYCLES,
-            wasm_path: "unspecified.wasm".to_owned(),
-            arg: Self::default_arg(),
-            controllers: None,
         }
     }
 }

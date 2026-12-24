@@ -110,12 +110,6 @@ pub fn token_holder(account: &Account) -> Option<Principal> {
     is_default_subaccount(&account.subaccount).then_some(account.owner)
 }
 
-/// Returns `true` if `account` matches the token owner of `deal`.
-#[must_use]
-pub fn account_owns_token(account: &Account, deal: &Deal) -> bool {
-    token_holder(account) == Some(token_owner(deal).owner)
-}
-
 /// Checks whether a subaccount is the default (None or all-zeros).
 ///
 /// Per ICRC-1, `None` and `Some([0; 32])` denote the same default account.
@@ -218,8 +212,8 @@ mod tests {
     use candid::{Nat, Principal};
 
     use super::{
-        account_owns_token, collection_metadata, deal_to_metadata, is_default_subaccount,
-        token_owner, Value, COLLECTION_NAME,
+        collection_metadata, deal_to_metadata, is_default_subaccount, token_holder, token_owner,
+        Value, COLLECTION_NAME,
     };
     use crate::types::{
         asset::Asset,
@@ -367,45 +361,15 @@ mod tests {
         assert!(token_owner(&deal).subaccount.is_none());
     }
 
-    // --- account_owns_token ---
+    // --- token_holder ---
 
     #[test]
-    fn matching_principal_owns_token() {
-        let payer = test_principal(1);
-        let deal = make_deal(DealStatus::Created, Some(payer), None);
-        let account = Account::of(payer);
-        assert!(account_owns_token(&account, &deal));
-    }
-
-    #[test]
-    fn account_with_subaccount_never_owns() {
-        let payer = test_principal(1);
-        let deal = make_deal(DealStatus::Created, Some(payer), None);
-        let account = Account {
-            owner: payer,
-            subaccount: Some(vec![1_u8; 32]),
-        };
-        assert!(!account_owns_token(&account, &deal));
-    }
-
-    #[test]
-    fn account_with_zero_subaccount_owns() {
-        let payer = test_principal(1);
-        let deal = make_deal(DealStatus::Created, Some(payer), None);
-        let account = Account {
-            owner: payer,
-            subaccount: Some(vec![0_u8; 32]),
-        };
-        assert!(account_owns_token(&account, &deal));
-    }
-
-    #[test]
-    fn different_principal_does_not_own() {
-        let payer = test_principal(1);
-        let other = test_principal(2);
-        let deal = make_deal(DealStatus::Created, Some(payer), None);
-        let account = Account::of(other);
-        assert!(!account_owns_token(&account, &deal));
+    fn only_the_default_account_holds_the_tokens_of_its_owner() {
+        let owner = test_principal(1);
+        let account = |subaccount| Account { owner, subaccount };
+        assert_eq!(token_holder(&account(None)), Some(owner));
+        assert_eq!(token_holder(&account(Some(vec![0; 32]))), Some(owner));
+        assert_eq!(token_holder(&account(Some(vec![1; 32]))), None);
     }
 
     // --- is_default_subaccount ---
