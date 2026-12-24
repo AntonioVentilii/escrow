@@ -2,7 +2,7 @@
 
 use core::time::Duration;
 
-use candid::{decode_one, encode_one, Principal};
+use candid::{encode_one, Principal};
 use escrow::{
     api::{
         deals::{errors::EscrowError, results::DealView},
@@ -17,7 +17,7 @@ use escrow::{
 
 use super::{arbitrators, paid_seats, recorded_seat_fee, Env, AMOUNT, PAST_EVIDENCE, PAST_VOTING};
 use crate::utils::{
-    pic_canister::PicCanisterTrait,
+    pic_canister::{tick_until, PicCanisterTrait},
     setup::{claimer, payer, recipient, INITIAL_BALANCE},
     unanswered::land_as_escrow,
 };
@@ -58,7 +58,6 @@ fn withdraw_pays_reduced_fee_and_returns_the_rest_of_the_reserves() {
 fn withdraw_retry_after_ledger_failure_keeps_the_recorded_agreement() {
     let env = Env::new();
     let lf = env.ledger.fee;
-    let ledger_controller = Principal::from_slice(&[10, 0, 1]);
     let deal = env.funded_deal();
     let reserve = deal.fees.dispute_reserve_per_party;
     let dispute_id = env.open_dispute(deal.id);
@@ -67,9 +66,7 @@ fn withdraw_retry_after_ledger_failure_keeps_the_recorded_agreement() {
     // Both parties agree the deal concluded correctly, but the ledger
     // is down: the agreement is recorded and the payouts fail.
     env.propose_withdraw(payer(), dispute_id, Vote::ConcludedCorrectly);
-    env.pic
-        .stop_canister(env.ledger.principal(), Some(ledger_controller))
-        .expect("stop ledger");
+    env.ledger.stop();
     let failed: WithdrawDisputeResult = env
         .escrow
         .update(
@@ -84,9 +81,7 @@ fn withdraw_retry_after_ledger_failure_keeps_the_recorded_agreement() {
     assert!(matches!(failed, WithdrawDisputeResult::Err(_)));
 
     // The payer then tries to flip the agreement, which retries it.
-    env.pic
-        .start_canister(env.ledger.principal(), Some(ledger_controller))
-        .expect("start ledger");
+    env.ledger.start();
     env.propose_withdraw(payer(), dispute_id, Vote::IncorrectlyConcluded);
 
     let pool = 2 * reserve * u128::from(deal.fees.withdraw_fee_pct) / 100;
@@ -112,9 +107,7 @@ fn agreed_but_unpaid(env: &Env) -> (DealView, DisputeId) {
     let deal = env.funded_deal();
     let dispute_id = env.open_dispute(deal.id);
     env.propose_withdraw(payer(), dispute_id, Vote::ConcludedCorrectly);
-    env.pic
-        .stop_canister(env.ledger.principal(), Some(env.ledger.controller))
-        .expect("stop ledger");
+    env.ledger.stop();
     let failed: WithdrawDisputeResult = env
         .escrow
         .update(
@@ -129,7 +122,7 @@ fn agreed_but_unpaid(env: &Env) -> (DealView, DisputeId) {
     assert!(matches!(failed, WithdrawDisputeResult::Err(_)));
     env.advance(PAST_EVIDENCE);
     env.settle_sweeps();
-    env.start_ledger();
+    env.ledger.start();
     assert_eq!(env.deal(deal.id).status, DealStatus::Disputed);
     (deal, dispute_id)
 }
@@ -199,22 +192,16 @@ fn withdraw_retried_after_a_partial_panel_payout_leaves_nothing_when_the_ledger_
     // The parties agree; the ledger stops once the first arbitrator
     // has been paid.
     env.propose_withdraw(payer(), dispute_id, Vote::ConcludedCorrectly);
-    let message = env
-        .pic
-        .submit_call(
-            env.escrow.canister_id(),
-            recipient(),
-            "withdraw_dispute",
-            encode_one(WithdrawDisputeArgs {
-                dispute_id,
-                proposal: Some(Vote::ConcludedCorrectly),
-            })
-            .expect("encode"),
-        )
-        .expect("submit withdraw_dispute");
+    let message = env.escrow.submit(
+        recipient(),
+        "withdraw_dispute",
+        WithdrawDisputeArgs {
+            dispute_id,
+            proposal: Some(Vote::ConcludedCorrectly),
+        },
+    );
     env.stop_ledger_after_the_first_panel_payout();
-    let reply = env.pic.await_call(message).expect("escrow reply");
-    let stopped: WithdrawDisputeResult = decode_one(&reply).expect("decode");
+    let stopped: WithdrawDisputeResult = env.escrow.reply(message);
     assert!(
         matches!(stopped, WithdrawDisputeResult::Err(_)),
         "{stopped:?}"
@@ -225,7 +212,7 @@ fn withdraw_retried_after_a_partial_panel_payout_leaves_nothing_when_the_ledger_
     // The ledger comes back with a higher fee.
     let new_fee = old_fee * 2;
     env.ledger.set_transfer_fee(new_fee);
-    env.start_ledger();
+    env.ledger.start();
     env.propose_withdraw(recipient(), dispute_id, Vote::ConcludedCorrectly);
 
     let pool = 2 * reserve * u128::from(deal.fees.withdraw_fee_pct) / 100;
@@ -380,28 +367,17 @@ fn the_unused_reserve_goes_back_once_when_the_main_payout_is_retried() {
 
     // The ledger stops once the payer has its half of the unused reserve,
     // before the recipient is paid.
-    let message = env
-        .pic
-        .submit_call(
-            env.escrow.canister_id(),
-            recipient(),
-            "withdraw_dispute",
-            encode_one(WithdrawDisputeArgs {
-                dispute_id,
-                proposal: Some(Vote::ConcludedCorrectly),
-            })
-            .expect("encode"),
-        )
-        .expect("submit withdraw_dispute");
-    for _ in 0..300 {
-        if env.balance(payer()) > payer_before {
-            break;
-        }
-        env.pic.tick();
-    }
+    let message = env.escrow.submit(
+        recipient(),
+        "withdraw_dispute",
+        WithdrawDisputeArgs {
+            dispute_id,
+            proposal: Some(Vote::ConcludedCorrectly),
+        },
+    );
+    tick_until(&env.pic, || env.balance(payer()) > payer_before);
     env.ledger.stop();
-    let reply = env.pic.await_call(message).expect("escrow reply");
-    let stopped: WithdrawDisputeResult = decode_one(&reply).expect("decode");
+    let stopped: WithdrawDisputeResult = env.escrow.reply(message);
     assert!(
         matches!(stopped, WithdrawDisputeResult::Err(_)),
         "{stopped:?}"

@@ -36,7 +36,7 @@ use serde::de::DeserializeOwned;
 
 use crate::utils::{
     icrc_ledger::{IcrcLedger, IcrcLedgerBuilder},
-    pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
+    pic_canister::{tick_until, PicCanister, PicCanisterBuilder, PicCanisterTrait},
     setup::{admin, bound_deal_args, get_deal, payer, recipient, CREATION_FEE},
 };
 
@@ -259,18 +259,9 @@ fn stop_ledger_between_transfers<R: CandidType + DeserializeOwned>(
     message: RawMessageId,
     first_transfer_landed: impl Fn() -> bool,
 ) -> R {
-    let ledger_controller = Principal::from_slice(&[10, 0, 1]);
-    for _ in 0..200 {
-        if first_transfer_landed() {
-            break;
-        }
-        pic.tick();
-    }
-    assert!(first_transfer_landed(), "the first transfer never landed");
-    pic.stop_canister(ledger.principal(), Some(ledger_controller))
-        .expect("stop ledger");
+    tick_until(pic, first_transfer_landed);
+    ledger.stop();
     let reply = pic.await_call(message).expect("escrow reply");
-    pic.start_canister(ledger.principal(), Some(ledger_controller))
-        .expect("start ledger");
+    ledger.start();
     decode_one(&reply).expect("decode")
 }

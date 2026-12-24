@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use candid::{decode_one, encode_one, Principal};
+use candid::Principal;
 use escrow::{
     api::{
         deals::{
@@ -208,21 +208,17 @@ fn concurrent_creates_cannot_pass_the_open_deal_cap_together() {
     // One slot is left. Both calls pass the first check while the other
     // waits on the ledger; only one may take the slot.
     let submit = || {
-        pic.submit_call(
-            escrow.canister_id(),
+        escrow.submit(
             creator(),
             "create_deal",
-            encode_one(deal_args(&pic, &ledger, creator(), Some(counterparty()))).expect("encode"),
+            deal_args(&pic, &ledger, creator(), Some(counterparty())),
         )
-        .expect("submit create_deal")
     };
     let first = submit();
     let second = submit();
     let results: Vec<CreateDealResult> = [first, second]
         .into_iter()
-        .map(|message| {
-            decode_one(&pic.await_call(message).expect("create_deal reply")).expect("decode")
-        })
+        .map(|message| escrow.reply(message))
         .collect();
 
     let created = results
