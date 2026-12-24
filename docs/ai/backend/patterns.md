@@ -421,6 +421,11 @@ relevant `validate_can_*` function in `validation.rs`. Reason: those
 checks need access to the deal record, which the guard signature
 doesn't allow.
 
+## List endpoints
+
+A list endpoint takes an optional `offset` and `limit` and cuts its result with `api::Page`, which holds
+the default and the maximum. An offset past the end gives an empty page, however large it is.
+
 ## Subaccounts
 
 Each deal gets a deterministic 32-byte subaccount derived from its
