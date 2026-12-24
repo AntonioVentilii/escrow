@@ -41,11 +41,19 @@ For iterating locally against a fresh dfx replica.
 (`umxj5-niaaa-aaaae-af2sq-cai`).
 
 ```bash
+dfx canister stop escrow --network staging
 npm run deploy:staging
+dfx canister start escrow --network staging
 ```
 
 Wraps `dfx deploy --network staging --upgrade-unchanged`. Requires
 controller credentials in your local dfx identity.
+
+**Stop the canister first.** `dfx deploy` does not. Stopping waits for the
+calls that are waiting on a ledger; an upgrade in the middle of one loses
+what its reply would have done, and a `create_deal` cut there can leave a
+deal that says its creator paid when it did not. The canister stays stopped
+after the upgrade, also when it fails: always run the `start`.
 
 > [!IMPORTANT]
 > Don't run this from an agent. Surface the request to the user.
@@ -53,8 +61,12 @@ controller credentials in your local dfx identity.
 ## Production
 
 ```bash
+dfx canister stop escrow --ic
 npm run deploy:prod
+dfx canister start escrow --ic
 ```
+
+The first deploy has nothing to stop or start.
 
 Wraps `dfx deploy --ic --upgrade-unchanged`.
 
