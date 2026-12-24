@@ -18,7 +18,8 @@ use crate::{
     subaccounts::{deal_account, derive_deal_subaccount, treasury_account},
     types::{
         deal::{
-            Consent, Deal, DealFees, DealId, DealMetadata, DealStatus, PendingPayout, Signature,
+            Consent, Deal, DealFees, DealId, DealMetadata, DealStatus, Party, PendingPayout,
+            Signature,
         },
         dispute::DisputeConfig,
         ledger_types::{Account, TransferLeg},
@@ -453,9 +454,10 @@ pub async fn accept(
     claim_code: Option<String>,
 ) -> Result<DealView, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
-    // A tip's claimer whose payout is still unanswered retries it here,
-    // after expiry too: the claim was made in time.
-    if is_party(&deal, caller) || validation::pending_tip_claimer(&deal) == Some(caller) {
+    // Only the parties may push a half-paid deal to the end, since the
+    // answer is the full `DealView`. A tip's claimer whose payout is still unanswered retries it
+    // here, after expiry too: the claim was made in time.
+    if deal.party(caller).is_some() || validation::pending_tip_claimer(&deal) == Some(caller) {
         if let Some(finished) = finish_pending_payout(deal_id, caller, now).await {
             return finished;
         }
@@ -481,7 +483,14 @@ pub async fn accept(
     // so a tip whose payout failed is still a tip on the next claim.
     // Tips have no payer-side signature concept so no tally applies.
     if deal.recipient.is_some() && deal.payer.is_some() {
-        return record_signature_and_dispatch(deal_id, caller, false, Signature::Yes, now).await;
+        return record_signature_and_dispatch(
+            deal_id,
+            caller,
+            Party::Recipient,
+            Signature::Yes,
+            now,
+        )
+        .await;
     }
 
     let _lock = lock_deal(deal_id)?;
@@ -494,7 +503,7 @@ pub async fn reclaim(
     now: u64,
 ) -> Result<DealView, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
-    if is_party(&deal, caller) {
+    if deal.party(caller).is_some() {
         if let Some(finished) = finish_pending_payout(deal_id, caller, now).await {
             return finished;
         }
@@ -563,7 +572,7 @@ pub async fn consent(
 ) -> Result<DealView, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
 
-    let is_payer = validation::validate_can_consent(&deal, caller, now)?;
+    let party = validation::validate_can_consent(&deal, caller, now)?;
 
     // Idempotent short-circuit: caller already consented (and, if
     // they were the counterparty, already deposited their
@@ -574,12 +583,7 @@ pub async fn consent(
     // generous open allowance could otherwise be drained by
     // accidental (UI retry) or malicious repeated calls, each
     // pulling another deposit.
-    let already_consented = if is_payer {
-        matches!(deal.payer_consent, Consent::Accepted)
-    } else {
-        matches!(deal.recipient_consent, Consent::Accepted)
-    };
-    if already_consented {
+    if *deal.consent_of(party) == Consent::Accepted {
         return Ok(DealView::from(&deal));
     }
 
@@ -593,16 +597,16 @@ pub async fn consent(
     // `Created` to `Funded`, putting the deal in the two-signature
     // tally state.
     let _lock = lock_deal(deal_id)?;
-    execute_counterparty_consent(deal_id, &deal, caller, is_payer, now).await
+    execute_counterparty_consent(deal_id, &deal, caller, party, now).await
 }
 
 pub async fn reject(caller: Principal, deal_id: DealId, now: u64) -> Result<DealView, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
 
-    let is_payer = validation::validate_can_reject(&deal, caller)?;
+    let party = validation::validate_can_reject(&deal, caller)?;
 
     let _lock = lock_deal(deal_id)?;
-    execute_terminate_with_reject(deal_id, caller, now, is_payer).await
+    execute_terminate_with_reject(deal_id, caller, now, party).await
 }
 
 /// Records the caller's settlement signature on a `Funded` bound
@@ -638,15 +642,16 @@ pub async fn sign(
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
     // Signing the same again is how a party retries a payout that failed.
     // One that is under way finishes; another signature is refused below.
-    let repeated = (deal.payer == Some(caller) && deal.payer_signature == vote)
-        || (deal.recipient == Some(caller) && deal.recipient_signature == vote);
-    if repeated {
+    if deal
+        .party(caller)
+        .is_some_and(|party| *deal.signature_of(party) == vote)
+    {
         if let Some(finished) = finish_pending_payout(deal_id, caller, now).await {
             return finished;
         }
     }
-    let is_payer = validation::validate_can_sign(&deal, caller, now)?;
-    record_signature_and_dispatch(deal_id, caller, is_payer, vote, now).await
+    let party = validation::validate_can_sign(&deal, caller, now)?;
+    record_signature_and_dispatch(deal_id, caller, party, vote, now).await
 }
 
 /// Sets `caller`'s signature on a `Funded` bound deal under the
@@ -666,7 +671,7 @@ pub async fn sign(
 async fn record_signature_and_dispatch(
     deal_id: DealId,
     caller: Principal,
-    is_payer: bool,
+    party: Party,
     vote: Signature,
     now: u64,
 ) -> Result<DealView, EscrowError> {
@@ -678,11 +683,7 @@ async fn record_signature_and_dispatch(
                 actual: format!("{:?}", d.status),
             });
         }
-        if is_payer {
-            d.payer_signature = vote.clone();
-        } else {
-            d.recipient_signature = vote.clone();
-        }
+        *d.signature_of_mut(party) = vote;
         d.updated_at_ns = Some(now);
         d.updated_by = Some(caller);
         Ok(())
@@ -731,8 +732,8 @@ async fn record_signature_and_dispatch(
 /// longer carries them.
 pub fn get(caller: Principal, deal_id: DealId) -> Result<DealView, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
-    if !is_on_dispute_panel(&deal, caller) {
-        authorize_deal_participant(&deal, caller)?;
+    if !deal.is_participant(caller) && !is_on_dispute_panel(&deal, caller) {
+        return Err(EscrowError::NotAuthorised);
     }
     Ok(DealView::from(&deal))
 }
@@ -772,15 +773,10 @@ pub fn get_claimable(
 /// Returns the escrow account for a deal. Caller must be payer or recipient.
 pub fn get_escrow_account(caller: Principal, deal_id: DealId) -> Result<Account, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
-    authorize_deal_participant(&deal, caller)?;
-    Ok(deal_account(&deal))
-}
-
-fn authorize_deal_participant(deal: &Deal, caller: Principal) -> Result<(), EscrowError> {
-    if deal.created_by == caller || deal.payer == Some(caller) || deal.recipient == Some(caller) {
-        return Ok(());
+    if !deal.is_participant(caller) {
+        return Err(EscrowError::NotAuthorised);
     }
-    Err(EscrowError::NotAuthorised)
+    Ok(deal_account(&deal))
 }
 
 // ---------------------------------------------------------------------------
@@ -810,8 +806,8 @@ async fn generate_claim_code() -> Result<String, EscrowError> {
 /// Shared between 3a recipient consent and 3b payer consent — the
 /// only thing that varies is **what** they deposit:
 ///
-/// - 3a recipient (`is_payer = false`): pulls `DC/2` to the deal subaccount.
-/// - 3b payer (`is_payer = true`): pulls `amount + DC/2` to the deal subaccount.
+/// - 3a recipient: pulls `DC/2` to the deal subaccount.
+/// - 3b payer: pulls `amount + DC/2` to the deal subaccount.
 ///
 /// On ledger failure the deal stays `Created` with the caller's
 /// consent still `Pending` so they can retry after fixing approval.
@@ -821,14 +817,13 @@ async fn execute_counterparty_consent(
     deal_id: DealId,
     deal: &Deal,
     caller: Principal,
-    is_payer: bool,
+    party: Party,
     now: u64,
 ) -> Result<DealView, EscrowError> {
     let reserve = deal.fees.dispute_reserve_per_party;
-    let pull = if is_payer {
-        deal.amount.saturating_add(reserve)
-    } else {
-        reserve
+    let pull = match party {
+        Party::Payer => deal.amount.saturating_add(reserve),
+        Party::Recipient => reserve,
     };
 
     if pull > 0 {
@@ -851,11 +846,7 @@ async fn execute_counterparty_consent(
     // no single "funding tx" to point at (funding is split across
     // create_deal and consent_deal), so funding_tx is left None.
     with_deal(deal_id, |d| {
-        if is_payer {
-            d.payer_consent = Consent::Accepted;
-        } else {
-            d.recipient_consent = Consent::Accepted;
-        }
+        *d.consent_of_mut(party) = Consent::Accepted;
         d.updated_at_ns = Some(now);
         d.updated_by = Some(caller);
         if d.status == DealStatus::Created
@@ -915,13 +906,6 @@ pub(crate) async fn finish_pending_payout(
         },
         target => execute_refund(deal_id, &deal, caller, now, target).await,
     })
-}
-
-/// Whether `caller` is the payer or the recipient of `deal`. Only they
-/// may push a half-paid deal to the end from a public endpoint, since
-/// the answer is the full `DealView`.
-fn is_party(deal: &Deal, caller: Principal) -> bool {
-    deal.payer == Some(caller) || deal.recipient == Some(caller)
 }
 
 /// Returns the block index of the first transfer of a two-transfer
@@ -1355,14 +1339,10 @@ async fn count_unanswered_deposit(
 /// `consent_deal` deposit landed without the consent being stored. A
 /// principal that is not a party changes nothing.
 fn record_landed_deposit(deal: &mut Deal, depositor: Principal, actor: Principal, now: u64) {
-    let consent = if deal.payer == Some(depositor) {
-        &mut deal.payer_consent
-    } else if deal.recipient == Some(depositor) {
-        &mut deal.recipient_consent
-    } else {
+    let Some(party) = deal.party(depositor) else {
         return;
     };
-    *consent = Consent::Accepted;
+    *deal.consent_of_mut(party) = Consent::Accepted;
     deal.updated_at_ns = Some(now);
     deal.updated_by = Some(actor);
 }
@@ -1371,15 +1351,11 @@ async fn execute_terminate_with_reject(
     deal_id: DealId,
     caller: Principal,
     now: u64,
-    is_payer: bool,
+    party: Party,
 ) -> Result<DealView, EscrowError> {
     execute_terminate(deal_id, caller, now, DealStatus::Rejected).await?;
     with_deal(deal_id, |d| {
-        if is_payer {
-            d.payer_consent = Consent::Rejected;
-        } else {
-            d.recipient_consent = Consent::Rejected;
-        }
+        *d.consent_of_mut(party) = Consent::Rejected;
     });
     // Read again so the reply shows the rejection just stored.
     load_deal(deal_id)
