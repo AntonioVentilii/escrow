@@ -11,7 +11,7 @@ reasons are in [`patterns.md`](../backend/patterns.md#stable-storage-and-upgrade
    raised by one so the next upgrade fills it.
 4. **Test the upgrade**: write entries, upgrade with `PicCanister::upgrade`, read them back, as
    `deals_disputes_and_arbitrators_survive_an_upgrade_and_the_sweep_still_runs` does.
-5. **A record that stops a second payment** also gets a line in `types/stored_tests.rs`, with the bytes the
-   released code writes. An upgrade does not stop when such a record is lost.
+5. **A new `opt` field about money** is added to `types/stored_tests.rs` once it is released, with the bytes
+   that release writes. An upgrade does not stop when such a field is lost.
 6. **A change the old entries cannot decode** needs a reinstall, which wipes every deal: ask the owner.
 7. Add the accessor or the index to [`reusability.md`](../reusability.md#storage-memoryrs).

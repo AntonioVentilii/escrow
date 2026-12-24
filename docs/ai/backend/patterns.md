@@ -174,11 +174,11 @@ change a stored type (`Deal`, `Dispute`, `ArbitratorProfile`,
 - **An upgrade stops only some of these mistakes.** `restore_state`
   decodes the oldest entry of each map, and traps, which rolls the
   upgrade back, if that entry no longer decodes. It sees nothing in a
-  type nested in a list that is empty there. Worse, a value under an
-  `opt` field that no longer decodes reads as `None`, without a trap:
-  a `pending_transfer` or a `pending_payout` lost that way lets a
-  retry pay twice. `types/stored_tests.rs` decodes the bytes an
-  earlier release wrote for the records that stop a second payment.
+  type nested in a list that is empty there. Worse, an `opt` field
+  that was renamed, or whose value no longer decodes, reads as `None`
+  without a trap: a `pending_transfer` or a `pending_payout` lost that
+  way lets a retry pay twice. `types/stored_tests.rs` decodes a deal,
+  a dispute and those records from the bytes an earlier release wrote.
   When it fails, the type is wrong, never the bytes.
 - **A required field or a breaking rename needs a reinstall**, which
   wipes every deal. While the canister is pre-1.0 and the staging

@@ -13,6 +13,14 @@
 > decision the implementation depends on. Once accepted, the
 > implementation is split across multiple atomic PRs, see
 > [Implementation plan](#implementation-plan).
+>
+> **It is built, and the code has moved on since.** Read this for the
+> reasons. For what the canister does today read
+> [`docs/flows/`](../flows/) and the
+> [canister README](../../src/escrow/README.md). The main differences:
+> `fund_deal` is gone and each party deposits in `create_deal` or
+> `consent_deal`, and the parties pay every ledger fee, so the operator
+> absorbs none.
 
 ---
 

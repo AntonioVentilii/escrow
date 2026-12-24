@@ -14,6 +14,12 @@
 > conversation surface: questions become decisions in the same PR.
 > Once accepted, the implementation is split across multiple atomic
 > PRs that each reference RFC-001 in their commit body.
+>
+> **It is built, and the code has moved on since.** Read this for the
+> reasons. For what the canister does today read
+> [`docs/flows/dispute.md`](../flows/dispute.md) and the
+> [canister README](../../src/escrow/README.md). One example:
+> `finalize_dispute` answers only the parties and the panel, not anyone.
 
 ---
 
