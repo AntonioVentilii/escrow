@@ -146,8 +146,9 @@ pub struct DealFees {
     /// Ledger `icrc1_fee` value at create time, in the deal's token.
     ///
     /// Amounts are never computed from it: every transfer asks the ledger
-    /// for its fee and takes it out of the amount it sends, so if the fee
-    /// changes the party receiving the transfer absorbs the difference;
+    /// for its fee, which comes out of what a party receives, so if the fee
+    /// changes that party absorbs the difference. In a dispute the
+    /// prevailing party bears the fees of the panel's transfers too;
     /// `escrow_fee` is unaffected. It says what the parties were shown,
     /// and whether a cancel or a reject sends the recipient's reserve back:
     /// not when the reserve did not cover this fee.

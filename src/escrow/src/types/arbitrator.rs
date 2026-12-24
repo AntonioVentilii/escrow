@@ -17,10 +17,10 @@ pub const MIN_VOTES_FOR_SCORE: u32 = 5;
 /// ```
 ///
 /// `Suspended` and `Deregistered` arbitrators cannot be selected for
-/// new disputes, but in-flight assignments are honoured: a non-vote
-/// from a non-Active panel member counts as `Vote::Abstain` at
-/// finalize time. Both statuses are recoverable: admin can flip the
-/// arbitrator back to `Active` via `admin_set_arbitrator_status`, and
+/// new disputes. On a dispute they already sit on, a vote they cast
+/// stands and is paid, but they can cast no other: a seat without a vote
+/// goes to another arbitrator if the round ends without a majority. Both statuses are recoverable:
+/// admin can flip the arbitrator back to `Active` via `admin_set_arbitrator_status`, and
 /// an `admin_register_arbitrator` call on a `Deregistered` profile
 /// reactivates it (idempotent).
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
