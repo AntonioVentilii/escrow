@@ -260,10 +260,8 @@ fn nat_to_deal_id(nat: &Nat) -> Option<DealId> {
 }
 
 fn effective_take(take: Option<&Nat>) -> usize {
-    let raw = take.map_or(DEFAULT_TAKE, |t| {
-        nat_to_deal_id(t).map_or(MAX_TAKE, |t| t.min(MAX_TAKE))
-    });
-    usize::try_from(raw).unwrap_or(usize::MAX)
+    let raw = take.map_or(DEFAULT_TAKE, |t| nat_to_deal_id(t).unwrap_or(MAX_TAKE));
+    usize::try_from(raw.min(MAX_TAKE)).unwrap_or(usize::MAX)
 }
 
 /// Computes the (inclusive) start key from an exclusive `prev` cursor.
