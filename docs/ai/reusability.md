@@ -54,7 +54,8 @@ What each accessor guarantees is in
 | `Account::of`                                                                       | `types/ledger_types.rs`                    | The default account of a principal.                            |
 | `Page`                                                                              | `api/mod.rs`                               | The page a list endpoint returns.                              |
 | `candid_result!`                                                                    | `api/mod.rs`                               | The named result of an endpoint.                               |
-| `compute_arbitration_fee`, `arbitration_fee_from_snapshot`, `split_unused_reserve`  | `services/disputes/fees.rs`                | The arithmetic of the panel fee.                               |
+| `DealFees::arbitration_fee`, `DealFees::dispute_costs`                              | `types/deal.rs`                            | What a dispute costs a deal.                                   |
+| `compute_arbitration_fee`, `split_unused_reserve`                                   | `services/disputes/fees.rs`                | The arithmetic of the panel fee.                               |
 | `eligible_arbitrators`, `random_numbers`, `select_panel`                            | `services/disputes/panel.rs`               | Draw a panel.                                                  |
 | `tally_votes`                                                                       | `services/disputes/voting.rs`              | Count its votes.                                               |
 | `resolve`                                                                           | `services/disputes/payout.rs`              | Pay everyone an outcome entitles, and close the dispute.       |
