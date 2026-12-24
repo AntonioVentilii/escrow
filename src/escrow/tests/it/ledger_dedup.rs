@@ -90,7 +90,7 @@ pub fn setup() -> (Arc<PocketIc>, PicCanister, IcrcLedger) {
     (pic, escrow, ledger)
 }
 
-fn now_ns(pic: &PocketIc) -> u64 {
+pub fn now_ns(pic: &PocketIc) -> u64 {
     pic.get_time().as_nanos_since_unix_epoch()
 }
 
@@ -616,13 +616,13 @@ fn the_expiry_sweep_pays_an_unanswered_tip_claim_to_its_claimer() {
     assert_eq!(ledger.balance_of_owner(payer()), payer_before);
 }
 
-fn cancel(escrow: &PicCanister, caller: Principal, deal_id: u64) -> CancelDealResult {
+pub fn cancel(escrow: &PicCanister, caller: Principal, deal_id: u64) -> CancelDealResult {
     escrow
         .update(caller, "cancel_deal", (CancelDealArgs { deal_id },))
         .expect("cancel_deal call")
 }
 
-fn reject(escrow: &PicCanister, caller: Principal, deal_id: u64) -> RejectDealResult {
+pub fn reject(escrow: &PicCanister, caller: Principal, deal_id: u64) -> RejectDealResult {
     escrow
         .update(caller, "reject_deal", (RejectDealArgs { deal_id },))
         .expect("reject_deal call")
