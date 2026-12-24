@@ -81,9 +81,13 @@ pub struct ReclaimDealArgs {
 }
 
 /// Arguments for cancelling an unfunded deal.
+///
+/// In `escrow.did` this type also stands for the arguments of the other
+/// endpoints that take only a deal id, such as `consent_deal`, `reject_deal`,
+/// `reclaim_deal` and `open_dispute`: Candid gives equal types one name.
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub struct CancelDealArgs {
-    /// Identifier of the deal to cancel.
+    /// Identifier of the deal.
     pub deal_id: DealId,
 }
 
