@@ -143,15 +143,14 @@ pub struct DealFees {
     /// Snapshot of `DisputeConfig.withdraw_fee_pct` at create time.
     pub withdraw_fee_pct: u32,
 
-    /// Ledger `icrc1_fee` value at create time, in the deal's
-    /// token. Amounts are never computed from
-    /// it: every transfer asks the ledger for its fee. It only decides
-    /// whether a cancel or a reject can return the recipient's reserve. Snapshotted so the audit
-    /// trail can answer "what was the user shown at create time?" even if the
-    /// ledger later changes its fee. If it does, each transfer
-    /// takes the live fee out of the amount it sends, so the party
-    /// receiving it absorbs the difference; `escrow_fee` is
-    /// unaffected.
+    /// Ledger `icrc1_fee` value at create time, in the deal's token.
+    ///
+    /// Amounts are never computed from it: every transfer asks the ledger
+    /// for its fee and takes it out of the amount it sends, so if the fee
+    /// changes the party receiving the transfer absorbs the difference;
+    /// `escrow_fee` is unaffected. It says what the parties were shown,
+    /// and whether a cancel or a reject sends the recipient's reserve back:
+    /// not when the reserve did not cover this fee.
     pub ledger_fee_at_create: u128,
 
     /// Anti-spam creation fee in the deal's token. Pulled from the

@@ -343,15 +343,14 @@ type DealFees = record {
 	// rounded up. Set to `0` for tip flows, which cannot be
 	// disputed.
 	dispute_reserve_per_party : nat;
-	// Ledger `icrc1_fee` value at create time, in the deal's
-	// token. Amounts are never computed from
-	// it: every transfer asks the ledger for its fee. It only decides
-	// whether a cancel or a reject can return the recipient's reserve. Snapshotted so the audit
-	// trail can answer "what was the user shown at create time?" even if the
-	// ledger later changes its fee. If it does, each transfer
-	// takes the live fee out of the amount it sends, so the party
-	// receiving it absorbs the difference; `escrow_fee` is
-	// unaffected.
+	// Ledger `icrc1_fee` value at create time, in the deal's token.
+	//
+	// Amounts are never computed from it: every transfer asks the ledger
+	// for its fee and takes it out of the amount it sends, so if the fee
+	// changes the party receiving the transfer absorbs the difference;
+	// `escrow_fee` is unaffected. It says what the parties were shown,
+	// and whether a cancel or a reject sends the recipient's reserve back:
+	// not when the reserve did not cover this fee.
 	ledger_fee_at_create : nat
 };
 type DealStatus = variant {
@@ -505,9 +504,10 @@ type DisputeConfig = record {
 	// selection (Sybil filter). `None` = bootstrap mode (every active
 	// arbitrator is eligible; default).
 	min_arbitrator_score : opt nat32;
-	// Minimum arbitration fee in the deal's token. The effective fee
-	// at `open_dispute` is `max(arbitration_min_fee, amount *
-	// arbitration_fee_bps / 10_000)`.
+	// Minimum arbitration fee in the deal's token. The fee of a deal is
+	// `max(arbitration_min_fee, amount * arbitration_fee_bps / 10_000)`,
+	// fixed at `create_deal`: a later change does not touch deals already
+	// made.
 	arbitration_min_fee : nat;
 	// Lower bound on the panel sizes a deal creator may request via
 	// `CreateDealArgs.panel_size`. Must be odd and `>= 3` (odd-only

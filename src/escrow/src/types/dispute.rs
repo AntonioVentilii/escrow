@@ -161,9 +161,8 @@ pub struct Dispute {
     pub panel: Vec<PanelMember>,
     /// Evidence submissions in submission order.
     pub evidence: Vec<Evidence>,
-    /// Arbitration fee in the deal's token, computed at `open_dispute` and
-    /// frozen for the dispute's lifetime. Sourced from the disputed amount
-    /// in the escrow subaccount.
+    /// Arbitration fee in the deal's token: the two dispute reserves the
+    /// parties deposited, so it is fixed when the deal is created.
     pub arbitration_fee: u128,
     /// Tally + outcome. `None` until the dispute is `Resolved`.
     pub outcome: Option<DisputeOutcome>,
@@ -230,9 +229,10 @@ pub struct DisputeConfig {
     /// Arbitration fee in basis points of the disputed amount
     /// (default 500 = 5%). Combined with [`Self::arbitration_min_fee`].
     pub arbitration_fee_bps: u32,
-    /// Minimum arbitration fee in the deal's token. The effective fee
-    /// at `open_dispute` is `max(arbitration_min_fee, amount *
-    /// arbitration_fee_bps / 10_000)`.
+    /// Minimum arbitration fee in the deal's token. The fee of a deal is
+    /// `max(arbitration_min_fee, amount * arbitration_fee_bps / 10_000)`,
+    /// fixed at `create_deal`: a later change does not touch deals already
+    /// made.
     pub arbitration_min_fee: u128,
     /// Percentage of the arbitration fee paid to the panel when both
     /// parties resolve out-of-band via `withdraw_dispute` (default
