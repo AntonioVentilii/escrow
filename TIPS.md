@@ -25,19 +25,19 @@ For tips, consent is handled implicitly:
 - **Payer consent** → automatically `Accepted` at creation (the payer initiated the tip)
 - **Recipient consent** → automatically `Accepted` when the recipient claims (`accept_deal`), in the same write that binds the claimer as recipient once the payout landed
 
-For two-party deals where both parties are known upfront, both must explicitly consent via `consent_deal` before funding can proceed.
+For two-party deals where both parties are known upfront, the creator consents by creating the deal and the other party with `consent_deal`, which also deposits its share.
 
 ### Expiry & Refund Mechanism
 
 Refunds after expiry are handled in two complementary ways:
 
 - **Automatic refund (cron timer)**
-  - the escrow canister runs a repeating timer (every 5 minutes) that scans for expired funded deals and refunds them automatically — no user interaction needed
+  - the escrow canister runs a repeating timer (every 5 minutes) that finds expired tips nobody claimed and refunds them: no user interaction needed. A claim whose payout is still unanswered is paid to its claimer instead
   - the timer is started on canister install (`#[init]`) and restarted on every upgrade (`#[post_upgrade]`)
   - a re-entrancy guard ensures at most one sweep is in-flight at a time
 
 - **Manual reclaim (fallback)**
-  - the payer can always explicitly call `reclaim(deal_id)` after expiry
+  - the payer can always explicitly call `reclaim_deal(deal_id)` after expiry
   - useful as a fallback if a specific deal was missed by the sweep batch limit
 
 > [!WARNING]
@@ -69,7 +69,7 @@ sequenceDiagram
 
     %% --- CLAIM ---
     R->>F: Open QR / link
-    F->>E: get_claimable_deal(deal_id)
+    F->>E: get_claimable_deal(deal_id, claim_code)
     F->>R: Show tip preview, prompt login / signup
 
     R->>F: accept_deal(deal_id, claim_code)
@@ -88,8 +88,8 @@ sequenceDiagram
             E->>E: detect expired deal (every 5 min)
         end
         opt Manual reclaim (fallback)
-            P->>F: reclaim(deal_id)
-            F->>E: reclaim(deal_id)
+            P->>F: Ask for the refund
+            F->>E: reclaim_deal(deal_id)
         end
         E->>L: transfer(escrow_subaccount -> P)
         E-->>F: status = REFUNDED
