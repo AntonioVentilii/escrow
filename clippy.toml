@@ -1,8 +1,8 @@
 # The longest function, the longest argument list and the most complex function of today: they may
 # shrink, never grow (code standard, rule 9).
-too-many-lines-threshold = 111
+too-many-lines-threshold = 87
 too-many-arguments-threshold = 7
-cognitive-complexity-threshold = 12
+cognitive-complexity-threshold = 10
 
 disallowed-macros = [
     { path = "std::print", reason = "Use ic_cdk::print instead" },

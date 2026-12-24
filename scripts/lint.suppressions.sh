@@ -32,8 +32,8 @@ check() {
   fi
 }
 
-check "suppressed lints in src/escrow/src" 4 '#!?\[(allow|expect)\(' -- src/escrow/src
-check "suppressed lints in src/escrow/tests" 4 '#!?\[(allow|expect)\(' -- src/escrow/tests
+check "suppressed lints in src/escrow/src" 3 '#!?\[(allow|expect)\(' -- src/escrow/src
+check "suppressed lints in src/escrow/tests" 2 '#!?\[(allow|expect)\(' -- src/escrow/tests
 check "skipped tests" 0 '#\[ignore' -- src
 check "suppressed shellcheck warnings" 0 'shellcheck disable' -- scripts ':!scripts/lint.suppressions.sh'
 

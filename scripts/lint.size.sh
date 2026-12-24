@@ -21,7 +21,7 @@ MAX_LINES=500
 
 baseline() {
   case "$1" in
-  src/escrow/src/ledger.rs) echo 916 ;;
+  src/escrow/src/ledger.rs) echo 915 ;;
   src/escrow/src/memory.rs) echo 1421 ;;
   src/escrow/src/services/icrc7.rs) echo 582 ;;
   src/escrow/src/validation.rs) echo 2430 ;;
