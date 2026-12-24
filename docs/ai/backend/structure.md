@@ -11,7 +11,7 @@ src/escrow/src/
 ├── lib.rs                  Canister entry: init / pre_upgrade / post_upgrade + export_candid!
 │
 ├── api/                    Public endpoints: thin wrappers that delegate to services.
-│   ├── mod.rs
+│   ├── mod.rs              What the endpoints share: `candid_result!` and `Page`.
 │   ├── deals/              Deal lifecycle endpoints (create, fund, accept, …).
 │   │   ├── mod.rs
 │   │   ├── api.rs          The actual #[ic_cdk::update] / #[ic_cdk::query] functions.
