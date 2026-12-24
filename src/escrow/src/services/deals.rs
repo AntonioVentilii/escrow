@@ -1211,6 +1211,11 @@ async fn execute_terminate(
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
     let reserve = deal.fees.dispute_reserve_per_party;
     let (payer_refund_to, recipient_refund_to) = termination_depositors(&deal);
+    // A reserve that did not even cover the ledger fee at create stays in
+    // the subaccount, as when a payout ends the deal, instead of keeping the
+    // deal open until the ledger lowers its fee.
+    let recipient_refund_to =
+        recipient_refund_to.filter(|_| reserve > deal.fees.ledger_fee_at_create);
 
     if payer_refund_to.is_some() || recipient_refund_to.is_some() {
         let ledger_fee = ledger::fee(deal.asset.as_icrc()?).await?;
@@ -1233,11 +1238,7 @@ async fn execute_terminate(
             }
         }
 
-        // A reserve that was never above the ledger fee cannot be sent
-        // back, today or later: it stays in the subaccount, as when a
-        // payout ends the deal, instead of keeping the deal open for good.
-        let returnable = reserve > deal.fees.ledger_fee_at_create;
-        if let Some(recipient) = recipient_refund_to.filter(|_| returnable) {
+        if let Some(recipient) = recipient_refund_to {
             // `checked_sub` so a `reserve < ledger_fee` (the ledger
             // raised its fee past the reserve after create) surfaces
             // explicitly instead of silently confiscating the
