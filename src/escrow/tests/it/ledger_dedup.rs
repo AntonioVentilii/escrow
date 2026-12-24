@@ -575,6 +575,39 @@ fn a_tip_claim_that_landed_unanswered_is_paid_once() {
 }
 
 #[test]
+fn a_tip_claimed_in_time_is_paid_by_a_retry_after_expiry() {
+    let (pic, escrow, ledger) = setup();
+    let lifetime = Duration::from_mins(2);
+    let tip = create_tip(&pic, &escrow, &ledger, lifetime);
+    let claimer_before = ledger.balance_of_owner(recipient());
+    let pending = leave_unanswered(
+        &pic,
+        &escrow,
+        &ledger,
+        tip.id,
+        Duration::ZERO,
+        claim_call(&tip),
+    );
+    // Too soon for the housekeeping sweep, which would pay the claim itself.
+    pic.advance_time(lifetime);
+
+    let late = claim_as(&escrow, &tip, stranger());
+    assert!(
+        matches!(late, AcceptDealResult::Err(EscrowError::Expired)),
+        "{late:?}"
+    );
+    assert_eq!(pending_transfer(&escrow, tip.id), pending);
+
+    let retried = claim(&escrow, &tip);
+
+    assert!(matches!(retried, AcceptDealResult::Ok(_)), "{retried:?}");
+    assert_eq!(
+        ledger.balance_of_owner(recipient()) - claimer_before,
+        pending.amount
+    );
+}
+
+#[test]
 fn the_expiry_sweep_pays_an_unanswered_tip_claim_to_its_claimer() {
     let (pic, escrow, ledger) = setup();
     let tip = create_tip(&pic, &escrow, &ledger, hours(1));
