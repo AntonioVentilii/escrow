@@ -63,6 +63,14 @@ async fn execute_counterparty_consent(
         )
         .await
         .map_err(|_| EscrowError::DisputeReserveRequired)?;
+    } else if let Some(pending) = &deal.pending_transfer {
+        // Sending a deposit checks what became of an earlier transfer. With
+        // none to send, a cancel whose return may have landed must finish
+        // first, or the deal would be `Funded` and empty.
+        return Err(EscrowError::InvalidState {
+            expected: format!("the {:?} transfer to finish", pending.leg),
+            actual: "no deposit to make".to_owned(),
+        });
     }
 
     // `funding_tx` stays `None`: the funds came in two transfers, at
