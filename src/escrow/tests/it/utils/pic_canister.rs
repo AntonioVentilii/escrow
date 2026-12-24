@@ -9,7 +9,8 @@ use std::{
 use candid::{
     decode_one, encode_args, encode_one, utils::ArgumentEncoder, CandidType, Deserialize, Principal,
 };
-use pocket_ic::PocketIc;
+use pocket_ic::{common::rest::RawMessageId, PocketIc};
+use serde::de::DeserializeOwned;
 
 /// Common methods for interacting with a canister using `PocketIc`.
 pub trait PicCanisterTrait {
@@ -93,6 +94,18 @@ pub trait PicCanisterTrait {
     }
 }
 
+/// Lets rounds pass until `done`, for a call submitted without waiting for
+/// its reply.
+pub fn tick_until(pic: &PocketIc, done: impl Fn() -> bool) {
+    for _ in 0..300 {
+        if done() {
+            return;
+        }
+        pic.tick();
+    }
+    panic!("300 rounds were not enough");
+}
+
 /// A typical canister running on `PocketIC`.
 pub struct PicCanister {
     pub pic: Arc<PocketIc>,
@@ -100,6 +113,19 @@ pub struct PicCanister {
 }
 
 impl PicCanister {
+    /// Sends a call and does not wait for it: [`Self::reply`] does.
+    pub fn submit(&self, caller: Principal, method: &str, arg: impl CandidType) -> RawMessageId {
+        let arg = encode_one(arg).expect("encode");
+        self.pic
+            .submit_call(self.canister_id, caller, method, arg)
+            .expect("submit the call")
+    }
+
+    pub fn reply<R: CandidType + DeserializeOwned>(&self, message: RawMessageId) -> R {
+        let reply = self.pic.await_call(message).expect("the call answers");
+        decode_one(&reply).expect("decode")
+    }
+
     /// Upgrades the canister to the cargo build of `wasm_name`, with `()`
     /// as argument. `sender` must be a controller (`None` is the default
     /// controller of a canister whose controllers were never set).

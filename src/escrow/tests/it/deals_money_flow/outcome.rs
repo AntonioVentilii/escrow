@@ -2,7 +2,6 @@
 
 use core::time::Duration;
 
-use candid::encode_one;
 use escrow::{
     api::deals::{
         errors::EscrowError,
@@ -18,7 +17,7 @@ use super::{
     stop_ledger_between_transfers,
 };
 use crate::utils::{
-    pic_canister::PicCanisterTrait,
+    pic_canister::{tick_until, PicCanisterTrait},
     setup::{admin, claimer, escrow_and_ledger, get_deal, payer, recipient},
 };
 
@@ -130,14 +129,7 @@ fn settlement_stopped_after_the_first_transfer_finishes_on_retry() {
     // The payer's Yes starts the settlement. The ledger stops right
     // after the recipient's transfer, so the payer's reserve refund
     // fails.
-    let message = pic
-        .submit_call(
-            escrow.canister_id(),
-            payer(),
-            "sign_yes",
-            encode_one(FundDealArgs { deal_id: deal.id }).expect("encode"),
-        )
-        .expect("submit sign_yes");
+    let message = escrow.submit(payer(), "sign_yes", FundDealArgs { deal_id: deal.id });
     let stopped: SignDealResult = stop_ledger_between_transfers(&pic, &ledger, message, || {
         ledger.balance_of_owner(recipient()) == recipient_paid
     });
@@ -207,14 +199,7 @@ fn abort_stopped_after_the_first_transfer_finishes_from_the_expiry_sweep() {
 
     // The recipient's No aborts the deal. The ledger stops right after
     // the payer's refund, so the recipient's reserve refund fails.
-    let message = pic
-        .submit_call(
-            escrow.canister_id(),
-            recipient(),
-            "sign_no",
-            encode_one(FundDealArgs { deal_id: deal.id }).expect("encode"),
-        )
-        .expect("submit sign_no");
+    let message = escrow.submit(recipient(), "sign_no", FundDealArgs { deal_id: deal.id });
     let stopped: SignDealResult = stop_ledger_between_transfers(&pic, &ledger, message, || {
         ledger.balance_of_owner(payer()) == payer_refunded
     });
@@ -267,20 +252,8 @@ fn a_refund_is_dated_when_its_last_transfer_lands() {
     sign(&escrow, payer(), deal.id, &Signature::No);
 
     let payer_pre = ledger.balance_of_owner(payer());
-    let message = pic
-        .submit_call(
-            escrow.canister_id(),
-            recipient(),
-            "sign_no",
-            encode_one(FundDealArgs { deal_id: deal.id }).expect("encode"),
-        )
-        .expect("submit sign_no");
-    for _ in 0..200 {
-        if ledger.balance_of_owner(payer()) > payer_pre {
-            break;
-        }
-        pic.tick();
-    }
+    let message = escrow.submit(recipient(), "sign_no", FundDealArgs { deal_id: deal.id });
+    tick_until(&pic, || ledger.balance_of_owner(payer()) > payer_pre);
     assert!(
         ledger.balance_of_owner(payer()) > payer_pre,
         "the payer's refund never landed"
