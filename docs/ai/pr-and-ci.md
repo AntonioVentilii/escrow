@@ -149,10 +149,12 @@ because they cover the whole repo. The `tests` workflow runs too,
 but a doc-only change can't break it (no Rust source touched), so it
 passes trivially.
 
+The `lint` job also builds the canister and compares its interface with `escrow.did` (`scripts/did.sh --check`): a change to an endpoint or a Candid type, doc comments included, fails until `npm run did` is committed.
+
 Two rules keep the jobs from hanging on setup:
 
 - Every job sets `timeout-minutes`, so a stuck step fails instead of running until GitHub cancels it.
-- Jobs that only build and test (including the release wasm build) call `./.github/actions/prepare` with `lint-tools: 'false'`: they skip shfmt, cargo-binstall, cargo-sort, zizmor and yq. The release wasm build installs only cargo-binstall and ic-wasm, through `scripts/setup`. Steps that run `cargo-binstall` get `GITHUB_TOKEN`, because without it the tool hits GitHub's anonymous API limit and retries with no upper bound.
+- Jobs that only build and test (including the release wasm build) call `./.github/actions/prepare` with `lint-tools: 'false'`: they skip shfmt, cargo-binstall, cargo-sort, zizmor, candid-extractor and yq. The release wasm build installs only cargo-binstall and ic-wasm, through `scripts/setup`. Steps that run `cargo-binstall` get `GITHUB_TOKEN`, because without it the tool hits GitHub's anonymous API limit and retries with no upper bound.
 
 The `lint` job restores `~/.cargo/registry`, `~/.cargo/git` and `target` (key: `Cargo.lock`, every `Cargo.toml` and `rust-toolchain.toml`, since a manifest can change dependency features without touching the lock) so clippy does not rebuild every dependency, and only a push to `main` saves them (`actions/cache/restore` and `actions/cache/save`, as in icdc-core): no pull request, queue or tag run can write a cache that a later run restores. Never use plain `actions/cache` here: it saves on every run, and zizmor's cache-poisoning audit fails on a workflow that also runs on tags.
 
