@@ -20,7 +20,7 @@ use pocket_ic::PocketIc;
 
 use crate::utils::{
     icrc_ledger::{Account, IcrcLedger},
-    pic_canister::{PicCanister, PicCanisterTrait},
+    pic_canister::{tick_until, PicCanister, PicCanisterTrait},
 };
 
 fn account(account: &EscrowAccount) -> Account {
@@ -48,15 +48,8 @@ pub fn leave_unanswered(
     let message = pic
         .submit_call(escrow.canister_id(), sender, method, arg)
         .expect("submit escrow call");
-    let mut recorded = None;
-    for _ in 0..200 {
-        recorded = recorded_transfer();
-        if recorded.is_some() {
-            break;
-        }
-        pic.tick();
-    }
-    let recorded = recorded.expect("the escrow recorded a transfer");
+    tick_until(pic, || recorded_transfer().is_some());
+    let recorded = recorded_transfer().expect("the escrow recorded a transfer");
     ledger.stop();
     pic.await_call(message).expect("escrow reply");
     ledger.start();
