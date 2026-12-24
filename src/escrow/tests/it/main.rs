@@ -16,5 +16,6 @@ mod ledger_dedup;
 mod payout_under_way;
 mod reliability;
 mod small_deals;
+mod tip_claim_retries;
 mod tips_money_flow;
 mod utils;

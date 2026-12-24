@@ -1408,8 +1408,8 @@ mod tests {
     // --- metadata limits ---
 
     #[test]
-    fn metadata_accepts_valid_input() {
-        assert!(validate_metadata(Some("Short title"), Some("A note")).is_ok());
+    fn metadata_accepts_a_title_and_a_note_at_the_limit() {
+        assert!(validate_metadata(Some(&"x".repeat(200)), Some(&"x".repeat(1000))).is_ok());
     }
 
     #[test]

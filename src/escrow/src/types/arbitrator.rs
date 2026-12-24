@@ -78,6 +78,13 @@ pub struct ArbitratorProfile {
 }
 
 impl ArbitratorProfile {
+    /// Whether the score is `min_score` or more. Without a minimum everyone
+    /// passes; with one, an arbitrator who has no score yet does not.
+    #[must_use]
+    pub fn reaches(&self, min_score: Option<u32>) -> bool {
+        min_score.is_none_or(|min| self.score.is_some_and(|score| score >= min))
+    }
+
     /// Computes the reliability score from per-arbitrator counters.
     ///
     /// Returns `None` until `disputes_voted >= MIN_VOTES_FOR_SCORE`. Above

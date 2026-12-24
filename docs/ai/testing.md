@@ -2,7 +2,8 @@
 
 ## Where tests live
 
-- **Unit tests** sit at the bottom of the module they test, in `#[cfg(test)] mod tests`. They cover
+- **Unit tests** sit at the bottom of the module they test, in `#[cfg(test)] mod tests`,
+  or in a `tests.rs` of its own when the module is over the line cap (`ledger/tests.rs`). They cover
   pure logic: validators, tallies, fee arithmetic, indexes, ledger replies. They cannot make
   inter-canister calls or read `ic_cdk::api::time()`.
 - **Integration tests** sit in [`src/escrow/tests/it/`](../../src/escrow/tests/it/), one binary whose
@@ -13,6 +14,7 @@
 | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | `deals_money_flow`, `tips_money_flow`, `disputes_money_flow`                                    | Balances of every party through a whole flow.              |
 | `ledger_dedup`                                                                                  | Lost replies, resends, `Duplicate`, `TooOld`, fee changes. |
+| `tip_claim_retries`                                                                             | A tip claim without an answer: who is paid, and once.      |
 | `disputes_open`, `disputes_evidence`, `disputes_vote`, `disputes_finalize`, `disputes_withdraw` | Refusals of each dispute endpoint.                         |
 | `payout_under_way`                                                                              | An outcome that can no longer change.                      |
 | `fee_rises`                                                                                     | A ledger fee that rises between a transfer and its retry.  |

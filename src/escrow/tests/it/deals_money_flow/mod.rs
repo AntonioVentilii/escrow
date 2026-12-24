@@ -13,6 +13,7 @@ mod before_funding;
 mod consent;
 mod expiry;
 mod outcome;
+mod refusals;
 
 use core::time::Duration;
 use std::sync::Arc;

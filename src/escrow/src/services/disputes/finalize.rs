@@ -124,7 +124,7 @@ async fn finalize_locked(
 /// Used by the auto-finalize sweep. Changes no dispute; it only moves
 /// the sweep's cursor.
 #[must_use]
-fn due_for_finalization(limit: u32, now_ns: u64) -> Vec<DisputeId> {
+pub(super) fn due_for_finalization(limit: u32, now_ns: u64) -> Vec<DisputeId> {
     next_dispute_batch(limit, |d| {
         !matches!(d.phase, DisputePhase::Resolved)
             && (d.outcome.is_some() || d.voting_deadline_ns <= now_ns)

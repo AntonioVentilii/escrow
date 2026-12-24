@@ -2,20 +2,16 @@
 
 use candid::encode_one;
 use escrow::{
-    api::{admin::results::UpdateConfigResult, disputes::params::FinalizeDisputeArgs},
+    api::disputes::params::FinalizeDisputeArgs,
     types::{
         deal::DealStatus,
         dispute::{DisputePhase, Vote},
         ledger_types::TransferLeg,
-        state::Config,
     },
 };
 
-use super::{
-    admin, arbitrators, paid_seats, recorded_seat_fee, Env, AMOUNT, PAST_EVIDENCE, PAST_VOTING,
-};
+use super::{arbitrators, paid_seats, recorded_seat_fee, Env, AMOUNT, PAST_EVIDENCE, PAST_VOTING};
 use crate::utils::{
-    pic_canister::PicCanisterTrait,
     setup::{payer, recipient},
     unanswered::land_as_escrow,
 };
@@ -45,7 +41,9 @@ fn finalize_majority_pays_panel_from_reserves_and_winner_the_full_amount() {
     let other_share = unused / 2;
     let prevailing_share = unused - other_share;
 
-    assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedSettled);
+    let settled = env.deal(deal.id);
+    assert_eq!(settled.status, DealStatus::ArbitratedSettled);
+    assert!(settled.settled_at_ns.is_some() && settled.refunded_at_ns.is_none());
     for arbitrator in arbitrators() {
         assert_eq!(env.balance(arbitrator), fee_per_arbitrator);
     }
@@ -69,16 +67,28 @@ fn finalize_twice_moves_no_more_funds() {
     for arbitrator in arbitrators() {
         env.vote(arbitrator, dispute_id, Vote::IncorrectlyConcluded);
     }
+    let payer_before = env.balance(payer());
+    let recipient_before = env.balance(recipient());
     env.advance(PAST_VOTING);
     env.finalize(dispute_id);
 
+    // The payer won: it gets the amount, minus the ledger fees of the three
+    // seats and its own. What is left of the reserves is rounding dust.
     let payer_after = env.balance(payer());
     let recipient_after = env.balance(recipient());
     let subaccount_after = env.subaccount_balance(&deal);
+    let dust = 2 * deal.fees.dispute_reserve_per_party % 3;
+    assert_eq!(
+        payer_after - payer_before,
+        AMOUNT + dust - dust / 2 - 4 * env.ledger.fee
+    );
+    assert_eq!(recipient_after, recipient_before);
 
     env.finalize(dispute_id);
 
-    assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedRefunded);
+    let refunded = env.deal(deal.id);
+    assert_eq!(refunded.status, DealStatus::ArbitratedRefunded);
+    assert!(refunded.refunded_at_ns.is_some() && refunded.settled_at_ns.is_none());
     assert_eq!(env.balance(payer()), payer_after);
     assert_eq!(env.balance(recipient()), recipient_after);
     assert_eq!(env.subaccount_balance(&deal), subaccount_after);
@@ -283,17 +293,10 @@ fn finalize_records_the_new_fee_for_a_panel_payout_that_never_reached_the_ledger
 fn finalize_with_a_free_panel_charges_no_panel_ledger_fees() {
     let env = Env::new();
     let lf = env.ledger.fee;
-    let mut config: Config = env
-        .escrow
-        .query(admin(), "config", ())
-        .expect("config query");
-    config.dispute_config.arbitration_fee_bps = 0;
-    config.dispute_config.arbitration_min_fee = 0;
-    let updated: UpdateConfigResult = env
-        .escrow
-        .update(admin(), "update_config", (config,))
-        .expect("update_config call");
-    assert!(matches!(updated, UpdateConfigResult::Ok), "{updated:?}");
+    env.configure(|config| {
+        config.dispute_config.arbitration_fee_bps = 0;
+        config.dispute_config.arbitration_min_fee = 0;
+    });
 
     let deal = env.funded_deal();
     assert_eq!(deal.fees.dispute_reserve_per_party, 0);

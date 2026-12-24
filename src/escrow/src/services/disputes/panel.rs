@@ -27,10 +27,7 @@ pub(super) fn eligible_arbitrators(deal: &Deal, cfg: &DisputeConfig) -> Vec<(Pri
         map.values()
             .filter(|a| matches!(a.status, ArbitratorStatus::Active))
             .filter(|a| Some(a.principal) != deal.payer && Some(a.principal) != deal.recipient)
-            .filter(|a| match cfg.min_arbitrator_score {
-                Some(min) => a.score.is_some_and(|s| s >= min),
-                None => true,
-            })
+            .filter(|a| a.reaches(cfg.min_arbitrator_score))
             .map(|a| {
                 let weight = a.score.unwrap_or(0).max(1);
                 (a.principal, weight)

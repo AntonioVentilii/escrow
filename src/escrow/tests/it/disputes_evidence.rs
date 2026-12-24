@@ -155,6 +155,30 @@ fn submit_evidence_rejects_oversized_artefact_url() {
 }
 
 #[test]
+fn submit_evidence_takes_a_note_and_a_url_at_the_limit() {
+    let (_pic, escrow) = escrow_alone();
+    let result = try_submit(
+        &escrow,
+        user(1),
+        SubmitEvidenceArgs {
+            dispute_id: 1,
+            note: Some("x".repeat(4096)),
+            artefact_url: Some("x".repeat(2048)),
+            artefact_sha256: Some(vec![0_u8; 32]),
+        },
+    );
+    // The arguments pass, so the answer is about the dispute, which does not
+    // exist here.
+    assert!(
+        matches!(
+            result,
+            SubmitEvidenceResult::Err(EscrowError::DisputeNotFound)
+        ),
+        "{result:?}"
+    );
+}
+
+#[test]
 fn submit_evidence_anonymous_caller_blocked() {
     let (_pic, escrow) = escrow_alone();
     let result: Result<SubmitEvidenceResult, String> = escrow.update(

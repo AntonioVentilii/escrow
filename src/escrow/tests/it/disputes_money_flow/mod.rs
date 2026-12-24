@@ -16,7 +16,10 @@ use std::sync::Arc;
 use candid::{Nat, Principal};
 use escrow::{
     api::{
-        admin::{params::AdminRegisterArbitratorArgs, results::AdminRegisterArbitratorResult},
+        admin::{
+            params::AdminRegisterArbitratorArgs,
+            results::{AdminRegisterArbitratorResult, UpdateConfigResult},
+        },
         deals::{
             params::{ConsentDealArgs, CreateDealArgs, FundDealArgs, ListMyDealsArgs},
             results::{
@@ -41,6 +44,7 @@ use escrow::{
         deal::{DealStatus, ExpiryPolicy},
         dispute::{DisputeId, DisputePhase, Vote},
         ledger_types::{Account, PendingTransfer},
+        state::Config,
     },
 };
 use pocket_ic::{PocketIc, PocketIcBuilder};
@@ -358,6 +362,17 @@ impl Env {
             matches!(result, WithdrawDisputeResult::Ok(_)),
             "withdraw_dispute: {result:?}"
         );
+    }
+
+    /// Changes the configuration of the escrow, as its controller.
+    fn configure(&self, change: impl FnOnce(&mut Config)) {
+        let escrow = &self.escrow;
+        let mut config: Config = escrow.query(admin(), "config", ()).expect("config");
+        change(&mut config);
+        let updated: UpdateConfigResult = escrow
+            .update(admin(), "update_config", (config,))
+            .expect("update_config call");
+        assert!(matches!(updated, UpdateConfigResult::Ok), "{updated:?}");
     }
 
     /// Upgrades the escrow canister to the same wasm, as its controller.

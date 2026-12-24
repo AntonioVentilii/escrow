@@ -10,10 +10,13 @@ use core::{
 
 use candid::Principal;
 
-use super::{cast_vote, finalize, fixtures::*, submit_evidence, withdraw};
+use super::{
+    cast_vote, finalize, finalize::due_for_finalization, fixtures::*, submit_evidence, withdraw,
+};
 use crate::{
     api::deals::errors::EscrowError,
-    types::dispute::{DisputeId, DisputePhase, Vote},
+    memory::with_dispute,
+    types::dispute::{DisputeId, DisputeOutcome, DisputePhase, Vote},
 };
 
 const EVIDENCE_ENDS: u64 = 1_000;
@@ -92,4 +95,19 @@ fn the_voting_ends_when_the_dispute_can_be_finalized() {
     let next_round = at_once(finalize(payer, id, VOTING_ENDS)).unwrap();
     assert_eq!(next_round.phase, DisputePhase::Voting);
     assert!(next_round.voting_deadline_ns > VOTING_ENDS);
+}
+
+#[test]
+fn the_sweep_takes_a_dispute_at_its_voting_deadline_or_once_it_has_an_outcome() {
+    let (_, _, id) = dispute();
+
+    assert!(due_for_finalization(10, VOTING_ENDS - 1).is_empty());
+    assert_eq!(due_for_finalization(10, VOTING_ENDS), vec![id]);
+
+    with_dispute(id, |d| {
+        d.outcome = Some(DisputeOutcome::Withdrawn {
+            agreed: Vote::ConcludedCorrectly,
+        });
+    });
+    assert_eq!(due_for_finalization(10, EVIDENCE_ENDS), vec![id]);
 }

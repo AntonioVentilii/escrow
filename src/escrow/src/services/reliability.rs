@@ -204,6 +204,20 @@ mod tests {
     }
 
     #[test]
+    fn a_score_at_the_threshold_passes() {
+        let creator = test_principal(205);
+        let other = test_principal(206);
+        for _ in 0..MIN_RELIABILITY_PERCENT {
+            store_concluded_deal(creator, DealStatus::Settled, other);
+        }
+        for _ in MIN_RELIABILITY_PERCENT..100 {
+            store_concluded_deal(creator, DealStatus::Rejected, other);
+        }
+        assert_eq!(compute(creator).score, Some(MIN_RELIABILITY_PERCENT));
+        assert!(validate(creator).is_ok());
+    }
+
+    #[test]
     fn below_threshold_blocks() {
         let creator = test_principal(215);
         let other = test_principal(216);

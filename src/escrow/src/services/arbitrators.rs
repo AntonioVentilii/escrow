@@ -110,10 +110,7 @@ pub fn list(
         let matched = map
             .values()
             .filter(|a| status.is_none_or(|s| a.status == *s))
-            .filter(|a| match min_score {
-                Some(min) => a.score.is_some_and(|s| s >= min),
-                None => true,
-            });
+            .filter(|a| a.reaches(min_score));
         page.of(matched)
     })
 }
@@ -295,6 +292,9 @@ mod tests {
         assert!(above_50.iter().any(|a| a.principal == high));
         assert!(!above_50.iter().any(|a| a.principal == low));
         assert!(!above_50.iter().any(|a| a.principal == unscored));
+
+        let from_80 = list(None, Some(80), Page::new(None, None));
+        assert!(from_80.iter().any(|a| a.principal == high));
     }
 
     #[test]

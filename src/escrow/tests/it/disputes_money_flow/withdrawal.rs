@@ -22,19 +22,20 @@ use crate::utils::{
     unanswered::land_as_escrow,
 };
 
-#[test]
-fn withdraw_pays_reduced_fee_and_returns_the_rest_of_the_reserves() {
+/// Both parties propose `outcome`, and `winner` gets the amount.
+fn agreement_pays(outcome: &Vote, status: &DealStatus, winner: Principal, other: Principal) {
     let env = Env::new();
     let lf = env.ledger.fee;
     let deal = env.funded_deal();
     let reserve = deal.fees.dispute_reserve_per_party;
-
     let dispute_id = env.open_dispute(deal.id);
-    let recipient_before = env.balance(recipient());
-    let payer_before = env.balance(payer());
+    let winner_before = env.balance(winner);
+    let other_before = env.balance(other);
+    // The parties agreed on the fee of the day the deal was created.
+    env.configure(|config| config.dispute_config.withdraw_fee_pct = 100);
 
-    env.propose_withdraw(payer(), dispute_id, Vote::ConcludedCorrectly);
-    env.propose_withdraw(recipient(), dispute_id, Vote::ConcludedCorrectly);
+    env.propose_withdraw(payer(), dispute_id, outcome.clone());
+    env.propose_withdraw(recipient(), dispute_id, outcome.clone());
 
     let pool = 2 * reserve * u128::from(deal.fees.withdraw_fee_pct) / 100;
     let fee_per_arbitrator = pool / 3;
@@ -42,16 +43,36 @@ fn withdraw_pays_reduced_fee_and_returns_the_rest_of_the_reserves() {
     let other_share = unused / 2;
     let prevailing_share = unused - other_share;
 
-    assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedSettled);
+    assert_eq!(&env.deal(deal.id).status, status);
     for arbitrator in arbitrators() {
         assert_eq!(env.balance(arbitrator), fee_per_arbitrator);
     }
     assert_eq!(
-        env.balance(recipient()) - recipient_before,
+        env.balance(winner) - winner_before,
         AMOUNT + prevailing_share - 3 * lf - lf
     );
-    assert_eq!(env.balance(payer()) - payer_before, other_share - lf);
+    assert_eq!(env.balance(other) - other_before, other_share - lf);
     assert_eq!(env.subaccount_balance(&deal), 0);
+}
+
+#[test]
+fn an_agreement_on_the_recipient_pays_a_reduced_fee_and_the_recipient() {
+    agreement_pays(
+        &Vote::ConcludedCorrectly,
+        &DealStatus::ArbitratedSettled,
+        recipient(),
+        payer(),
+    );
+}
+
+#[test]
+fn an_agreement_on_the_payer_pays_a_reduced_fee_and_the_payer() {
+    agreement_pays(
+        &Vote::IncorrectlyConcluded,
+        &DealStatus::ArbitratedRefunded,
+        payer(),
+        recipient(),
+    );
 }
 
 #[test]
