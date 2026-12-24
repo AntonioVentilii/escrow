@@ -49,9 +49,12 @@ pub struct CastVoteArgs {
 
 /// Arguments for `finalize_dispute`.
 ///
-/// Anyone (non-anonymous) can call. Idempotent — calling again after
-/// successful resolution returns the resolved view; calling when not
-/// yet past `voting_deadline_ns` returns `InvalidDisputePhase`.
+/// Caller must be a party of the deal or an arbitrator on the panel
+/// (else `NotAuthorised`). Idempotent: calling again after successful
+/// resolution returns the resolved view. Before `voting_deadline_ns`
+/// it returns `InvalidDisputePhase`, unless the parties already agreed
+/// through `withdraw_dispute` and the payouts failed: then it finishes
+/// them, whatever the deadline.
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub struct FinalizeDisputeArgs {
     pub dispute_id: DisputeId,

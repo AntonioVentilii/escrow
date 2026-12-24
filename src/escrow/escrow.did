@@ -824,9 +824,12 @@ type FeesView = record {
 };
 // Arguments for `finalize_dispute`.
 //
-// Anyone (non-anonymous) can call. Idempotent — calling again after
-// successful resolution returns the resolved view; calling when not
-// yet past `voting_deadline_ns` returns `InvalidDisputePhase`.
+// Caller must be a party of the deal or an arbitrator on the panel
+// (else `NotAuthorised`). Idempotent: calling again after successful
+// resolution returns the resolved view. Before `voting_deadline_ns`
+// it returns `InvalidDisputePhase`, unless the parties already agreed
+// through `withdraw_dispute` and the payouts failed: then it finishes
+// them, whatever the deadline.
 type FinalizeDisputeArgs = record { dispute_id : nat64 };
 // Arguments for funding a created deal via ICRC-2 `transfer_from`.
 type FundDealArgs = record {
@@ -1270,7 +1273,8 @@ service : () -> {
 	// party of the deal or an arbitrator on the panel may call it (else
 	// `NotAuthorised`); the housekeeping sweep finalizes every due
 	// dispute anyway. Idempotent: replays after a successful
-	// finalize return the resolved view; partial replays (some
+	// finalize return the resolved view; an agreed withdrawal whose
+	// payouts failed is finished whatever the deadline; partial replays (some
 	// arbitrator transfers succeeded, others trapped) skip already-paid
 	// panel members. Triggers tally + outcome propagation + ledger
 	// transfers + arbitrator score updates.
@@ -1503,6 +1507,8 @@ service : () -> {
 	// same outcome, the dispute resolves with
 	// `DisputeOutcome::Withdrawn { agreed }`, the deal moves to
 	// `ArbitratedSettled` / `ArbitratedRefunded`, and arbitrators receive
-	// a reduced fee (`DisputeConfig::withdraw_fee_pct`).
+	// a reduced fee (`DisputeConfig::withdraw_fee_pct`). When a payout of
+	// that agreement fails, calling again finishes it, also after the
+	// Evidence phase.
 	withdraw_dispute : (WithdrawDisputeArgs) -> (CastVoteResult)
 }

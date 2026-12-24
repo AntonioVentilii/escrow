@@ -91,6 +91,8 @@ sequenceDiagram
 
 `withdraw_dispute({ proposal: None })` retracts a prior proposal. Mismatched proposals stay recorded silently — either side can amend until both align.
 
+Once the proposals match, the agreement is final. If its payouts fail (the ledger is down), a new `withdraw_dispute` from either party, `finalize_dispute` or the housekeeping sweep finishes them, also after the evidence window.
+
 ## Status path
 
 ```mermaid

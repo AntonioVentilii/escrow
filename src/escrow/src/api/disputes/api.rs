@@ -66,7 +66,8 @@ pub fn cast_vote(CastVoteArgs { dispute_id, vote }: CastVoteArgs) -> CastVoteRes
 /// party of the deal or an arbitrator on the panel may call it (else
 /// `NotAuthorised`); the housekeeping sweep finalizes every due
 /// dispute anyway. Idempotent: replays after a successful
-/// finalize return the resolved view; partial replays (some
+/// finalize return the resolved view; an agreed withdrawal whose
+/// payouts failed is finished whatever the deadline; partial replays (some
 /// arbitrator transfers succeeded, others trapped) skip already-paid
 /// panel members. Triggers tally + outcome propagation + ledger
 /// transfers + arbitrator score updates.
@@ -85,7 +86,9 @@ pub async fn finalize_dispute(
 /// same outcome, the dispute resolves with
 /// `DisputeOutcome::Withdrawn { agreed }`, the deal moves to
 /// `ArbitratedSettled` / `ArbitratedRefunded`, and arbitrators receive
-/// a reduced fee (`DisputeConfig::withdraw_fee_pct`).
+/// a reduced fee (`DisputeConfig::withdraw_fee_pct`). When a payout of
+/// that agreement fails, calling again finishes it, also after the
+/// Evidence phase.
 #[update(guard = "caller_is_not_anonymous")]
 pub async fn withdraw_dispute(
     WithdrawDisputeArgs {

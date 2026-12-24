@@ -40,7 +40,7 @@ use escrow::{
         arbitrator::ArbitratorProfile,
         asset::Asset,
         deal::{DealStatus, ExpiryPolicy},
-        dispute::{DisputeId, DisputePhase, Vote},
+        dispute::{DisputeId, DisputeOutcome, DisputePhase, Vote},
         ledger_types::{Account, PendingTransfer, TransferLeg},
         state::Config,
     },
@@ -51,7 +51,7 @@ use pocket_ic::{PocketIc, PocketIcBuilder};
 use crate::utils::{
     icrc_ledger::{IcrcLedger, IcrcLedgerBuilder},
     pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
-    setup::{payer, recipient, CREATION_FEE},
+    setup::{payer, recipient, CREATION_FEE, INITIAL_BALANCE},
     unanswered::{self, land_as_escrow},
 };
 
@@ -127,8 +127,8 @@ impl Env {
             .with_controllers(vec![admin()])
             .deploy_to(&pic);
         let mut ledger = IcrcLedgerBuilder::new()
-            .with_initial_balance(payer(), 1_000_000_000_000)
-            .with_initial_balance(recipient(), 1_000_000_000_000);
+            .with_initial_balance(payer(), INITIAL_BALANCE)
+            .with_initial_balance(recipient(), INITIAL_BALANCE);
         match ledger_subnet {
             LedgerSubnet::Same => {}
             LedgerSubnet::Another => {
@@ -815,6 +815,85 @@ fn withdraw_retry_after_ledger_failure_keeps_the_recorded_agreement() {
         AMOUNT + prevailing_share - 3 * lf - lf
     );
     assert_eq!(env.subaccount_balance(&deal), 0);
+}
+
+/// A dispute whose parties agreed on `ConcludedCorrectly` while the
+/// ledger was down, now past the evidence window with the ledger back.
+fn agreed_but_unpaid(env: &Env) -> (DealView, DisputeId) {
+    let deal = env.funded_deal();
+    let dispute_id = env.open_dispute(deal.id);
+    env.propose_withdraw(payer(), dispute_id, Vote::ConcludedCorrectly);
+    env.pic
+        .stop_canister(env.ledger.principal(), Some(env.ledger.controller))
+        .expect("stop ledger");
+    let failed: WithdrawDisputeResult = env
+        .escrow
+        .update(
+            recipient(),
+            "withdraw_dispute",
+            (WithdrawDisputeArgs {
+                dispute_id,
+                proposal: Some(Vote::ConcludedCorrectly),
+            },),
+        )
+        .expect("withdraw_dispute call");
+    assert!(matches!(failed, WithdrawDisputeResult::Err(_)));
+    env.advance(PAST_EVIDENCE);
+    env.settle_sweeps();
+    env.start_ledger();
+    assert_eq!(env.deal(deal.id).status, DealStatus::Disputed);
+    (deal, dispute_id)
+}
+
+fn assert_withdrawn_to_recipient(env: &Env, deal: &DealView, dispute_id: DisputeId) {
+    let lf = env.ledger.fee;
+    let reserves = 2 * deal.fees.dispute_reserve_per_party;
+    let fee_per_arbitrator = reserves * u128::from(deal.fees.withdraw_fee_pct) / 100 / 3;
+    let unused = reserves - 3 * fee_per_arbitrator;
+    assert_eq!(
+        env.dispute(dispute_id).outcome,
+        Some(DisputeOutcome::Withdrawn {
+            agreed: Vote::ConcludedCorrectly
+        })
+    );
+    assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedSettled);
+    assert_eq!(
+        env.balance(recipient()),
+        INITIAL_BALANCE - deal.fees.dispute_reserve_per_party - 2 * lf + AMOUNT + unused
+            - unused / 2
+            - 4 * lf
+    );
+    assert_eq!(env.subaccount_balance(deal), 0);
+}
+
+#[test]
+fn the_sweep_finishes_an_agreed_withdrawal_after_the_evidence_window() {
+    let env = Env::new();
+    let (deal, dispute_id) = agreed_but_unpaid(&env);
+
+    env.close_round(dispute_id);
+
+    assert_withdrawn_to_recipient(&env, &deal, dispute_id);
+}
+
+#[test]
+fn a_party_finishes_an_agreed_withdrawal_after_the_evidence_window() {
+    let env = Env::new();
+    let (deal, dispute_id) = agreed_but_unpaid(&env);
+
+    env.propose_withdraw(payer(), dispute_id, Vote::ConcludedCorrectly);
+
+    assert_withdrawn_to_recipient(&env, &deal, dispute_id);
+}
+
+#[test]
+fn finalize_finishes_an_agreed_withdrawal_before_the_voting_deadline() {
+    let env = Env::new();
+    let (deal, dispute_id) = agreed_but_unpaid(&env);
+
+    env.finalize(dispute_id);
+
+    assert_withdrawn_to_recipient(&env, &deal, dispute_id);
 }
 
 #[test]
