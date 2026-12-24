@@ -73,8 +73,10 @@ pub struct EscrowFeeCollection {
     pub checked: u32,
     /// The deals whose leftover went to the treasury.
     pub collected: Vec<CollectedEscrowFee>,
-    /// The deals the call could not finish, with the reason. Nothing
-    /// was moved for them; a later call tries them again.
+    /// The deals the call could not finish, with the reason. A later call
+    /// tries them again. When the ledger did not answer, the fee may have
+    /// moved all the same: that later call then finds nothing left and
+    /// does not list the deal.
     pub failed: Vec<EscrowFeeCollectionError>,
 }
 
