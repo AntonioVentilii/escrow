@@ -6,14 +6,18 @@ use core::time::Duration;
 use candid::{encode_one, Principal};
 use escrow::{
     api::{
-        deals::{errors::EscrowError, params::FundDealArgs, results::SignDealResult},
+        deals::{
+            errors::EscrowError,
+            params::{CancelDealArgs, FundDealArgs},
+            results::{CancelDealResult, ConsentDealResult, SignDealResult},
+        },
         disputes::{params::OpenDisputeArgs, results::OpenDisputeResult},
     },
     types::{deal::DealStatus, ledger_types::TransferLeg},
 };
 
 use crate::{
-    ledger_dedup::{consent, create_bound, leave_unanswered, setup, AMOUNT},
+    ledger_dedup::{cancel, consent, create_bound, leave_unanswered, setup, AMOUNT},
     utils::{
         icrc_ledger::IcrcLedger,
         pic_canister::{PicCanister, PicCanisterTrait},
@@ -122,5 +126,43 @@ fn a_refund_whose_reply_was_lost_cannot_become_a_dispute() {
         "sign_yes",
         TransferLeg::RefundPayout,
         &DealStatus::Aborted,
+    );
+}
+
+#[test]
+fn a_cancel_that_paid_the_payer_back_cannot_become_a_funded_deal() {
+    let (pic, escrow, ledger) = setup();
+    let deal = create_bound(&pic, &escrow, &ledger);
+    let reserve = deal.fees.dispute_reserve_per_party;
+    ledger.approve(recipient(), escrow.canister_id(), reserve + ledger.fee);
+    let pending = leave_unanswered(
+        &pic,
+        &escrow,
+        &ledger,
+        deal.id,
+        Duration::ZERO,
+        (
+            payer(),
+            "cancel_deal",
+            encode_one(CancelDealArgs { deal_id: deal.id }).expect("encode"),
+        ),
+    );
+    assert_eq!(pending.leg, TransferLeg::PayerDepositReturn);
+    land_as_escrow(&escrow, &ledger, &deal, &pending);
+
+    let consented = consent(&escrow, deal.id);
+
+    assert!(
+        matches!(consented, ConsentDealResult::Err(_)),
+        "{consented:?}"
+    );
+    assert_eq!(
+        get_deal(&escrow, payer(), deal.id).status,
+        DealStatus::Created
+    );
+    let cancelled = cancel(&escrow, payer(), deal.id);
+    assert!(
+        matches!(cancelled, CancelDealResult::Ok(_)),
+        "{cancelled:?}"
     );
 }
