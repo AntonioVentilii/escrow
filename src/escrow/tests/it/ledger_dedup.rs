@@ -42,7 +42,7 @@ use crate::utils::{
     unanswered::{self, land_as_escrow},
 };
 
-const AMOUNT: u128 = 1_000_000_000;
+pub const AMOUNT: u128 = 1_000_000_000;
 
 const INITIAL_BALANCE: u128 = 1_000_000_000_000;
 
@@ -50,11 +50,11 @@ const INITIAL_BALANCE: u128 = 1_000_000_000_000;
 /// transfer fees.
 const CREATION_FEE: u128 = 20_000;
 
-fn payer() -> Principal {
+pub fn payer() -> Principal {
     Principal::from_slice(&[1])
 }
 
-fn recipient() -> Principal {
+pub fn recipient() -> Principal {
     Principal::from_slice(&[2])
 }
 
@@ -70,7 +70,7 @@ fn admin() -> Principal {
 /// round: a transfer the escrow sends reaches the ledger one round
 /// later, so a test can stop the ledger between the escrow recording a
 /// transfer and the ledger receiving it.
-fn setup() -> (Arc<PocketIc>, PicCanister, IcrcLedger) {
+pub fn setup() -> (Arc<PocketIc>, PicCanister, IcrcLedger) {
     let pic = Arc::new(
         PocketIcBuilder::new()
             .with_nns_subnet()
@@ -148,7 +148,7 @@ fn create_tip(
 
 /// A bound deal created by the payer, still waiting for the
 /// recipient's consent.
-fn create_bound(pic: &PocketIc, escrow: &PicCanister, ledger: &IcrcLedger) -> DealView {
+pub fn create_bound(pic: &PocketIc, escrow: &PicCanister, ledger: &IcrcLedger) -> DealView {
     ledger.approve(
         payer(),
         escrow.canister_id(),
@@ -157,7 +157,7 @@ fn create_bound(pic: &PocketIc, escrow: &PicCanister, ledger: &IcrcLedger) -> De
     create(pic, escrow, ledger, Some(recipient()), hours(1))
 }
 
-fn get_deal(escrow: &PicCanister, deal_id: u64) -> DealView {
+pub fn get_deal(escrow: &PicCanister, deal_id: u64) -> DealView {
     let result: GetDealResult = escrow
         .query(payer(), "get_deal", (deal_id,))
         .expect("get_deal call");
@@ -198,7 +198,7 @@ fn reclaim(escrow: &PicCanister, deal_id: u64) -> ReclaimDealResult {
         .expect("reclaim_deal call")
 }
 
-fn consent(escrow: &PicCanister, deal_id: u64) -> ConsentDealResult {
+pub fn consent(escrow: &PicCanister, deal_id: u64) -> ConsentDealResult {
     escrow
         .update(recipient(), "consent_deal", (ConsentDealArgs { deal_id },))
         .expect("consent_deal call")
@@ -219,7 +219,7 @@ fn pending_transfer(escrow: &PicCanister, deal_id: u64) -> PendingTransfer {
 
 /// [`unanswered::leave_unanswered`] for the transfer of `deal_id` (see
 /// [`setup`]).
-fn leave_unanswered(
+pub fn leave_unanswered(
     pic: &PocketIc,
     escrow: &PicCanister,
     ledger: &IcrcLedger,

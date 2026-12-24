@@ -659,6 +659,15 @@ pub async fn sign(
     now: u64,
 ) -> Result<DealView, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
+    // Signing the same again is how a party retries a payout that failed.
+    // One that is under way finishes; another signature is refused below.
+    let repeated = (deal.payer == Some(caller) && deal.payer_signature == vote)
+        || (deal.recipient == Some(caller) && deal.recipient_signature == vote);
+    if repeated {
+        if let Some(finished) = finish_pending_payout(deal_id, caller, now).await {
+            return finished;
+        }
+    }
     let is_payer = validation::validate_can_sign(&deal, caller, now)?;
     record_signature_and_dispatch(deal_id, caller, is_payer, vote, now).await
 }
@@ -897,13 +906,13 @@ async fn execute_counterparty_consent(
         .ok_or(EscrowError::NotFound)
 }
 
-/// Finishes a payout that stopped after its first transfer, or a tip
-/// claim whose payout is still unanswered, or returns `None` when the
-/// deal has neither.
+/// Finishes a payout that stopped halfway or whose first transfer is
+/// still unanswered ([`validation::payout_under_way`]), or returns `None`
+/// when the deal has none.
 ///
 /// The outcome is already decided and may be paid in part, so anyone
-/// may push it to the end: `accept_deal`, `reclaim_deal` and the expiry
-/// sweep call this before their own checks. The recorded first transfer
+/// may push it to the end: `accept_deal`, `reclaim_deal`, a repeated
+/// signature and the expiry sweep call this before their own checks. The recorded first transfer
 /// is not repeated, and a tip's recorded payout is resent to its
 /// claimer ([`validation::pending_tip_claimer`]) rather than refunded,
 /// since it may have landed.
@@ -925,7 +934,7 @@ pub(crate) async fn finish_pending_payout(
         };
         return Some(execute_accept(deal_id, &deal, claimer).await);
     }
-    let pending = deal.pending_payout.clone()?;
+    let target = validation::payout_under_way(&deal)?;
     if deal.status != DealStatus::Funded {
         return None;
     }
@@ -933,7 +942,7 @@ pub(crate) async fn finish_pending_payout(
         Ok(lock) => lock,
         Err(err) => return Some(Err(err)),
     };
-    Some(match pending.target_status {
+    Some(match target {
         DealStatus::Settled => match deal.recipient {
             Some(recipient) => execute_accept(deal_id, &deal, recipient).await,
             None => Err(EscrowError::NeitherPartySet),
