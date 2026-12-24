@@ -1,6 +1,5 @@
 use candid::{CandidType, Deserialize, Principal};
 
-use super::errors::EscrowError;
 use crate::types::{
     asset::Asset,
     deal::{
@@ -10,25 +9,6 @@ use crate::types::{
     dispute::DisputeId,
     ledger_types::{Account, PendingTransfer},
 };
-
-macro_rules! candid_result {
-    ($name:ident, $ok:ty) => {
-        #[derive(CandidType, Deserialize, Clone, Debug)]
-        pub enum $name {
-            Ok(Box<$ok>),
-            Err(EscrowError),
-        }
-
-        impl From<Result<$ok, EscrowError>> for $name {
-            fn from(result: Result<$ok, EscrowError>) -> Self {
-                match result {
-                    Ok(v) => Self::Ok(Box::new(v)),
-                    Err(e) => Self::Err(e),
-                }
-            }
-        }
-    };
-}
 
 candid_result!(CreateDealResult, DealView);
 candid_result!(AcceptDealResult, DealView);
