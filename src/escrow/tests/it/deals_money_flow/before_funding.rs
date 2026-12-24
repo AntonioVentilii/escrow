@@ -320,16 +320,7 @@ fn assert_no_deal_stored(escrow: &PicCanister) {
 }
 
 #[test]
-fn reject_after_receiver_consent_refunds_minus_ledger_fee() {
-    // 3a payer-creator deposits at create. Recipient then consents
-    // (deposits DC/2), both consents Accepted and the auto-flip
-    // takes the deal to Funded. Once Funded, `reject_deal` is no
-    // longer applicable (validator rejects with InvalidState); use
-    // `sign_no` to abort post-funding instead. So this test now
-    // covers the pre-recipient-consent rejection path: payer
-    // creates, recipient REJECTS without consenting, and the
-    // payer's create-time deposit is refunded minus one outgoing
-    // LF. creation_fee stays in the treasury (forfeited per design).
+fn reject_before_the_recipient_consents_refunds_the_payer_minus_the_ledger_fee() {
     let (pic, escrow, ledger) = escrow_and_ledger();
     let amount: u128 = 1_000_000_000;
     let lf = ledger.fee;

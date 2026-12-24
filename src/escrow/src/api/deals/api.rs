@@ -57,7 +57,8 @@ pub async fn create_deal(args: CreateDealArgs) -> CreateDealResult {
 /// - A tip (no bound recipient) needs its `claim_code`. The tokens are released to the caller, who
 ///   becomes the recipient, and the deal goes from `Funded` to `Settled`.
 /// - On a bound deal this is the recipient's [`sign_yes`]: the tokens are released only when the
-///   payer signed `Yes` too, and a dispute opens if the payer signed `No`.
+///   payer signed `Yes` too, and if the payer signed `No` a dispute is opened, with the errors
+///   [`sign_yes`] can give.
 ///
 /// Called by a party while a payout of the deal is under way, it finishes
 /// that payout. On a settled deal it returns the deal to its parties and
@@ -99,8 +100,9 @@ pub async fn reclaim_deal(ReclaimDealArgs { deal_id }: ReclaimDealArgs) -> Recla
 ///
 /// Either party may cancel. The deal transitions from `Created` to
 /// `Cancelled`, and each deposit goes back to the party that made it,
-/// minus one ledger fee. No `escrow_fee` is charged; the `creation_fee`
-/// stays in the treasury. Calling it again on a cancelled deal returns the
+/// minus one ledger fee. A recipient's reserve that did not cover a ledger
+/// fee when the deal was created stays in the deal's subaccount. No `escrow_fee` is charged; the
+/// `creation_fee` stays in the treasury. Calling it again on a cancelled deal returns the
 /// creator's deposit when `create_deal` cancelled the deal and could not
 /// refund it. Funded deals cannot be cancelled: a tip ends when it is
 /// claimed or expires, a bound deal by the parties' signatures, by a dispute

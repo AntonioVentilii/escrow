@@ -508,7 +508,7 @@ mod tests {
             subaccount: None,
         };
         let ids = tokens_of(account.clone(), None, Some(Nat::from(500_u64)));
-        assert!(ids.contains(&Nat::from(d1.id)));
+        assert_eq!(ids, vec![Nat::from(d1.id)]);
     }
 
     #[test]
