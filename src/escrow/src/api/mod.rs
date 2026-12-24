@@ -61,6 +61,25 @@ impl Page {
             .take(self.limit)
             .collect()
     }
+
+    /// [`Self::of`], ending early at the entry that would take the sum of
+    /// `size` past `max`.
+    pub fn of_at_most<T>(
+        self,
+        list: impl IntoIterator<Item = T>,
+        max: usize,
+        size: impl Fn(&T) -> usize,
+    ) -> Vec<T> {
+        let mut total = 0_usize;
+        list.into_iter()
+            .skip(self.offset)
+            .take(self.limit)
+            .take_while(|entry| {
+                total = total.saturating_add(size(entry));
+                total <= max
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -78,6 +97,13 @@ mod tests {
             (0..100).collect::<Vec<_>>()
         );
         assert_eq!(Page::new(Some(198), Some(5)).of(0..200), vec![198, 199]);
+    }
+
+    #[test]
+    fn a_page_ends_before_it_gets_too_big() {
+        let page = Page::new(Some(1), Some(3));
+        assert_eq!(page.of_at_most([9, 2, 2, 2, 2], 4, |n| *n), vec![2, 2]);
+        assert_eq!(page.of_at_most([9, 2, 2, 2, 2], 6, |n| *n), vec![2, 2, 2]);
     }
 
     #[test]

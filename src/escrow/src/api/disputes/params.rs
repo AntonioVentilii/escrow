@@ -80,7 +80,9 @@ pub struct ListMyDisputesArgs {
     /// Number of disputes to skip (0-based). Defaults to `0`.
     pub offset: Option<u64>,
     /// Maximum number of disputes to return. Defaults to `50`, capped
-    /// at `100`.
+    /// at `100`. A page of disputes full of evidence ends earlier, to fit
+    /// in one reply: the next one starts at `offset` plus what came back,
+    /// and the list ends with an empty page.
     pub limit: Option<u64>,
     /// Filter by the stored phase. `None` returns disputes in all phases.
     /// A dispute that is open for voting is still `Evidence` until the

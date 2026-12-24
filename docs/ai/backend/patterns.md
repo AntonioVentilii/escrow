@@ -389,7 +389,8 @@ doesn't allow.
 ## List endpoints
 
 A list endpoint takes an optional `offset` and `limit` and cuts its result with `api::Page`, which holds
-the default and the maximum. An offset past the end gives an empty page, however large it is.
+the default and the maximum. An offset past the end gives an empty page, however large it is. A list
+whose entries can be large cuts it with `Page::of_at_most` instead, so that the reply stays under 3 MiB.
 
 ## Subaccounts
 
