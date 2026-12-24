@@ -178,7 +178,7 @@ pub fn eligible_arbitrators(deal: &Deal, cfg: &DisputeConfig) -> Vec<(Principal,
 ///
 /// Every seat needs a number of its own: reusing one makes a seat depend on
 /// an earlier one, and some panels impossible
-/// ([`ledger::random_numbers`]). The result depends only on the arguments,
+/// ([`random_numbers`]). The result depends only on the arguments,
 /// so a draw can be checked again.
 ///
 /// Returns fewer arbitrators than `draws` only when `eligible` runs out.
@@ -206,6 +206,24 @@ pub fn select_panel(mut eligible: Vec<(Principal, u32)>, draws: &[u64]) -> Vec<P
         selected.push(eligible.swap_remove(chosen).0);
     }
     selected
+}
+
+/// Draws `count` independent random numbers. One `raw_rand` reply holds
+/// four, so a larger `count` takes more calls.
+async fn random_numbers(count: usize) -> Result<Vec<u64>, EscrowError> {
+    let mut numbers = Vec::with_capacity(count);
+    while numbers.len() < count {
+        let (random_bytes,) = ledger::raw_rand().await?;
+        numbers.extend(numbers_in(&random_bytes));
+    }
+    numbers.truncate(count);
+    Ok(numbers)
+}
+
+fn numbers_in(bytes: &[u8]) -> impl Iterator<Item = u64> + '_ {
+    bytes
+        .chunks_exact(8)
+        .map(|chunk| chunk.iter().fold(0, |n, byte| (n << 8) | u64::from(*byte)))
 }
 
 /// Reads `Config::dispute_config`.
@@ -262,7 +280,7 @@ pub async fn open(
     let ledger_fee = ledger::fee(deal.asset.as_icrc()?).await?;
     validate_dispute_headroom(&deal, arbitration_fee, panel_size, ledger_fee)?;
 
-    let draws = ledger::random_numbers(panel_size as usize).await?;
+    let draws = random_numbers(panel_size as usize).await?;
     let panel = select_panel(eligible, &draws);
 
     let evidence_deadline_ns = now_ns.saturating_add(cfg.evidence_window_ns);
@@ -799,7 +817,7 @@ async fn start_new_round(
         .filter(|(p, _)| !has_sat(p))
         .collect();
 
-    let draws = ledger::random_numbers(silent.min(pool.len())).await?;
+    let draws = random_numbers(silent.min(pool.len())).await?;
     let newcomers = select_panel(pool, &draws);
 
     let voting_deadline_ns = now_ns.saturating_add(cfg.voting_window_ns);
@@ -1183,8 +1201,8 @@ mod tests {
 
     use super::{
         arbitration_fee_from_snapshot, compute_arbitration_fee, count_assignments,
-        eligible_arbitrators, get, get_public, list_for_caller, load_dispute_config, select_panel,
-        split_unused_reserve,
+        eligible_arbitrators, get, get_public, list_for_caller, load_dispute_config, numbers_in,
+        select_panel, split_unused_reserve,
     };
     use crate::{
         api::{deals::errors::EscrowError, disputes::params::ListMyDisputesArgs},
@@ -1388,6 +1406,20 @@ mod tests {
         let drawn = |draw| select_panel(vec![(high, 100), (low, 1)], &[draw])[0];
         assert_eq!((0..101).filter(|d| drawn(*d) == high).count(), 100);
         assert_eq!(drawn(100), low);
+    }
+
+    #[test]
+    fn a_random_reply_holds_four_different_numbers() {
+        let bytes: Vec<u8> = (0..32).collect();
+        assert_eq!(
+            numbers_in(&bytes).collect::<Vec<_>>(),
+            [
+                0x0001_0203_0405_0607,
+                0x0809_0a0b_0c0d_0e0f,
+                0x1011_1213_1415_1617,
+                0x1819_1a1b_1c1d_1e1f,
+            ]
+        );
     }
 
     // --- eligible_arbitrators ---
