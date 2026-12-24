@@ -9,12 +9,16 @@ use escrow::{
         admin::results::UpdateConfigResult,
         deals::{
             errors::EscrowError,
-            params::{CancelDealArgs, FundDealArgs},
+            params::{CancelDealArgs, ConsentDealArgs, FundDealArgs},
             results::{CancelDealResult, ConsentDealResult, SignDealResult},
         },
         disputes::{params::OpenDisputeArgs, results::OpenDisputeResult},
     },
-    types::{deal::DealStatus, ledger_types::TransferLeg, state::Config},
+    types::{
+        deal::{Consent, DealStatus},
+        ledger_types::TransferLeg,
+        state::Config,
+    },
 };
 
 use crate::{
@@ -221,4 +225,55 @@ fn a_cancel_that_paid_the_payer_back_cannot_become_a_funded_deal() {
 #[test]
 fn a_cancel_stands_when_the_consent_moves_no_money() {
     cancel_stands_against_a_consent(0);
+}
+
+/// The deposit of a consent lands without an answer, and a cancel that finds
+/// it stops before it returns anything.
+#[test]
+fn a_consent_finishes_when_a_cancel_stopped_with_both_deposits_in() {
+    let (pic, escrow, ledger) = setup();
+    let deal = create_bound(&pic, &escrow, &ledger);
+    let reserve = deal.fees.dispute_reserve_per_party;
+    ledger.approve(recipient(), escrow.canister_id(), reserve + ledger.fee);
+    let consent_call = encode_one(ConsentDealArgs { deal_id: deal.id }).expect("encode");
+    let pending = leave_unanswered(
+        &pic,
+        &escrow,
+        &ledger,
+        deal.id,
+        Duration::ZERO,
+        (recipient(), "consent_deal", consent_call),
+    );
+    land_as_escrow(&escrow, &ledger, &deal, &pending);
+    let cancelling = pic
+        .submit_call(
+            escrow.canister_id(),
+            payer(),
+            "cancel_deal",
+            encode_one(CancelDealArgs { deal_id: deal.id }).expect("encode"),
+        )
+        .expect("submit cancel_deal");
+    for _ in 0..200 {
+        if get_deal(&escrow, payer(), deal.id).recipient_consent == Consent::Accepted {
+            break;
+        }
+        pic.tick();
+    }
+    ledger.stop();
+    pic.await_call(cancelling).expect("escrow reply");
+    ledger.start();
+    let stopped = get_deal(&escrow, payer(), deal.id);
+    assert_eq!(stopped.status, DealStatus::Created);
+    assert_eq!(stopped.recipient_consent, Consent::Accepted);
+
+    let before = balances(&ledger);
+    let consented = consent(&escrow, deal.id);
+
+    assert!(
+        matches!(consented, ConsentDealResult::Ok(_)),
+        "{consented:?}"
+    );
+    let funded = get_deal(&escrow, payer(), deal.id);
+    assert_eq!(funded.status, DealStatus::Funded);
+    assert_eq!(balances(&ledger), before, "nothing is pulled twice");
 }
