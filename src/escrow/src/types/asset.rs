@@ -5,9 +5,10 @@
 //! single variant ([`Asset::Icrc`]) that wraps the ledger
 //! [`Principal`]. The enum exists to future-proof the public Candid
 //! surface: adding a new on-chain settlement domain (EVM ERC-20s,
-//! native EVM gas tokens, Solana SPL tokens, …) is a backward-
-//! compatible Candid change (new variant) instead of a breaking field
-//! swap on every public type.
+//! native EVM gas tokens, Solana SPL tokens, …) is a new variant
+//! instead of a field swap on every public type. A client needs the new
+//! interface before the canister returns such a variant
+//! (`docs/ai/workflows/add-an-endpoint.md`).
 //!
 //! The shape mirrors patterns from sister projects we want this engine
 //! to be able to talk to in the future:

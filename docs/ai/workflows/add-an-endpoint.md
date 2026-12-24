@@ -1,7 +1,24 @@
 # Add or change an endpoint
 
-Adding a method, a field or a variant is compatible for PandaMe. Removing or renaming one is not, and
-needs the owner first, as does a new `EscrowError` variant ([`governance.md`](../governance.md#what-needs-the-owner-first)).
+Some changes need the owner first ([`governance.md`](../governance.md#what-needs-the-owner-first)).
+
+## What an older client survives
+
+PandaMe talks to the canister with the interface it pinned in `ESCROW_REF`, so for a while it is older than
+the canister.
+
+| Change                                                                 | The older client                                                                   |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| A new method, a new field in a reply, a new `opt` field in an argument | Works.                                                                             |
+| A new field that is not `opt` in an argument                           | Every call of that method fails.                                                   |
+| A new variant in a reply (`Asset`, `DealStatus`, `EscrowError`)        | Works until the canister returns it. Then the whole reply fails, a whole list too. |
+| A new variant inside an `opt` field (`pending_transfer`)               | Reads the field as empty.                                                          |
+| Something removed or renamed                                           | Fails where it used it. A removed `opt` field of a reply reads as empty.           |
+
+So a new variant is merged here first, then PandaMe raises `ESCROW_REF`, and only then the canister that
+returns it is deployed to production.
+
+## Steps
 
 1. **Types.** Arguments in `api/<area>/params.rs`, views and the `*Result` enum in
    `api/<area>/results.rs`. The result is a named enum, never `Result`: `scripts/lint.did.sh` refuses it.

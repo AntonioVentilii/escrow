@@ -257,10 +257,11 @@ Coordinate when:
 2. **Renaming or removing a Candid type / field / variant**. This
    breaks PandaMe's TypeScript bindings. Land the rename in escrow,
    then immediately open the matching `../pandame/` PR.
-3. **Adding a new error variant**. PandaMe's `escrow.canister.ts`
-   `unwrap()` helper just renders whatever shape it gets, so this
-   never breaks the build, but consumers may want to handle the new
-   variant explicitly.
+3. **Adding a variant to a type a reply carries**, an error included.
+   The build stays green, but a client that does not know the variant
+   cannot read the reply
+   ([why](workflows/add-an-endpoint.md#what-an-older-client-survives)).
+   PandaMe raises `ESCROW_REF` before that canister goes to production.
 
 If your escrow PR requires a PandaMe PR, name it in
 `# Motivation` so a reviewer can sequence the merges.
