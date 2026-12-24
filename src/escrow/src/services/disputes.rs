@@ -529,24 +529,21 @@ pub fn cast_vote(
 
     // Phase / deadline gates.
     if matches!(dispute.phase, DisputePhase::Resolved) {
-        return Err(EscrowError::InvalidDisputePhase {
-            expected: "Voting".to_owned(),
-            actual: "Resolved".to_owned(),
-        });
+        return Err(EscrowError::wrong_phase("Voting", "Resolved"));
     }
     if now_ns < dispute.evidence_deadline_ns {
         // Voting hasn't opened yet.
-        return Err(EscrowError::InvalidDisputePhase {
-            expected: "Voting".to_owned(),
-            actual: "Evidence (voting not yet open)".to_owned(),
-        });
+        return Err(EscrowError::wrong_phase(
+            "Voting",
+            "Evidence (voting not yet open)",
+        ));
     }
     if now_ns >= dispute.voting_deadline_ns {
         // Voting has closed; finalize takes over (step 7).
-        return Err(EscrowError::InvalidDisputePhase {
-            expected: "Voting (within deadline)".to_owned(),
-            actual: "Voting (deadline passed)".to_owned(),
-        });
+        return Err(EscrowError::wrong_phase(
+            "Voting (within deadline)",
+            "Voting (deadline passed)",
+        ));
     }
     if dispute.outcome.is_some() {
         // A resolution has already been recorded (e.g. `withdraw_dispute`
@@ -555,10 +552,10 @@ pub fn cast_vote(
         // at the evidence deadline, but a Withdrawn outcome can be set
         // mid-Evidence-phase before voting ever opens — guard against
         // it explicitly here for symmetry with `submit_evidence`.
-        return Err(EscrowError::InvalidDisputePhase {
-            expected: "Voting (no outcome set)".to_owned(),
-            actual: "Resolution in progress".to_owned(),
-        });
+        return Err(EscrowError::wrong_phase(
+            "Voting (no outcome set)",
+            "Resolution in progress",
+        ));
     }
 
     let updated = with_dispute(dispute_id, move |d| {
@@ -834,10 +831,10 @@ async fn finalize_locked(
         ))?,
         DisputeOutcome::Refunded { .. } => deal.payer.ok_or(EscrowError::PayerNotSet)?,
         DisputeOutcome::NoQuorum { .. } => {
-            return Err(EscrowError::InvalidDisputePhase {
-                expected: "Voting (a majority)".to_owned(),
-                actual: "Voting (no majority)".to_owned(),
-            });
+            return Err(EscrowError::wrong_phase(
+                "Voting (a majority)",
+                "Voting (no majority)",
+            ));
         }
         DisputeOutcome::Withdrawn { .. } => {
             return Err(EscrowError::ValidationError(
@@ -1069,10 +1066,10 @@ pub async fn withdraw(
     // time-based phase, not just the stored phase, otherwise withdrawal
     // would race with `finalize` after the voting deadline has passed.
     if matches!(dispute.phase, DisputePhase::Resolved) {
-        return Err(EscrowError::InvalidDisputePhase {
-            expected: "Evidence (within deadline)".to_owned(),
-            actual: "Resolved".to_owned(),
-        });
+        return Err(EscrowError::wrong_phase(
+            "Evidence (within deadline)",
+            "Resolved",
+        ));
     }
     // A previous attempt already recorded an agreement but its
     // payouts failed. Retry exactly that agreement: the proposals can
@@ -1089,16 +1086,16 @@ pub async fn withdraw(
     }
 
     if !matches!(dispute.phase, DisputePhase::Evidence) {
-        return Err(EscrowError::InvalidDisputePhase {
-            expected: "Evidence (within deadline)".to_owned(),
-            actual: format!("{:?}", dispute.phase),
-        });
+        return Err(EscrowError::wrong_phase(
+            "Evidence (within deadline)",
+            format!("{:?}", dispute.phase),
+        ));
     }
     if now_ns >= dispute.evidence_deadline_ns {
-        return Err(EscrowError::InvalidDisputePhase {
-            expected: "Evidence (within deadline)".to_owned(),
-            actual: "Evidence (deadline passed)".to_owned(),
-        });
+        return Err(EscrowError::wrong_phase(
+            "Evidence (within deadline)",
+            "Evidence (deadline passed)",
+        ));
     }
 
     // Update the proposal record. Idempotent (same value twice = no-op).
@@ -1357,19 +1354,19 @@ pub fn submit_evidence(
     authorize_dispute_view(&dispute, &deal, caller)?;
 
     if !matches!(dispute.phase, DisputePhase::Evidence) {
-        return Err(EscrowError::InvalidDisputePhase {
-            expected: "Evidence".to_owned(),
-            actual: format!("{:?}", dispute.phase),
-        });
+        return Err(EscrowError::wrong_phase(
+            "Evidence",
+            format!("{:?}", dispute.phase),
+        ));
     }
     if dispute.evidence_deadline_ns <= now_ns {
         // Past the evidence deadline — phase still says `Evidence` (lazy
         // advance happens at vote / finalize time), but new submissions
         // are no longer accepted.
-        return Err(EscrowError::InvalidDisputePhase {
-            expected: "Evidence (within deadline)".to_owned(),
-            actual: "Evidence (deadline passed)".to_owned(),
-        });
+        return Err(EscrowError::wrong_phase(
+            "Evidence (within deadline)",
+            "Evidence (deadline passed)",
+        ));
     }
     if dispute.outcome.is_some() {
         // A resolution has already been recorded (e.g. `withdraw_dispute`
@@ -1378,10 +1375,10 @@ pub fn submit_evidence(
         // the stored `phase` is still `Evidence` — the canister has
         // committed to a final outcome and new submissions would
         // pollute the resolved record.
-        return Err(EscrowError::InvalidDisputePhase {
-            expected: "Evidence (no outcome set)".to_owned(),
-            actual: "Resolution in progress".to_owned(),
-        });
+        return Err(EscrowError::wrong_phase(
+            "Evidence (no outcome set)",
+            "Resolution in progress",
+        ));
     }
     validation::validate_evidence_count(&dispute, caller)?;
 

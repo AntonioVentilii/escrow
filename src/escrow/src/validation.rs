@@ -424,12 +424,7 @@ pub fn validate_can_accept(
     match deal.status {
         DealStatus::Settled => return Ok(true),
         DealStatus::Funded => {}
-        _ => {
-            return Err(EscrowError::InvalidState {
-                expected: "Funded".to_owned(),
-                actual: format!("{:?}", deal.status),
-            })
-        }
+        _ => return Err(EscrowError::wrong_status("Funded", &deal.status)),
     }
 
     if deal.expires_at_ns <= now_ns {
@@ -518,12 +513,7 @@ pub fn validate_can_reclaim(
     match deal.status {
         DealStatus::Refunded => return Ok(true),
         DealStatus::Funded => {}
-        _ => {
-            return Err(EscrowError::InvalidState {
-                expected: "Funded".to_owned(),
-                actual: format!("{:?}", deal.status),
-            })
-        }
+        _ => return Err(EscrowError::wrong_status("Funded", &deal.status)),
     }
 
     if deal.expires_at_ns > now_ns {
@@ -542,10 +532,7 @@ pub fn validate_can_cancel(deal: &Deal, caller: Principal) -> Result<bool, Escro
     match deal.status {
         DealStatus::Created => Ok(false),
         DealStatus::Cancelled => Ok(true),
-        _ => Err(EscrowError::InvalidState {
-            expected: "Created".to_owned(),
-            actual: format!("{:?}", deal.status),
-        }),
+        _ => Err(EscrowError::wrong_status("Created", &deal.status)),
     }
 }
 
@@ -569,12 +556,7 @@ pub fn validate_can_consent(
 ) -> Result<Party, EscrowError> {
     match deal.status {
         DealStatus::Created | DealStatus::Funded => {}
-        _ => {
-            return Err(EscrowError::InvalidState {
-                expected: "Created or Funded".to_owned(),
-                actual: format!("{:?}", deal.status),
-            })
-        }
+        _ => return Err(EscrowError::wrong_status("Created or Funded", &deal.status)),
     }
 
     let party = caller_party(deal, caller)?;
@@ -598,12 +580,7 @@ pub fn validate_can_reject(deal: &Deal, caller: Principal) -> Result<Party, Escr
         DealStatus::Rejected => {
             return Err(EscrowError::AlreadyFinalised);
         }
-        _ => {
-            return Err(EscrowError::InvalidState {
-                expected: "Created".to_owned(),
-                actual: format!("{:?}", deal.status),
-            })
-        }
+        _ => return Err(EscrowError::wrong_status("Created", &deal.status)),
     }
 
     caller_party(deal, caller)
@@ -718,12 +695,7 @@ pub fn validate_can_open_dispute(
         // Idempotent success — short-circuit at the service layer.
         DealStatus::Disputed => return Ok(true),
         DealStatus::Funded => {}
-        _ => {
-            return Err(EscrowError::InvalidState {
-                expected: "Funded".to_owned(),
-                actual: format!("{:?}", deal.status),
-            })
-        }
+        _ => return Err(EscrowError::wrong_status("Funded", &deal.status)),
     }
 
     if deal.dispute.is_some() {
@@ -786,12 +758,7 @@ pub fn validate_can_sign(
 
     match deal.status {
         DealStatus::Funded => {}
-        _ => {
-            return Err(EscrowError::InvalidState {
-                expected: "Funded".to_owned(),
-                actual: format!("{:?}", deal.status),
-            })
-        }
+        _ => return Err(EscrowError::wrong_status("Funded", &deal.status)),
     }
 
     if deal.expires_at_ns <= now_ns {
