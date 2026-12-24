@@ -1,6 +1,7 @@
 //! Reading disputes.
 
 use candid::Principal;
+use ic_stable_structures::Storable;
 
 use crate::{
     api::{
@@ -31,20 +32,27 @@ pub fn get_public(dispute_id: DisputeId) -> Result<PublicDisputeView, EscrowErro
     Ok(PublicDisputeView::from(&dispute))
 }
 
+/// The most evidence and votes one page carries. A reply has to stay under
+/// 3 MiB, and one dispute with every submitter at the evidence cap is about
+/// 0.8 MB, so a page always has room for the first.
+const MAX_PAGE_BYTES: usize = 2_000_000;
+
 /// Lists disputes the caller is involved with (party of the parent deal
 /// or arbitrator on the panel), newest first. Ids grow with each dispute,
-/// and reading stops at the end of the page.
+/// and reading stops at the end of the page, which comes before `limit`
+/// when the disputes are full of evidence.
 #[must_use]
 pub fn list_for_caller(
     caller: Principal,
     phase: Option<&DisputePhase>,
     page: Page,
 ) -> Vec<DisputeView> {
-    page.of(dispute_ids_of(caller)
+    let disputes = dispute_ids_of(caller)
         .into_iter()
         .rev()
         .filter_map(load_dispute)
-        .filter(|d| phase.is_none_or(|p| d.phase == *p)))
+        .filter(|d| phase.is_none_or(|p| d.phase == *p));
+    page.of_at_most(disputes, MAX_PAGE_BYTES, |d| d.to_bytes().len())
         .iter()
         .map(|d| DisputeView::for_viewer(d, caller))
         .collect()
@@ -66,13 +74,15 @@ pub(super) fn authorize_dispute_view(
 #[cfg(test)]
 mod tests {
 
+    use candid::encode_one;
+
     use super::{super::fixtures::*, get, get_public, list_for_caller};
     use crate::{
         api::{deals::errors::EscrowError, Page},
-        memory::insert_new_dispute,
+        memory::{insert_new_dispute, with_dispute},
         types::{
             deal::DealStatus,
-            dispute::{Dispute, DisputePhase, PanelMember},
+            dispute::{Dispute, DisputePhase, Evidence, PanelMember},
         },
     };
 
@@ -254,5 +264,35 @@ mod tests {
         assert_eq!(listed(Some(&DisputePhase::Evidence)), vec![evidence]);
         assert_eq!(listed(Some(&DisputePhase::Voting)), vec![voting]);
         assert_eq!(listed(None), vec![voting, evidence]);
+    }
+
+    #[test]
+    fn a_page_of_disputes_full_of_evidence_fits_in_a_reply() {
+        let payer = principal(170);
+        let piece = Evidence {
+            submitter: payer,
+            submitted_at_ns: 1,
+            note: Some("x".repeat(4096)),
+            artefact_url: Some("y".repeat(2048)),
+            artefact_sha256: Some(vec![0; 32]),
+        };
+        for _ in 0..30 {
+            let (_, dispute) = make_disputed_deal_with_dispute(
+                payer,
+                principal(171),
+                vec![],
+                DisputePhase::Evidence,
+                1_000,
+            );
+            with_dispute(dispute.id, |d| d.evidence = vec![piece.clone(); 20]);
+        }
+
+        let first = list_for_caller(payer, None, Page::new(None, None));
+
+        assert!(first.len() < 30, "{} disputes", first.len());
+        assert!(encode_one(&first).unwrap().len() < 3 * 1024 * 1024);
+        let next = Page::new(Some(first.len() as u64), None);
+        let rest = list_for_caller(payer, None, next);
+        assert_eq!(first.len() + rest.len(), 30);
     }
 }
