@@ -86,8 +86,8 @@ type AdminTreasuryWithdrawArgs = record {
 	// paying again. Left out, it is the canister's current time, so
 	// such a call is never recognised as a retry.
 	created_at_time_ns : opt nat64;
-	// Amount to transfer in `asset`'s base units. Must be
-	// `> ledger_fee` (the ledger burns one fee per transfer).
+	// Amount to transfer in `asset`'s base units. The ledger takes its
+	// fee on top, so the treasury must hold `amount` plus one ledger fee.
 	amount : nat
 };
 // Public profile of a registered arbitrator.
@@ -612,10 +612,11 @@ type EscrowError = variant {
 	InvalidAmount;
 	// The requested dispute does not exist.
 	DisputeNotFound;
-	// `create_deal` was called with an `amount` too small to
-	// cover the escrow fee + per-arbitrator ledger fees + the
-	// full dispute reserve, leaving zero or negative remainder
-	// for the recipient. The `min` field carries the **smallest
+	// `create_deal` was called with an `amount` too small to leave
+	// something to pay out once the costs of the deal are taken: the
+	// escrow fee and one ledger fee or, when it is more, what a dispute
+	// on a bound deal takes (both reserves and one ledger fee per
+	// arbitrator plus one). The `min` field carries the **smallest
 	// acceptable amount** (i.e. one more than the rejected floor)
 	// so callers can retry with the reported value directly.
 	// Same convention as `AmountTooSmallForArbitration`.
@@ -759,8 +760,10 @@ type EscrowFeeCollection = record {
 	checked : nat32;
 	// The deals whose leftover went to the treasury.
 	collected : vec CollectedEscrowFee;
-	// The deals the call could not finish, with the reason. Nothing
-	// was moved for them; a later call tries them again.
+	// The deals the call could not finish, with the reason. A later call
+	// tries them again. When the ledger did not answer, the fee may have
+	// moved all the same: that later call then finds nothing left and
+	// does not list the deal.
 	failed : vec EscrowFeeCollectionError
 };
 // A deal `admin_collect_escrow_fees` could not collect from.
@@ -1176,12 +1179,14 @@ service : () -> {
 	// Moves the `escrow_fee` that concluded deals leave in their own
 	// subaccounts to the treasury subaccount, on each deal's own ledger.
 	//
-	// Checks up to `limit` concluded deals (capped by
+	// Checks up to `limit` deals that settled, were refunded or were aborted
+	// (capped by
 	// `MAX_FEE_COLLECTION_BATCH` in the admin service); each call starts
 	// after the last deal of the previous one, so repeated calls cover every
 	// concluded deal. A deal holding no more than the ledger fee is skipped,
 	// so calling again moves nothing twice. Deals still open, disputed,
-	// cancelled or rejected are never touched.
+	// arbitrated, cancelled or rejected are never touched: no escrow fee is
+	// charged on them.
 	//
 	// This method is gated to canister controllers.
 	admin_collect_escrow_fees : (AdminCollectEscrowFeesArgs) -> (
@@ -1380,7 +1385,8 @@ service : () -> {
 	icrc7_atomic_batch_transfers : () -> (opt bool) query;
 	// Returns the number of deal NFTs owned by each requested account.
 	//
-	// Accounts with a non-default subaccount always return `0`.
+	// Accounts with a non-default subaccount always return `0`. Accounts past
+	// `icrc7_max_query_batch_size` are left out of the reply.
 	icrc7_balance_of : (vec Account) -> (vec nat) query;
 	// Returns collection-level metadata as an ICRC-16 key-value map.
 	//
@@ -1398,8 +1404,9 @@ service : () -> {
 	//
 	// Currently `None` (no explicit limit).
 	icrc7_max_memo_size : () -> (opt nat) query;
-	// Returns the maximum number of token IDs accepted by `icrc7_token_metadata`
-	// and `icrc7_owner_of` in a single call.
+	// Returns the most entries `icrc7_token_metadata`, `icrc7_owner_of` and
+	// `icrc7_balance_of` answer in a single call. Those after them are left out
+	// of the reply.
 	icrc7_max_query_batch_size : () -> (opt nat) query;
 	// Returns the maximum page size for `icrc7_tokens` / `icrc7_tokens_of`.
 	icrc7_max_take_value : () -> (opt nat) query;
@@ -1560,7 +1567,8 @@ service : () -> {
 	// same outcome, the dispute resolves with
 	// `DisputeOutcome::Withdrawn { agreed }`, the deal moves to
 	// `ArbitratedSettled` / `ArbitratedRefunded`, and arbitrators receive
-	// a reduced fee (`DisputeConfig::withdraw_fee_pct`). When a payout of
+	// a reduced fee (`withdraw_fee_pct` in the deal's `fees`, fixed when the
+	// deal was created). When a payout of
 	// that agreement fails, calling again finishes it, also after the
 	// Evidence phase.
 	withdraw_dispute : (WithdrawDisputeArgs) -> (CastVoteResult)
