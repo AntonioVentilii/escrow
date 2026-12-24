@@ -220,6 +220,23 @@ fn deals_disputes_and_arbitrators_survive_an_upgrade_and_the_sweep_still_runs() 
 }
 
 #[test]
+fn the_sweep_still_decides_disputes_after_an_upgrade() {
+    let env = Env::new();
+    let deal = env.funded_deal();
+    let dispute_id = env.open_dispute(deal.id);
+
+    env.upgrade();
+
+    env.advance(PAST_EVIDENCE);
+    for arbitrator in arbitrators() {
+        env.vote(arbitrator, dispute_id, Vote::ConcludedCorrectly);
+    }
+    env.advance(PAST_VOTING);
+    env.settle_sweeps();
+    assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedSettled);
+}
+
+#[test]
 fn votes_stay_hidden_until_the_dispute_is_resolved() {
     let env = Env::new();
     let deal = env.funded_deal();

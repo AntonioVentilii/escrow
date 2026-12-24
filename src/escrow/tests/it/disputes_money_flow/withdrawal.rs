@@ -15,7 +15,7 @@ use escrow::{
     },
 };
 
-use super::{arbitrators, paid_seats, recorded_seat_fee, Env, AMOUNT, PAST_EVIDENCE};
+use super::{arbitrators, paid_seats, recorded_seat_fee, Env, AMOUNT, PAST_EVIDENCE, PAST_VOTING};
 use crate::utils::{
     pic_canister::PicCanisterTrait,
     setup::{payer, recipient, INITIAL_BALANCE},
@@ -160,7 +160,8 @@ fn the_sweep_finishes_an_agreed_withdrawal_after_the_evidence_window() {
     let env = Env::new();
     let (deal, dispute_id) = agreed_but_unpaid(&env);
 
-    env.close_round(dispute_id);
+    env.advance(PAST_VOTING);
+    env.settle_sweeps();
 
     assert_withdrawn_to_recipient(&env, &deal, dispute_id);
 }
