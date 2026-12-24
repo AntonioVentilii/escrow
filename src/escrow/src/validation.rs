@@ -1199,10 +1199,7 @@ mod tests {
         deal.pending_transfer = Some(PendingTransfer {
             leg,
             from: None,
-            to: Account {
-                owner: claimer,
-                subaccount: None,
-            },
+            to: Account::of(claimer),
             amount: 900,
             created_at_time: 150,
             deal_balance_before: 1000,

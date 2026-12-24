@@ -1,4 +1,9 @@
-use crate::types::deal::DealId;
+use ic_cdk::api::canister_self;
+
+use crate::types::{
+    deal::{Deal, DealId},
+    ledger_types::Account,
+};
 
 const DOMAIN_SEPARATOR: &[u8] = b"escrow-deal";
 const TREASURY_DOMAIN: &[u8] = b"escrow-treasury";
@@ -31,6 +36,24 @@ pub fn derive_deal_subaccount(deal_id: DealId) -> Vec<u8> {
     subaccount[..prefix_len].copy_from_slice(&DOMAIN_SEPARATOR[..prefix_len]);
     subaccount[24..32].copy_from_slice(&deal_id.to_be_bytes());
     subaccount
+}
+
+/// The account that holds the funds of `deal`.
+#[must_use]
+pub fn deal_account(deal: &Deal) -> Account {
+    Account {
+        owner: canister_self(),
+        subaccount: Some(deal.escrow_subaccount.clone()),
+    }
+}
+
+/// The account of the treasury (see [`treasury_subaccount`]).
+#[must_use]
+pub fn treasury_account() -> Account {
+    Account {
+        owner: canister_self(),
+        subaccount: Some(treasury_subaccount()),
+    }
 }
 
 #[cfg(test)]
