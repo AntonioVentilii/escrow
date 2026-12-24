@@ -318,6 +318,14 @@ impl Deal {
         }
     }
 
+    #[must_use]
+    pub const fn signature_of(&self, party: Party) -> &Signature {
+        match party {
+            Party::Payer => &self.payer_signature,
+            Party::Recipient => &self.recipient_signature,
+        }
+    }
+
     pub const fn signature_of_mut(&mut self, party: Party) -> &mut Signature {
         match party {
             Party::Payer => &mut self.payer_signature,

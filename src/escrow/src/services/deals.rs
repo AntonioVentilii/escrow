@@ -639,6 +639,16 @@ pub async fn sign(
     now: u64,
 ) -> Result<DealView, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
+    // Signing the same again is how a party retries a payout that failed.
+    // One that is under way finishes; another signature is refused below.
+    if deal
+        .party(caller)
+        .is_some_and(|party| *deal.signature_of(party) == vote)
+    {
+        if let Some(finished) = finish_pending_payout(deal_id, caller, now).await {
+            return finished;
+        }
+    }
     let party = validation::validate_can_sign(&deal, caller, now)?;
     record_signature_and_dispatch(deal_id, caller, party, vote, now).await
 }
@@ -924,13 +934,13 @@ async fn execute_counterparty_consent(
     view(deal_id)
 }
 
-/// Finishes a payout that stopped after its first transfer, or a tip
-/// claim whose payout is still unanswered, or returns `None` when the
-/// deal has neither.
+/// Finishes a payout that stopped halfway or whose first transfer is
+/// still unanswered ([`validation::payout_under_way`]), or returns `None`
+/// when the deal has none.
 ///
 /// The outcome is already decided and may be paid in part, so anyone
-/// may push it to the end: `accept_deal`, `reclaim_deal` and the expiry
-/// sweep call this before their own checks. The recorded first transfer
+/// may push it to the end: `accept_deal`, `reclaim_deal`, a repeated
+/// signature and the expiry sweep call this before their own checks. The recorded first transfer
 /// is not repeated, and a tip's recorded payout is resent to its
 /// claimer ([`validation::pending_tip_claimer`]) rather than refunded,
 /// since it may have landed.
@@ -951,7 +961,7 @@ pub(crate) async fn finish_pending_payout(
         };
         return Some(execute_accept(deal_id, &deal, claimer).await);
     }
-    let pending = deal.pending_payout.clone()?;
+    let target = validation::payout_under_way(&deal)?;
     if deal.status != DealStatus::Funded {
         return None;
     }
@@ -959,7 +969,7 @@ pub(crate) async fn finish_pending_payout(
         Ok(lock) => lock,
         Err(err) => return Some(Err(err)),
     };
-    Some(match pending.target_status {
+    Some(match target {
         DealStatus::Settled => match deal.recipient {
             Some(recipient) => execute_accept(deal_id, &deal, recipient).await,
             None => Err(EscrowError::NeitherPartySet),
@@ -1193,7 +1203,11 @@ async fn execute_terminate(
             }
         }
 
-        if let Some(recipient) = recipient_refund_to {
+        // A reserve that was never above the ledger fee cannot be sent
+        // back, today or later: it stays in the subaccount, as when a
+        // payout ends the deal, instead of keeping the deal open for good.
+        let returnable = reserve > deal.fees.ledger_fee_at_create;
+        if let Some(recipient) = recipient_refund_to.filter(|_| returnable) {
             // `checked_sub` so a `reserve < ledger_fee` (the ledger
             // raised its fee past the reserve after create) surfaces
             // explicitly instead of silently confiscating the
