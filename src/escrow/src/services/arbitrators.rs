@@ -8,7 +8,7 @@
 use candid::Principal;
 
 use crate::{
-    api::{arbitrators::params::ListArbitratorsArgs, deals::errors::EscrowError},
+    api::{arbitrators::params::ListArbitratorsArgs, deals::errors::EscrowError, Page},
     memory,
     types::arbitrator::{ArbitratorProfile, ArbitratorStatus},
     validation,
@@ -118,20 +118,9 @@ pub fn get(principal: Principal) -> Option<ArbitratorProfile> {
 /// (`BTreeMap` iteration order).
 #[must_use]
 pub fn list(args: &ListArbitratorsArgs) -> Vec<ArbitratorProfile> {
-    // On wasm32 (32-bit usize), `offset > u32::MAX` overflows the
-    // try_from. Saturate to `usize::MAX` so an oversized offset
-    // yields an empty page (paginated past the end), matching the
-    // shape of `api/deals/api.rs::list_my_deals`. The previous
-    // `unwrap_or(0)` silently reset to page 0 — wrong-shaped result.
-    let offset = args
-        .offset
-        .map_or(0_usize, |o| usize::try_from(o).unwrap_or(usize::MAX));
-    let limit = args
-        .limit
-        .map_or(50_usize, |l| usize::try_from(l.min(100)).unwrap_or(100));
-
     memory::with_arbitrators(|map| {
-        map.values()
+        let matched = map
+            .values()
             .filter(|a| match &args.status {
                 Some(s) => &a.status == s,
                 None => true,
@@ -139,10 +128,8 @@ pub fn list(args: &ListArbitratorsArgs) -> Vec<ArbitratorProfile> {
             .filter(|a| match args.min_score {
                 Some(min) => a.score.is_some_and(|s| s >= min),
                 None => true,
-            })
-            .skip(offset)
-            .take(limit)
-            .collect()
+            });
+        Page::new(args.offset, args.limit).of(matched)
     })
 }
 

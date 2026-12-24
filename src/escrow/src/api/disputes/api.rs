@@ -132,19 +132,6 @@ pub fn get_public_dispute(dispute_id: DisputeId) -> GetPublicDisputeResult {
 /// `opened_at_ns`.
 #[query(guard = "caller_is_not_anonymous")]
 #[must_use]
-pub fn list_my_disputes(
-    ListMyDisputesArgs {
-        offset,
-        limit,
-        phase,
-    }: ListMyDisputesArgs,
-) -> Vec<DisputeView> {
-    services::disputes::list_for_caller(
-        msg_caller(),
-        &ListMyDisputesArgs {
-            offset,
-            limit,
-            phase,
-        },
-    )
+pub fn list_my_disputes(args: ListMyDisputesArgs) -> Vec<DisputeView> {
+    services::disputes::list_for_caller(msg_caller(), &args)
 }

@@ -40,18 +40,6 @@ pub fn get_arbitrator(principal: Principal) -> Option<ArbitratorProfile> {
 /// filters and pagination.
 #[query(guard = "caller_is_not_anonymous")]
 #[must_use]
-pub fn list_arbitrators(
-    ListArbitratorsArgs {
-        offset,
-        limit,
-        status,
-        min_score,
-    }: ListArbitratorsArgs,
-) -> Vec<ArbitratorProfile> {
-    services::arbitrators::list(&ListArbitratorsArgs {
-        offset,
-        limit,
-        status,
-        min_score,
-    })
+pub fn list_arbitrators(args: ListArbitratorsArgs) -> Vec<ArbitratorProfile> {
+    services::arbitrators::list(&args)
 }
