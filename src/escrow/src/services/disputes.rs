@@ -735,7 +735,6 @@ async fn finalize_inner(dispute_id: DisputeId, now_ns: u64) -> Result<Dispute, E
     finalize_locked(dispute, deal, now_ns).await
 }
 
-#[expect(clippy::too_many_lines)]
 async fn finalize_locked(
     dispute: Dispute,
     deal: Deal,
@@ -749,144 +748,21 @@ async fn finalize_locked(
         return start_new_round(&dispute, &deal, now_ns).await;
     }
     let majority = outcome_majority_vote(&outcome);
-
-    // Compute the per-arbitrator slice. (`Withdrawn` has its own
-    // reduced-fee path in `withdraw_finalize_locked`; the tally-derived
-    // outcomes here never produce `Withdrawn`.)
-    let non_abstain_count = dispute.panel.iter().filter(|m| has_binding_vote(m)).count();
-
-    let fee_per_arbitrator = if non_abstain_count > 0 {
-        dispute.arbitration_fee / (non_abstain_count as u128)
-    } else {
-        0
-    };
-
-    // The fee this attempt's transfers cost. The prevailing party
-    // absorbs the panel's ledger fees, but a panel transfer an earlier
-    // attempt made cost the fee of that attempt, recorded on its seat.
-    let token_ledger = deal.asset.as_icrc()?;
-    let ledger_fee = ledger::fee(token_ledger).await?;
-
-    // 4: per-arbitrator fan-out.
-    if fee_per_arbitrator > 0 {
-        let dispute_id = dispute.id;
-
-        // We can't borrow `dispute.panel` across an await — clone the slice
-        // so we can iterate. Per-member state mutations go through
-        // `with_dispute` so storage stays the source of truth on retry.
-        let panel_snapshot: Vec<PanelMember> = dispute.panel.clone();
-        for member in panel_snapshot {
-            // Skip already-paid (replay safety).
-            if member.paid_at_ns.is_some() {
-                continue;
-            }
-            // Pay only non-abstain voters.
-            if !has_binding_vote(&member) {
-                continue;
-            }
-            let paid = send_deal_payout(
-                deal.id,
-                TransferLeg::ArbitratorFee,
-                Account::of(member.principal),
-                fee_per_arbitrator,
-                PayoutSize::Exact,
-            )
-            .await?;
-            with_dispute(dispute_id, |d| {
-                if let Some(m) = d.panel.iter_mut().find(|m| m.principal == member.principal) {
-                    m.paid_at_ns = Some(now_ns);
-                    m.payout_tx = Some(paid.block_index);
-                    m.payout_ledger_fee = Some(paid.ledger_fee);
-                }
-            });
-        }
-    }
-
-    // 5: prevailing party payout. The panel is paid out of the
-    // reserves, so the prevailing party gets the full amount plus
-    // its half of whatever reserve the panel did not take, minus the
-    // ledger fees of the panel transfers and of its own transfer.
-    let total_arbitrator_outflow = (non_abstain_count as u128).saturating_mul(fee_per_arbitrator);
-    let total_ledger_fees = paid_panel_ledger_fees(dispute.id, ledger_fee)?;
-    let (prevailing_reserve_share, other_reserve_share) =
-        split_unused_reserve(dispute.arbitration_fee, total_arbitrator_outflow);
-    let prevailing_payout = deal
-        .amount
-        .saturating_add(prevailing_reserve_share)
-        .saturating_sub(total_ledger_fees)
-        // Subtract one more ledger fee for the prevailing-party transfer itself.
-        .saturating_sub(ledger_fee);
-
-    // If there's nothing left to pay, the dispute is structurally broken —
-    // surface it loudly rather than emit a malformed deal record.
-    if prevailing_payout == 0 {
-        return Err(EscrowError::AmountTooSmallForArbitration {
-            min: deal.amount.saturating_add(1),
-        });
-    }
-
-    let prevailing_principal = match outcome {
-        DisputeOutcome::Settled { .. } => deal.recipient.ok_or(EscrowError::ValidationError(
-            "Settled outcome but no recipient bound".to_owned(),
-        ))?,
-        DisputeOutcome::Refunded { .. } => deal.payer.ok_or(EscrowError::PayerNotSet)?,
-        DisputeOutcome::NoQuorum { .. } => {
-            return Err(EscrowError::wrong_phase(
-                "Voting (a majority)",
-                "Voting (no majority)",
-            ));
-        }
-        DisputeOutcome::Withdrawn { .. } => {
-            return Err(EscrowError::ValidationError(
-                "finalize cannot resolve a Withdrawn dispute (use withdraw_dispute)".to_owned(),
-            ));
-        }
-    };
-    refund_unused_reserve(
+    let voters: Vec<Principal> = dispute
+        .panel
+        .iter()
+        .filter(|m| has_binding_vote(m))
+        .map(|m| m.principal)
+        .collect();
+    let resolved = resolve(
         &deal,
-        dispute.id,
-        prevailing_principal,
-        other_reserve_share,
-        ledger_fee,
+        &dispute,
+        &voters,
+        dispute.arbitration_fee,
+        outcome,
+        now_ns,
     )
     .await?;
-
-    let prevailing_block_index = send_deal_payout(
-        deal.id,
-        TransferLeg::DisputePayout,
-        Account::of(prevailing_principal),
-        prevailing_payout,
-        PayoutSize::AtMostBalance,
-    )
-    .await?
-    .block_index;
-
-    // 6 + 7: status flip on deal + dispute. Done in a single
-    // with_dispute / with_deal pair to keep storage consistent.
-    let canister = canister_self();
-    let new_deal_status = outcome_to_deal_status(&outcome);
-    with_deal(deal.id, |d| {
-        d.status = new_deal_status.clone();
-        d.updated_at_ns = Some(now_ns);
-        d.updated_by = Some(canister);
-        match new_deal_status {
-            DealStatus::ArbitratedSettled => {
-                d.settled_at_ns = Some(now_ns);
-                d.payout_tx = Some(prevailing_block_index);
-            }
-            DealStatus::ArbitratedRefunded => {
-                d.refunded_at_ns = Some(now_ns);
-                d.refund_tx = Some(prevailing_block_index);
-            }
-            _ => {}
-        }
-    });
-    let resolved = with_dispute(dispute.id, |d| {
-        d.phase = DisputePhase::Resolved;
-        d.outcome = Some(outcome.clone());
-        d.clone()
-    })
-    .ok_or(EscrowError::DisputeNotFound)?;
 
     // Only once every payout went through: a failed attempt returns
     // earlier, and once `Resolved` a retry stops at the idempotency
@@ -895,6 +771,127 @@ async fn finalize_locked(
     apply_score_updates(&dispute.panel, majority.as_ref());
 
     Ok(resolved)
+}
+
+/// Pays everyone `outcome` entitles and closes the dispute: `pool` in
+/// equal shares to `arbitrators`, the unused reserve to both parties,
+/// the amount to the party that prevailed.
+///
+/// Every transfer is recorded as it lands, so a retry after a failure
+/// sends only what is still owed. The caller holds the deal's lock.
+async fn resolve(
+    deal: &Deal,
+    dispute: &Dispute,
+    arbitrators: &[Principal],
+    pool: u128,
+    outcome: DisputeOutcome,
+    now_ns: u64,
+) -> Result<Dispute, EscrowError> {
+    let new_status = outcome_to_deal_status(&outcome);
+    let prevailing = match new_status {
+        DealStatus::ArbitratedSettled => deal.recipient.ok_or(EscrowError::NeitherPartySet)?,
+        DealStatus::ArbitratedRefunded => deal.payer.ok_or(EscrowError::PayerNotSet)?,
+        _ => {
+            return Err(EscrowError::wrong_phase(
+                "Voting (a majority)",
+                "Voting (no majority)",
+            ))
+        }
+    };
+
+    let seats = arbitrators.len() as u128;
+    let share = pool.checked_div(seats).unwrap_or(0);
+    let ledger_fee = ledger::fee(deal.asset.as_icrc()?).await?;
+    if share > 0 {
+        pay_panel(deal.id, dispute, arbitrators, share, now_ns).await?;
+    }
+
+    // The panel is paid out of the reserves, so the prevailing party
+    // gets the full amount plus its half of whatever reserve the panel
+    // did not take, minus the ledger fees of the panel transfers and of
+    // its own.
+    let (prevailing_reserve_share, other_reserve_share) =
+        split_unused_reserve(dispute.arbitration_fee, seats.saturating_mul(share));
+    let prevailing_payout = deal
+        .amount
+        .saturating_add(prevailing_reserve_share)
+        .saturating_sub(paid_panel_ledger_fees(dispute.id, ledger_fee)?)
+        .saturating_sub(ledger_fee);
+    if prevailing_payout == 0 {
+        return Err(EscrowError::AmountTooSmallForArbitration {
+            min: deal.amount.saturating_add(1),
+        });
+    }
+
+    refund_unused_reserve(
+        deal,
+        dispute.id,
+        prevailing,
+        other_reserve_share,
+        ledger_fee,
+    )
+    .await?;
+    let payout_block = send_deal_payout(
+        deal.id,
+        TransferLeg::DisputePayout,
+        Account::of(prevailing),
+        prevailing_payout,
+        PayoutSize::AtMostBalance,
+    )
+    .await?
+    .block_index;
+
+    with_deal(deal.id, |d| {
+        if new_status == DealStatus::ArbitratedSettled {
+            d.settled_at_ns = Some(now_ns);
+            d.payout_tx = Some(payout_block);
+        } else {
+            d.refunded_at_ns = Some(now_ns);
+            d.refund_tx = Some(payout_block);
+        }
+        d.status = new_status;
+        d.updated_at_ns = Some(now_ns);
+        d.updated_by = Some(canister_self());
+    });
+    with_dispute(dispute.id, |d| {
+        d.phase = DisputePhase::Resolved;
+        d.outcome = Some(outcome);
+        d.clone()
+    })
+    .ok_or(EscrowError::DisputeNotFound)
+}
+
+/// Pays `share` to each seat held by one of `arbitrators`, skipping the
+/// seats an earlier attempt already paid.
+async fn pay_panel(
+    deal_id: DealId,
+    dispute: &Dispute,
+    arbitrators: &[Principal],
+    share: u128,
+    now_ns: u64,
+) -> Result<(), EscrowError> {
+    let owed = dispute
+        .panel
+        .iter()
+        .filter(|m| m.paid_at_ns.is_none() && arbitrators.contains(&m.principal));
+    for member in owed {
+        let paid = send_deal_payout(
+            deal_id,
+            TransferLeg::ArbitratorFee,
+            Account::of(member.principal),
+            share,
+            PayoutSize::Exact,
+        )
+        .await?;
+        with_dispute(dispute.id, |d| {
+            if let Some(m) = d.panel.iter_mut().find(|m| m.principal == member.principal) {
+                m.paid_at_ns = Some(now_ns);
+                m.payout_tx = Some(paid.block_index);
+                m.payout_ledger_fee = Some(paid.ledger_fee);
+            }
+        });
+    }
+    Ok(())
 }
 
 /// Whether `member` cast a vote that counts toward a majority.
@@ -1153,130 +1150,25 @@ async fn withdraw_finalize_locked(
     agreed: Vote,
     now_ns: u64,
 ) -> Result<Dispute, EscrowError> {
-    // Reduced fee: `arbitration_fee * withdraw_fee_pct / 100`.
-    // `withdraw_fee_pct` comes from the deal's snapshot (captured
-    // at `create_deal` time), NOT the live `DisputeConfig` — a
-    // mid-flight `update_config` cannot retroactively change the
-    // reduced-fee percentage for an in-flight dispute. The `.min(100)`
-    // is defence-in-depth against a hypothetical bad snapshot.
+    // The percentage comes from the deal's snapshot, not the live
+    // `DisputeConfig`, so `update_config` cannot change it for a dispute
+    // in flight. `.min(100)` keeps a bad snapshot from paying the panel
+    // more than the reserves.
     let pct = u128::from(deal.fees.withdraw_fee_pct.min(100));
-    let total_arbitrator_pool = dispute.arbitration_fee.saturating_mul(pct) / 100;
+    let pool = dispute.arbitration_fee.saturating_mul(pct) / 100;
 
-    // All panel members receive an equal share of the reduced pool
-    // (regardless of vote — they were all assigned the work; the
-    // reduced fee compensates for their time before the parties made
-    // peace). Only `disputes_assigned` moves (no `voted` /
-    // `with_majority` change): `outcome_majority_vote`
-    // returns None for Withdrawn, so `apply_score_updates` is a no-op.
-    let panel_count = u128::try_from(dispute.panel.len()).unwrap_or(0);
-    let fee_per_arbitrator = total_arbitrator_pool.checked_div(panel_count).unwrap_or(0);
-    let token_ledger = deal.asset.as_icrc()?;
-    let ledger_fee = ledger::fee(token_ledger).await?;
-
-    if fee_per_arbitrator > 0 {
-        let dispute_id = dispute.id;
-        let panel_snapshot: Vec<PanelMember> = dispute.panel.clone();
-        for member in panel_snapshot {
-            if member.paid_at_ns.is_some() {
-                continue;
-            }
-            let paid = send_deal_payout(
-                deal.id,
-                TransferLeg::ArbitratorFee,
-                Account::of(member.principal),
-                fee_per_arbitrator,
-                PayoutSize::Exact,
-            )
-            .await?;
-            with_dispute(dispute_id, |d| {
-                if let Some(m) = d.panel.iter_mut().find(|m| m.principal == member.principal) {
-                    m.paid_at_ns = Some(now_ns);
-                    m.payout_tx = Some(paid.block_index);
-                    m.payout_ledger_fee = Some(paid.ledger_fee);
-                }
-            });
-        }
-    }
-
-    // Prevailing party payout: amount minus reduced-arbitrator outflow
-    // minus their ledger fees minus the prevailing transfer's own fee.
-    let total_arbitrator_outflow = panel_count.saturating_mul(fee_per_arbitrator);
-    let total_arbitrator_ledger_fees = paid_panel_ledger_fees(dispute.id, ledger_fee)?;
-    let (prevailing_reserve_share, other_reserve_share) =
-        split_unused_reserve(dispute.arbitration_fee, total_arbitrator_outflow);
-    let prevailing_payout = deal
-        .amount
-        .saturating_add(prevailing_reserve_share)
-        .saturating_sub(total_arbitrator_ledger_fees)
-        .saturating_sub(ledger_fee);
-
-    if prevailing_payout == 0 {
-        return Err(EscrowError::AmountTooSmallForArbitration {
-            min: deal.amount.saturating_add(1),
-        });
-    }
-
-    let outcome = DisputeOutcome::Withdrawn {
-        agreed: agreed.clone(),
-    };
-    let new_deal_status = outcome_to_deal_status(&outcome);
-
-    let prevailing_principal = match new_deal_status {
-        DealStatus::ArbitratedSettled => deal.recipient.ok_or(EscrowError::ValidationError(
-            "Withdrawn::Settled but no recipient bound".to_owned(),
-        ))?,
-        DealStatus::ArbitratedRefunded => deal.payer.ok_or(EscrowError::PayerNotSet)?,
-        _ => {
-            return Err(EscrowError::ValidationError(
-                "withdraw outcome maps to unexpected deal status".to_owned(),
-            ));
-        }
-    };
-    refund_unused_reserve(
+    // Every seat is paid, whatever it voted: they were all assigned the
+    // work before the parties made peace.
+    let panel: Vec<Principal> = dispute.panel.iter().map(|m| m.principal).collect();
+    resolve(
         &deal,
-        dispute.id,
-        prevailing_principal,
-        other_reserve_share,
-        ledger_fee,
+        &dispute,
+        &panel,
+        pool,
+        DisputeOutcome::Withdrawn { agreed },
+        now_ns,
     )
-    .await?;
-
-    let prevailing_block_index = send_deal_payout(
-        deal.id,
-        TransferLeg::DisputePayout,
-        Account::of(prevailing_principal),
-        prevailing_payout,
-        PayoutSize::AtMostBalance,
-    )
-    .await?
-    .block_index;
-
-    let canister = canister_self();
-    let new_status = new_deal_status.clone();
-    with_deal(deal.id, |d| {
-        d.status = new_status.clone();
-        d.updated_at_ns = Some(now_ns);
-        d.updated_by = Some(canister);
-        match new_status {
-            DealStatus::ArbitratedSettled => {
-                d.settled_at_ns = Some(now_ns);
-                d.payout_tx = Some(prevailing_block_index);
-            }
-            DealStatus::ArbitratedRefunded => {
-                d.refunded_at_ns = Some(now_ns);
-                d.refund_tx = Some(prevailing_block_index);
-            }
-            _ => {}
-        }
-    });
-    let resolved = with_dispute(dispute.id, |d| {
-        d.phase = DisputePhase::Resolved;
-        d.outcome = Some(DisputeOutcome::Withdrawn { agreed });
-        d.clone()
-    })
-    .ok_or(EscrowError::DisputeNotFound)?;
-
-    Ok(resolved)
+    .await
 }
 
 /// Returns up to `limit` IDs of open disputes whose `voting_deadline_ns`
