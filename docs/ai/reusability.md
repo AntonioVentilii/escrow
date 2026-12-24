@@ -95,6 +95,7 @@ In [`src/escrow/tests/it/utils/`](../../src/escrow/tests/it/utils/).
 | `IcrcLedgerBuilder`                                                                                 | `icrc_ledger.rs`  | Installs the real ledger: fee, decimals, balances, subnet. |
 | `IcrcLedger::allow_in`, `approve`, `transfer`, `balance_of*`                                        | `icrc_ledger.rs`  | The everyday ledger calls.                                 |
 | `IcrcLedger::set_transfer_fee`, `change_transfer_fee`, `stop`, `last_transfer`                      | `icrc_ledger.rs`  | Makes a ledger misbehave, reads what it recorded.          |
+| `PicCanister::submit`, `PicCanister::reply`, `tick_until`                                           | `pic_canister.rs` | Runs a call round by round, to act in the middle of it.    |
 | `leave_unanswered`, `land_as_escrow`                                                                | `unanswered.rs`   | Loses the reply of a transfer, then lands it.              |
 
 ## Scripts

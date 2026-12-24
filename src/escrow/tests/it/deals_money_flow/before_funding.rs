@@ -1,6 +1,6 @@
 //! Creating a deal, and cancelling or rejecting it before it is funded.
 
-use candid::{decode_one, encode_one, Nat};
+use candid::Nat;
 use escrow::{
     api::deals::{
         errors::EscrowError,
@@ -24,7 +24,7 @@ use crate::{
     ledger_dedup,
     utils::{
         icrc_ledger::Account,
-        pic_canister::{PicCanister, PicCanisterTrait},
+        pic_canister::{tick_until, PicCanister, PicCanisterTrait},
         setup::{bound_deal_args, escrow_and_ledger, get_deal, payer, recipient, CREATION_FEE},
     },
 };
@@ -186,14 +186,11 @@ fn cancel_returns_the_reserve_when_the_creation_fee_and_its_refund_both_fail() {
 
     // The ledger stops right after the reserve reaches the deal, so the
     // creation fee pull, the fee query and the refund all fail.
-    let message = pic
-        .submit_call(
-            escrow.canister_id(),
-            recipient(),
-            "create_deal",
-            encode_one(bound_deal_args(&ledger, amount, far_future(&pic))).expect("encode"),
-        )
-        .expect("submit create_deal");
+    let message = escrow.submit(
+        recipient(),
+        "create_deal",
+        bound_deal_args(&ledger, amount, far_future(&pic)),
+    );
     let created: CreateDealResult = stop_ledger_between_transfers(&pic, &ledger, message, || {
         ledger.balance_of_owner(recipient()) == recipient_before - reserve - lf
     });
@@ -245,29 +242,20 @@ fn cancel_returns_a_create_deposit_whose_reply_was_lost() {
 
     // The deal appears when its deposit is sent; the ledger stops before
     // the deposit reaches it.
-    let message = pic
-        .submit_call(
-            escrow.canister_id(),
-            payer(),
-            "create_deal",
-            encode_one(bound_deal_args(&ledger, amount, far_future(&pic))).expect("encode"),
-        )
-        .expect("submit create_deal");
+    let message = escrow.submit(
+        payer(),
+        "create_deal",
+        bound_deal_args(&ledger, amount, far_future(&pic)),
+    );
     let exists = || {
         let deal: GetDealResult = escrow
             .query(payer(), "get_deal", (1_u64,))
             .expect("get_deal call");
         matches!(deal, GetDealResult::Ok(_))
     };
-    for _ in 0..200 {
-        if exists() {
-            break;
-        }
-        pic.tick();
-    }
+    tick_until(&pic, exists);
     ledger.stop();
-    let reply = pic.await_call(message).expect("escrow reply");
-    let created: CreateDealResult = decode_one(&reply).expect("decode");
+    let created: CreateDealResult = escrow.reply(message);
     ledger.start();
     assert!(
         matches!(
