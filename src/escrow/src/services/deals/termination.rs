@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     api::deals::{errors::EscrowError, results::DealView},
-    ledger::{self, send_deal_transfer},
+    ledger::{self, send_deal_payout, send_deal_transfer, PayoutSize},
     memory::{get_deal as load_deal, lock_deal, with_deal},
     subaccounts::deal_account,
     types::{
@@ -208,12 +208,14 @@ async fn execute_terminate(
                 ))
             })?;
             if refund > 0 {
-                send_deal_transfer(
+                // As in `pay_out`: a retried first return may have paid a
+                // higher fee than its sum was made with.
+                send_deal_payout(
                     deal_id,
                     TransferLeg::RecipientDepositReturn,
-                    None,
                     Account::of(recipient),
                     refund,
+                    PayoutSize::AtMostBalance,
                 )
                 .await?;
             }

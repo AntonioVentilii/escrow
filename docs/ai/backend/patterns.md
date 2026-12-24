@@ -233,7 +233,9 @@ lands, and a retry skips what is already recorded:
   recorded on the seat is the one the landed transfer paid. The
   prevailing payout (`PayoutSize::AtMostBalance`) never asks for more
   than the subaccount holds less one ledger fee, so a wrong record
-  cannot leave the dispute unable to close.
+  cannot leave the dispute unable to close. The second transfer of a
+  settlement, a refund, a cancel or a reject is sent the same way: a
+  retry of the first one pays the fee of today, so less may be left.
 
 A tip has no recipient until it is paid: `execute_accept` binds the
 claimer in the write that stores the landed payout, never before, so a

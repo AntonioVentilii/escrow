@@ -6,7 +6,7 @@ use ic_cdk::api::time;
 use super::queries::view;
 use crate::{
     api::deals::{errors::EscrowError, results::DealView},
-    ledger::{self, send_deal_transfer},
+    ledger::{self, send_deal_payout, send_deal_transfer, PayoutSize},
     memory::{get_deal as load_deal, lock_deal, with_deal},
     types::{
         deal::{Consent, Deal, DealId, DealStatus, PendingPayout},
@@ -192,7 +192,10 @@ async fn pay_out(
 
     let reserve_refund = reserve.saturating_sub(ledger_fee);
     if let (true, (leg, Some(to))) = (reserve_refund > 0, payout.reserve_return) {
-        send_deal_transfer(deal_id, leg, None, Account::of(to), reserve_refund).await?;
+        // A retry of the first transfer pays the fee of today out of a sum
+        // made with an older one, so less than the reserve may be left.
+        let size = PayoutSize::AtMostBalance;
+        send_deal_payout(deal_id, leg, Account::of(to), reserve_refund, size).await?;
     }
 
     let concluded_at = time();

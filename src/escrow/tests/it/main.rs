@@ -8,6 +8,7 @@ mod disputes_money_flow;
 mod disputes_open;
 mod disputes_vote;
 mod disputes_withdraw;
+mod fee_rises;
 mod guards;
 mod housekeeping;
 mod icrc7_metadata;
