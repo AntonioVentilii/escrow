@@ -6,6 +6,7 @@ use core::time::Duration;
 use candid::{encode_one, Principal};
 use escrow::{
     api::{
+        admin::results::UpdateConfigResult,
         deals::{
             errors::EscrowError,
             params::{CancelDealArgs, FundDealArgs},
@@ -13,7 +14,7 @@ use escrow::{
         },
         disputes::{params::OpenDisputeArgs, results::OpenDisputeResult},
     },
-    types::{deal::DealStatus, ledger_types::TransferLeg},
+    types::{deal::DealStatus, ledger_types::TransferLeg, state::Config},
 };
 
 use crate::{
@@ -21,7 +22,7 @@ use crate::{
     utils::{
         icrc_ledger::IcrcLedger,
         pic_canister::{PicCanister, PicCanisterTrait},
-        setup::{get_deal, payer, recipient},
+        setup::{admin, get_deal, payer, recipient},
         unanswered::land_as_escrow,
     },
 };
@@ -166,9 +167,16 @@ fn an_outcome_both_signed_stands_when_the_ledger_was_down() {
     }
 }
 
-#[test]
-fn a_cancel_that_paid_the_payer_back_cannot_become_a_funded_deal() {
+/// A cancel returned the payer's deposit, its reply was lost, and then the
+/// recipient consents.
+fn cancel_stands_against_a_consent(arbitration_fee_bps: u32) {
     let (pic, escrow, ledger) = setup();
+    let mut config: Config = escrow.query(admin(), "config", ()).expect("config");
+    config.dispute_config.arbitration_fee_bps = arbitration_fee_bps;
+    let updated: UpdateConfigResult = escrow
+        .update(admin(), "update_config", (config,))
+        .expect("update_config call");
+    assert!(matches!(updated, UpdateConfigResult::Ok), "{updated:?}");
     let deal = create_bound(&pic, &escrow, &ledger);
     let reserve = deal.fees.dispute_reserve_per_party;
     ledger.approve(recipient(), escrow.canister_id(), reserve + ledger.fee);
@@ -202,4 +210,15 @@ fn a_cancel_that_paid_the_payer_back_cannot_become_a_funded_deal() {
         matches!(cancelled, CancelDealResult::Ok(_)),
         "{cancelled:?}"
     );
+}
+
+#[test]
+fn a_cancel_that_paid_the_payer_back_cannot_become_a_funded_deal() {
+    cancel_stands_against_a_consent(500);
+}
+
+/// Without a reserve the recipient has no deposit to make.
+#[test]
+fn a_cancel_stands_when_the_consent_moves_no_money() {
+    cancel_stands_against_a_consent(0);
 }
