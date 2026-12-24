@@ -219,14 +219,12 @@ async fn send_transfer(
     }
 }
 
-/// Transfers tokens from `from` to `to` via ICRC-2 `transfer_from`,
-/// once: nothing is recorded for a retry. Only for transfers that are
-/// never retried as such (the deposits of `create_deal`); a deal's
-/// retryable legs go through [`send_deal_transfer`].
+/// Pulls `amount` from `from` into `to` with ICRC-2 `transfer_from`, once:
+/// nothing is recorded for a retry. Only for the deposits of `create_deal`,
+/// which are never retried as such; a deal's retryable legs go through
+/// [`send_deal_transfer`]. `from` must have approved the escrow.
 ///
-/// The escrow canister must have been approved as spender beforehand.
-/// Returns the ledger block index on success, also when the ledger
-/// answers `Duplicate`.
+/// Returns the ledger block index, also when the ledger answers `Duplicate`.
 pub async fn transfer_from(
     ledger: Principal,
     from: Account,
