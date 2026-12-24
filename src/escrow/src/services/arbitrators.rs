@@ -110,10 +110,7 @@ pub fn list(
         let matched = map
             .values()
             .filter(|a| status.is_none_or(|s| a.status == *s))
-            .filter(|a| match min_score {
-                Some(min) => a.score.is_some_and(|s| s >= min),
-                None => true,
-            });
+            .filter(|a| a.reaches(min_score));
         page.of(matched)
     })
 }
