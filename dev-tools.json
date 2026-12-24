@@ -3,7 +3,11 @@
 		"method": "curl",
 		"version": "1.28.1",
 		"url": "https://raw.githubusercontent.com/rust-lang/rustup/${VERSION}/rustup-init.sh",
-		"pipe": [["sh"]]
+		"pipe": [
+			[
+				"sh"
+			]
+		]
 	},
 	"rust": {
 		"method": "sh",
@@ -54,7 +58,7 @@
 	},
 	"candid-extractor": {
 		"method": "cargo-binstall",
-		"version": "0.1.4"
+		"version": "0.1.6"
 	},
 	"zizmor": {
 		"method": "cargo-binstall",
