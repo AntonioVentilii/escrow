@@ -8,8 +8,6 @@
 //! in pocket-ic plus a `Funded` deal — that infrastructure is out of
 //! scope for this PR.
 
-use std::sync::Arc;
-
 use candid::Principal;
 use escrow::{
     api::{
@@ -18,19 +16,11 @@ use escrow::{
     },
     types::dispute::Vote,
 };
-use pocket_ic::PocketIc;
 
-use crate::utils::pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait};
-
-fn user(id: u8) -> Principal {
-    Principal::from_slice(&[id])
-}
-
-fn setup() -> (Arc<PocketIc>, PicCanister) {
-    let pic = Arc::new(PocketIc::new());
-    let escrow = PicCanisterBuilder::new("escrow").deploy_to(&pic);
-    (pic, escrow)
-}
+use crate::utils::{
+    pic_canister::{PicCanister, PicCanisterTrait},
+    setup::{escrow_alone, user},
+};
 
 fn try_withdraw(
     escrow: &PicCanister,
@@ -44,7 +34,7 @@ fn try_withdraw(
 
 #[test]
 fn withdraw_dispute_returns_dispute_not_found() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let result = try_withdraw(
         &escrow,
         user(1),
@@ -61,7 +51,7 @@ fn withdraw_dispute_returns_dispute_not_found() {
 
 #[test]
 fn withdraw_dispute_rejects_abstain_proposal() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     // Abstain is a vote concept, not an out-of-band agreement —
     // rejected at the canister boundary before the dispute lookup.
     let result = try_withdraw(
@@ -82,7 +72,7 @@ fn withdraw_dispute_rejects_abstain_proposal() {
 
 #[test]
 fn withdraw_dispute_anonymous_caller_blocked() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let result: Result<WithdrawDisputeResult, String> = escrow.update(
         Principal::anonymous(),
         "withdraw_dispute",

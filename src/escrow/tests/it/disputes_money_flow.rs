@@ -51,24 +51,14 @@ use pocket_ic::{PocketIc, PocketIcBuilder};
 use crate::utils::{
     icrc_ledger::{IcrcLedger, IcrcLedgerBuilder},
     pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
+    setup::{payer, recipient, CREATION_FEE},
     unanswered::{self, land_as_escrow},
 };
 
 const AMOUNT: u128 = 1_000_000_000;
-/// Default creation fee on the test ledger (twice its transfer fee),
-/// pulled from the creator at create.
-const CREATION_FEE: u128 = 20_000;
 /// Default evidence window (3 days) and voting window (2 days), plus a margin.
 const PAST_EVIDENCE: Duration = Duration::from_mins(3 * 1_440 + 1);
 const PAST_VOTING: Duration = Duration::from_mins(2 * 1_440 + 1);
-
-fn payer() -> Principal {
-    Principal::from_slice(&[1])
-}
-
-fn recipient() -> Principal {
-    Principal::from_slice(&[2])
-}
 
 fn admin() -> Principal {
     Principal::from_slice(&[9])

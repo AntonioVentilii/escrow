@@ -14,13 +14,14 @@ use escrow::{
         },
         reliability::results::ReliabilityView,
     },
-    types::{asset::Asset, deal::DealStatus},
+    types::deal::DealStatus,
 };
 use pocket_ic::PocketIc;
 
 use crate::utils::{
     icrc_ledger::{IcrcLedger, IcrcLedgerBuilder},
-    pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
+    pic_canister::{PicCanister, PicCanisterTrait},
+    setup::{admin, claimer, escrow_alone, tip_args, INITIAL_BALANCE},
 };
 
 const AMOUNT: u128 = 1_000_000_000;
@@ -37,22 +38,13 @@ fn counterparty() -> Principal {
     Principal::from_slice(&[2])
 }
 
-fn claimer() -> Principal {
-    Principal::from_slice(&[3])
-}
-
-fn admin() -> Principal {
-    Principal::from_slice(&[200])
-}
-
+/// Both the creator and the claimer create deals here, so both hold
+/// tokens and have approved the escrow.
 fn setup() -> (Arc<PocketIc>, PicCanister, IcrcLedger) {
-    let pic = Arc::new(PocketIc::new());
-    let escrow = PicCanisterBuilder::new("escrow")
-        .with_controllers(vec![admin()])
-        .deploy_to(&pic);
+    let (pic, escrow) = escrow_alone();
     let ledger = IcrcLedgerBuilder::new()
-        .with_initial_balance(creator(), 1_000_000_000_000)
-        .with_initial_balance(claimer(), 1_000_000_000_000)
+        .with_initial_balance(creator(), INITIAL_BALANCE)
+        .with_initial_balance(claimer(), INITIAL_BALANCE)
         .deploy_to(&pic);
     ledger.allow_in(&escrow, admin());
     ledger.approve(creator(), escrow.canister_id(), 100 * AMOUNT);
@@ -66,16 +58,11 @@ fn deal_args(
     caller: Principal,
     recipient: Option<Principal>,
 ) -> CreateDealArgs {
+    let expires_at_ns = pic.get_time().as_nanos_since_unix_epoch() + 3_600_000_000_000;
     CreateDealArgs {
-        amount: AMOUNT,
-        asset: Asset::Icrc(ledger.principal()),
-        expires_at_ns: pic.get_time().as_nanos_since_unix_epoch() + 3_600_000_000_000,
         payer: Some(caller),
         recipient,
-        title: None,
-        note: None,
-        panel_size: None,
-        expiry_policy: None,
+        ..tip_args(ledger, AMOUNT, expires_at_ns)
     }
 }
 
