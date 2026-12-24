@@ -44,7 +44,7 @@ sequenceDiagram
     Panel->>E: cast_vote(ConcludedCorrectly | IncorrectlyConcluded | Abstain)
     Note over E: Voting (latest-wins per arbitrator)
 
-    %% --- Finalize: anyone (non-anon) after voting deadline; sweep does it automatically ---
+    %% --- Finalize: a party or a panel member after the voting deadline; sweep does it automatically ---
     Note over E: voting_deadline_ns reached
     E->>E: tally_votes (quorum = floor(N/2)+1 non-abstain)
 
