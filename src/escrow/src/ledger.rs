@@ -1,6 +1,6 @@
 use core::fmt::Debug;
 
-use candid::{Nat, Principal};
+use candid::{utils::ArgumentEncoder, CandidType, Deserialize, Nat, Principal};
 use ic_cdk::{
     api::time,
     call::{Call, CallErrorExt, CallFailed},
@@ -219,14 +219,12 @@ async fn send_transfer(
     }
 }
 
-/// Transfers tokens from `from` to `to` via ICRC-2 `transfer_from`,
-/// once: nothing is recorded for a retry. Only for transfers that are
-/// never retried as such (the deposits of `create_deal`); a deal's
-/// retryable legs go through [`send_deal_transfer`].
+/// Pulls `amount` from `from` into `to` with ICRC-2 `transfer_from`, once:
+/// nothing is recorded for a retry. Only for the deposits of `create_deal`,
+/// which are never retried as such; a deal's retryable legs go through
+/// [`send_deal_transfer`]. `from` must have approved the escrow.
 ///
-/// The escrow canister must have been approved as spender beforehand.
-/// Returns the ledger block index on success, also when the ledger
-/// answers `Duplicate`.
+/// Returns the ledger block index, also when the ledger answers `Duplicate`.
 pub async fn transfer_from(
     ledger: Principal,
     from: Account,
@@ -294,7 +292,14 @@ pub async fn send_deal_transfer(
     to: Account,
     amount: u128,
 ) -> Result<u128, EscrowError> {
-    send_leg(deal_id, leg, from, to, amount, false, PayoutSize::Exact)
+    let request = LegRequest {
+        leg,
+        from,
+        to,
+        amount,
+        payout: None,
+    };
+    send_leg(deal_id, &request)
         .await
         .map(|(block_index, _)| block_index)
 }
@@ -345,11 +350,18 @@ pub async fn send_deal_payout(
     amount: u128,
     size: PayoutSize,
 ) -> Result<PaidTransfer, EscrowError> {
-    let (block_index, ledger_fee) = send_leg(deal_id, leg, None, to, amount, true, size).await?;
+    let request = LegRequest {
+        leg,
+        from: None,
+        to,
+        amount,
+        payout: Some(size),
+    };
+    let (block_index, ledger_fee) = send_leg(deal_id, &request).await?;
     Ok(PaidTransfer {
         block_index,
         // Always `Some` here: `send_leg` reads the fee for every
-        // attempt of a fee-aware leg.
+        // attempt of a payout.
         ledger_fee: ledger_fee.unwrap_or_default(),
     })
 }
@@ -362,87 +374,89 @@ pub fn payout_within_balance(amount: u128, balance: u128, ledger_fee: u128) -> O
     Some(amount.min(balance.saturating_sub(ledger_fee))).filter(|amount| *amount > 0)
 }
 
-/// The body of [`send_deal_transfer`] and [`send_deal_payout`]. Returns
-/// the block index and, when `fee_aware`, the ledger fee the landed
-/// transaction paid (see [`send_deal_payout`]).
-async fn send_leg(
-    deal_id: DealId,
+/// One leg of a deal, as the flow that sends it computed it.
+struct LegRequest {
     leg: TransferLeg,
     from: Option<Account>,
     to: Account,
     amount: u128,
-    fee_aware: bool,
-    size: PayoutSize,
+    /// Set for a payout whose flow accounts for the ledger fee
+    /// ([`send_deal_payout`]).
+    payout: Option<PayoutSize>,
+}
+
+impl LegRequest {
+    /// Whether `pending` is an earlier attempt of this leg.
+    fn is_retry_of(&self, pending: &PendingTransfer) -> bool {
+        pending.leg == self.leg && pending.from == self.from && pending.to == self.to
+    }
+
+    /// The record of a first attempt sent now, with `deal_balance` in the
+    /// deal subaccount.
+    fn first_attempt(
+        &self,
+        deal_balance: u128,
+        ledger_fee: Option<u128>,
+    ) -> Result<PendingTransfer, EscrowError> {
+        let amount = match (self.payout, ledger_fee) {
+            (Some(PayoutSize::AtMostBalance), Some(fee)) => {
+                payout_within_balance(self.amount, deal_balance, fee).ok_or_else(|| {
+                    EscrowError::TransferFailed(format!(
+                        "the deal subaccount holds {deal_balance}, not above the fee {fee}"
+                    ))
+                })?
+            }
+            _ => self.amount,
+        };
+        Ok(PendingTransfer {
+            leg: self.leg,
+            from: self.from.clone(),
+            to: self.to.clone(),
+            amount,
+            created_at_time: time(),
+            deal_balance_before: deal_balance,
+            ledger_fee,
+        })
+    }
+}
+
+/// The body of [`send_deal_transfer`] and [`send_deal_payout`]. Returns
+/// the block index and, for a payout, the ledger fee the landed
+/// transaction paid (see [`send_deal_payout`]).
+async fn send_leg(
+    deal_id: DealId,
+    request: &LegRequest,
 ) -> Result<(u128, Option<u128>), EscrowError> {
     let deal = get_deal(deal_id).ok_or(EscrowError::NotFound)?;
     let ledger = deal.asset.as_icrc()?;
     let deal_account = deal_account(&deal);
 
-    let mut resend = match deal.pending_transfer {
-        Some(pending) if pending.leg == leg && pending.from == from && pending.to == to => {
-            Some(pending)
-        }
-        Some(other) => {
-            settle_unanswered(ledger, deal_id, &deal_account, &other, leg).await?;
+    let mut earlier = match deal.pending_transfer {
+        Some(pending) if !request.is_retry_of(&pending) => {
+            settle_unanswered(ledger, deal_id, &deal_account, &pending, request.leg).await?;
             None
         }
-        None => None,
+        earlier => earlier,
     };
 
     // At most twice: a resend the ledger refuses as `TooOld`, when the
     // balance shows it never landed, is followed by one fresh attempt.
     for _ in 0..2 {
-        let ledger_fee = if fee_aware {
-            Some(fee(ledger).await?)
-        } else {
-            None
+        let ledger_fee = match request.payout {
+            Some(_) => Some(fee(ledger).await?),
+            None => None,
         };
-        let (pending, fresh) = if let Some(pending) = resend.take() {
-            (pending, false)
+        let fresh = earlier.is_none();
+        let pending = if let Some(earlier) = earlier.take() {
+            earlier
         } else {
-            let deal_balance_before = balance_of(ledger, deal_account.clone()).await?;
-            let amount = match (size, ledger_fee) {
-                (PayoutSize::AtMostBalance, Some(fee)) => {
-                    payout_within_balance(amount, deal_balance_before, fee).ok_or_else(|| {
-                        EscrowError::TransferFailed(format!(
-                            "the deal subaccount holds {deal_balance_before}, nothing above the \
-                             ledger fee {fee}"
-                        ))
-                    })?
-                }
-                _ => amount,
-            };
-            let pending = PendingTransfer {
-                leg,
-                from: from.clone(),
-                to: to.clone(),
-                amount,
-                created_at_time: time(),
-                deal_balance_before,
-                ledger_fee,
-            };
-            set_pending_transfer(deal_id, Some(pending.clone()))?;
-            (pending, true)
+            let deal_balance = balance_of(ledger, deal_account.clone()).await?;
+            let first = request.first_attempt(deal_balance, ledger_fee)?;
+            set_pending_transfer(deal_id, Some(first.clone()))?;
+            first
         };
 
-        let key = TransferKey::for_deal(deal_id, leg, pending.created_at_time);
-        let attempt = match pending.from.clone() {
-            Some(from) => {
-                send_transfer_from(ledger, from, pending.to.clone(), pending.amount, key).await
-            }
-            None => {
-                send_transfer(
-                    ledger,
-                    deal_account.subaccount.clone(),
-                    pending.to.clone(),
-                    pending.amount,
-                    key,
-                )
-                .await
-            }
-        };
-
-        match attempt {
+        match send_recorded(ledger, deal_id, &deal_account, &pending).await {
             Attempt::Landed(block_index) => {
                 set_pending_transfer(deal_id, None)?;
                 return Ok((block_index, ledger_fee));
@@ -471,6 +485,23 @@ async fn send_leg(
         }
     }
     Err(EscrowError::TransferFailed("TooOld".to_owned()))
+}
+
+/// Sends the transaction `pending` describes, the same one every time.
+async fn send_recorded(
+    ledger: Principal,
+    deal_id: DealId,
+    deal_account: &Account,
+    pending: &PendingTransfer,
+) -> Attempt {
+    let key = TransferKey::for_deal(deal_id, pending.leg, pending.created_at_time);
+    let to = pending.to.clone();
+    if let Some(from) = pending.from.clone() {
+        send_transfer_from(ledger, from, to, pending.amount, key).await
+    } else {
+        let from_subaccount = deal_account.subaccount.clone();
+        send_transfer(ledger, from_subaccount, to, pending.amount, key).await
+    }
 }
 
 /// Deals with a record left by a leg other than `next`, before `next`
@@ -530,57 +561,40 @@ pub fn recorded_transfer_landed(pending: &PendingTransfer, balance_now: u128) ->
     }
 }
 
-/// Queries `icrc1_balance_of(account)` on `ledger`. Returns the
-/// token balance of the requested account on that ledger.
-///
-/// Used by `services::admin::treasury_balance` to surface the
-/// canister-owned treasury subaccount's balance to controllers.
+/// Calls `method` and decodes its one reply. A call that fails and a reply
+/// that cannot be read are both a `LedgerError`.
+async fn read<T>(
+    canister: Principal,
+    method: &str,
+    args: impl ArgumentEncoder,
+) -> Result<T, EscrowError>
+where
+    T: CandidType + for<'de> Deserialize<'de>,
+{
+    let (reply,): (T,) = Call::unbounded_wait(canister, method)
+        .with_args(&args)
+        .await
+        .map_err(|e| EscrowError::LedgerError(format!("{e:?}")))?
+        .candid_tuple()
+        .map_err(|e| EscrowError::LedgerError(format!("{method} decode failed: {e:?}")))?;
+    Ok(reply)
+}
+
+/// The balance of `account` on `ledger`.
 pub async fn balance_of(ledger: Principal, account: Account) -> Result<u128, EscrowError> {
-    let response = Call::unbounded_wait(ledger, "icrc1_balance_of")
-        .with_args(&(account,))
-        .await
-        .map_err(|e| EscrowError::LedgerError(format!("{e:?}")))?;
-
-    let (balance,): (Nat,) = response
-        .candid_tuple()
-        .map_err(|e| EscrowError::LedgerError(format!("icrc1_balance_of decode failed: {e:?}")))?;
-
-    nat_to_u128(&balance)
+    nat_to_u128(&read(ledger, "icrc1_balance_of", (account,)).await?)
 }
 
-/// Queries `icrc1_fee` on `ledger`. Returns the per-transfer fee
-/// (in token units) the ledger will charge on subsequent
-/// `icrc1_transfer` / `icrc2_transfer_from` calls.
-///
-/// Used by `services::disputes::finalize` to size the prevailing-party
-/// payout so the per-arbitrator transfers' ledger fees are absorbed by
-/// the prevailing party rather than coming out of each arbitrator's
-/// fee slice.
+/// The fee `ledger` charges on each transfer now, in token units.
 pub async fn fee(ledger: Principal) -> Result<u128, EscrowError> {
-    let response = Call::unbounded_wait(ledger, "icrc1_fee")
-        .await
-        .map_err(|e| EscrowError::LedgerError(format!("{e:?}")))?;
-
-    let (fee_nat,): (Nat,) = response
-        .candid_tuple()
-        .map_err(|e| EscrowError::LedgerError(format!("icrc1_fee decode failed: {e:?}")))?;
-
-    nat_to_u128(&fee_nat)
+    nat_to_u128(&read(ledger, "icrc1_fee", ()).await?)
 }
 
-/// Queries `icrc1_metadata` on `ledger` and reads the token's symbol,
-/// name, decimals and transfer fee from it. These belong to the ledger
-/// and can change, so they are read when a deal is created and never
-/// stored anywhere but on that deal.
+/// The token's symbol, name, decimals and transfer fee. They belong to the
+/// ledger and can change, so they are read when a deal is created and
+/// stored only on that deal.
 pub async fn token_metadata(ledger: Principal) -> Result<TokenMetadata, EscrowError> {
-    let response = Call::unbounded_wait(ledger, "icrc1_metadata")
-        .await
-        .map_err(|e| EscrowError::LedgerError(format!("{e:?}")))?;
-
-    let (entries,): (Vec<(String, MetadataValue)>,) = response
-        .candid_tuple()
-        .map_err(|e| EscrowError::LedgerError(format!("icrc1_metadata decode failed: {e:?}")))?;
-
+    let entries: Vec<(String, MetadataValue)> = read(ledger, "icrc1_metadata", ()).await?;
     parse_token_metadata(&entries)
 }
 
@@ -620,15 +634,9 @@ pub fn parse_token_metadata(
     })
 }
 
-/// Calls the IC management canister to obtain 32 bytes of cryptographic randomness.
-pub async fn raw_rand() -> Result<(Vec<u8>,), EscrowError> {
-    let response = Call::unbounded_wait(Principal::management_canister(), "raw_rand")
-        .await
-        .map_err(|e| EscrowError::LedgerError(format!("{e:?}")))?;
-
-    response
-        .candid_tuple()
-        .map_err(|e| EscrowError::LedgerError(format!("raw_rand decode failed: {e:?}")))
+/// 32 bytes of cryptographic randomness from the management canister.
+pub async fn raw_rand() -> Result<Vec<u8>, EscrowError> {
+    read(Principal::management_canister(), "raw_rand", ()).await
 }
 
 /// What a transfer of a whole `balance` can send once the ledger takes
@@ -642,7 +650,7 @@ pub fn amount_after_fee(balance: u128, ledger_fee: u128) -> Option<u128> {
 
 fn nat_to_u128(nat: &Nat) -> Result<u128, EscrowError> {
     u128::try_from(&nat.0)
-        .map_err(|_| EscrowError::LedgerError("Block index exceeds u128".to_owned()))
+        .map_err(|_| EscrowError::LedgerError("the ledger's number exceeds u128".to_owned()))
 }
 
 #[cfg(test)]
