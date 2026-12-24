@@ -21,9 +21,6 @@ print_help() {
   exit 0
 }
 
-# Unused today. Remove an entry with the item; never add one.
-KNOWN="account_owns_token arbitrator_count dispute_count with_disputes"
-
 # The sources without their unit tests, which close each file, and without comments.
 code="$(git ls-files 'src/escrow/src/*.rs' ':!*/fixtures.rs' | while IFS= read -r file; do
   awk '/^#\[cfg\(test\)\]$/ { exit } !/^[[:space:]]*\/\// { print }' "$file"
@@ -34,7 +31,7 @@ integration_words="$(git grep -h -o -w -E '[A-Za-z_][A-Za-z0-9_]*' -- src/escrow
 status=0
 while IFS= read -r name; do
   uses="$(awk -v name="$name" '$2 == name { print $1 }' <<<"$words")"
-  if ((uses <= 1)) && ! grep -qx "$name" <<<"$integration_words" && [[ " $KNOWN " != *" $name "* ]]; then
+  if ((uses <= 1)) && ! grep -qx "$name" <<<"$integration_words"; then
     echo "ERROR: $name is public and nothing uses it."
     status=1
   fi
