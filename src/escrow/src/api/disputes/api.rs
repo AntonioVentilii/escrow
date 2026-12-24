@@ -70,7 +70,10 @@ pub fn cast_vote(CastVoteArgs { dispute_id, vote }: CastVoteArgs) -> CastVoteRes
 /// Force-finalises a dispute past its `voting_deadline_ns`. Only a
 /// party of the deal or an arbitrator on the panel may call it (else
 /// `NotAuthorised`); the housekeeping sweep finalizes every due
-/// dispute anyway. Idempotent: replays after a successful
+/// dispute anyway. Without a majority the call succeeds and the
+/// dispute stays open: a new voting round starts, with new arbitrators
+/// in the seats that did not vote, so read `phase` in the reply.
+/// Idempotent: replays after a successful
 /// finalize return the resolved view; an agreed withdrawal whose
 /// payouts failed is finished whatever the deadline; partial replays (some
 /// arbitrator transfers succeeded, others trapped) skip already-paid

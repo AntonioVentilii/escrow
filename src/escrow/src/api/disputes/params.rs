@@ -82,6 +82,8 @@ pub struct ListMyDisputesArgs {
     /// Maximum number of disputes to return. Defaults to `50`, capped
     /// at `100`.
     pub limit: Option<u64>,
-    /// Filter by phase. `None` returns disputes in all phases.
+    /// Filter by the stored phase. `None` returns disputes in all phases.
+    /// A dispute that is open for voting is still `Evidence` until the
+    /// first vote (see `DisputePhase`).
     pub phase: Option<DisputePhase>,
 }

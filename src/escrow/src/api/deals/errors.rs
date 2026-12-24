@@ -41,7 +41,7 @@ pub enum EscrowError {
     MissingClaimCode,
     /// Both parties must consent before this operation can proceed.
     ConsentRequired,
-    /// At least one of payer or recipient must be specified.
+    /// The deal has no recipient, and the operation pays one.
     NeitherPartySet,
     /// The payer principal is not set for this deal.
     PayerNotSet,
@@ -62,8 +62,9 @@ pub enum EscrowError {
     /// (open-recipient / tip-flow deal). Tip flows cannot be disputed
     /// because there is no bound counterparty in canister state.
     DisputeRequiresBoundRecipient,
-    /// `open_dispute` was called on a deal that already has an open or
-    /// resolved dispute attached.
+    /// The `Funded` deal already has a dispute attached. `open_dispute` on
+    /// a deal whose dispute is open returns that dispute instead, and on a
+    /// deal whose dispute is resolved it answers `InvalidState`.
     DisputeAlreadyExists,
     /// The requested dispute does not exist.
     DisputeNotFound,
@@ -119,8 +120,10 @@ pub enum EscrowError {
     /// insufficient allowance). Returned by `consent_deal` for a
     /// bound-receiver deal and by `create_deal` for a bound deal.
     /// After `consent_deal` the deal stays `Created` so the caller
-    /// can retry after approving; after `create_deal` no deal is
-    /// stored, since no money moved.
+    /// can retry after approving. After `create_deal` no deal is stored
+    /// when the ledger refused the deposit; when its answer is not known
+    /// the deal is kept as `Cancelled`, and `cancel_deal` returns the
+    /// deposit if it was taken.
     DisputeReserveRequired,
     /// The creator has not approved the escrow canister to pull
     /// the per-deal `creation_fee`, OR the ledger

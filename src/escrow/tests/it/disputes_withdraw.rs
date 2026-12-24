@@ -1,12 +1,5 @@
-//! Integration tests for `withdraw_dispute`.
-//!
-//! Like the rest of the dispute pocket-ic suite, these only cover the
-//! canister-boundary error paths reachable without a real ICRC-1/2
-//! ledger. Full happy-path testing (both parties propose matching
-//! outcomes → reduced-fee fan-out → deal moves to `ArbitratedSettled`
-//! / `ArbitratedRefunded`) requires an actual ledger canister installed
-//! in pocket-ic plus a `Funded` deal: that infrastructure is out of
-//! scope for this PR.
+//! What `withdraw_dispute` refuses without a deal or a ledger. The whole flow is in
+//! `disputes_money_flow/withdrawal.rs`.
 
 use candid::Principal;
 use escrow::{

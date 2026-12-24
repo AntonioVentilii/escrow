@@ -6,9 +6,14 @@ use crate::types::deal::DealId;
 /// in [`crate::memory`].
 pub type DisputeId = u64;
 
-/// Lifecycle phase of a dispute. The phase advances on a strict timeline
-/// driven by `evidence_deadline_ns` / `voting_deadline_ns` (set at
-/// `open_dispute` time using the windows in [`DisputeConfig`]).
+/// Lifecycle phase of a dispute, as stored.
+///
+/// What is allowed follows the deadlines (`evidence_deadline_ns` and
+/// `voting_deadline_ns`, set at `open_dispute` time from the windows in
+/// [`DisputeConfig`]). The stored phase follows the calls: it becomes
+/// `Voting` with the first vote and `Resolved` with the outcome. Past
+/// `evidence_deadline_ns` a dispute is open for voting even if its phase
+/// still says `Evidence`.
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum DisputePhase {
     /// Evidence submission window. Both parties + arbitrators may post

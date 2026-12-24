@@ -39,7 +39,7 @@ pub struct AdminSetArbitratorStatusArgs {
 }
 
 /// Arguments for `admin_treasury_balance`: the controller-only
-/// query that returns how much of `asset` is currently sitting in
+/// update that asks the ledger how much of `asset` is currently sitting in
 /// the canister's treasury subaccount (where every deal's
 /// `creation_fee` accumulates). One asset per call so the
 /// controller can iterate ledgers explicitly.

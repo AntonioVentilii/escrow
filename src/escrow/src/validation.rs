@@ -793,8 +793,8 @@ pub fn is_fee_collectable(deal: &Deal) -> bool {
 
 /// Outcome of tallying a deal's `(payer_signature, recipient_signature)` pair.
 ///
-/// Drives the dispatch in `services::deals::sign` and the expiry
-/// path in `services::expiry` (after `apply_expiry_policy`).
+/// Drives how `services::deals` ends a deal, after a signature and at
+/// expiry (after `apply_expiry_policy`).
 /// `Pending` is the only non-terminal branch: it leaves the deal in
 /// `Funded`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -810,8 +810,8 @@ pub enum SignatureTally {
 }
 
 /// Pure tally function: given the two signatures, returns what
-/// should happen. Used directly by `services::deals::sign` and via
-/// the [`apply_expiry_policy`] adapter by `services::expiry`.
+/// should happen. Used on the signatures as they are when a
+/// party signs, and through [`apply_expiry_policy`] at expiry.
 #[must_use]
 pub fn tally_signatures(payer: &Signature, recipient: &Signature) -> SignatureTally {
     use Signature::{Empty, No, Yes};

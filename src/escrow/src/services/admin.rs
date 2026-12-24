@@ -77,9 +77,9 @@ pub async fn treasury_balance(asset: &Asset) -> Result<u128, EscrowError> {
 /// `icrc1_transfer`, or of the earlier one when the ledger finds the
 /// same withdrawal with the same `created_at_time` already landed.
 ///
-/// `amount` must exceed the live ledger fee (the ledger burns one
-/// fee per transfer); otherwise the underlying ledger call returns
-/// an error and we surface it as `EscrowError::TransferFailed`.
+/// The ledger takes its fee on top of `amount`: when the treasury holds
+/// less than the two together it refuses the transfer, which comes back as
+/// `EscrowError::TransferFailed`.
 pub async fn treasury_withdraw(
     asset: &Asset,
     to: Account,

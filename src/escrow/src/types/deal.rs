@@ -132,9 +132,9 @@ pub struct DealFees {
     /// before the deal can be `Funded`. Refunded on happy-path
     /// terminal states (minus one `ledger_fee` per outgoing refund
     /// transfer); consumed by the arbitrator panel on
-    /// `Disputed → ArbitratedX`. Snapshot of
-    /// `compute_arbitration_fee(amount, DisputeConfig) / 2` at
-    /// create time. Set to `0` for tip flows, which cannot be
+    /// `Disputed → ArbitratedX`. Half of
+    /// `compute_arbitration_fee(amount, DisputeConfig)` at create time,
+    /// rounded up. Set to `0` for tip flows, which cannot be
     /// disputed.
     pub dispute_reserve_per_party: u128,
 

@@ -33,10 +33,17 @@ use crate::{
 /// `DealView`. This code must be included in QR / share links so that an
 /// unbound recipient can later claim the deal.
 ///
-/// The creator's deposit is pulled via ICRC-2 inside this call. If it
-/// fails no deal is stored and the call returns an error:
-/// `DisputeReserveRequired` for a bound deal, the ledger's own
-/// `TransferFailed` / `LedgerError` for a tip (which has no reserve).
+/// The creator's deposit is pulled via ICRC-2 inside this call, then the
+/// creation fee of a bound deal. An error says which one failed:
+///
+/// - the deposit: `DisputeReserveRequired` for a bound deal, the ledger's own `TransferFailed` /
+///   `LedgerError` for a tip (which has no reserve). When the ledger refused it, no deal is stored.
+///   When its answer is not known, the deposit may have been taken: the deal is kept as
+///   `Cancelled`, and `cancel_deal` returns what it holds.
+/// - the creation fee: `CreationFeeRequired`. The deposit is sent back and the deal is kept as
+///   `Cancelled`; if that return fails too, `cancel_deal` sends it again.
+///
+/// `list_my_deals` shows a deal kept this way.
 #[update(guard = "caller_is_not_anonymous")]
 #[must_use]
 pub async fn create_deal(args: CreateDealArgs) -> CreateDealResult {
@@ -45,12 +52,16 @@ pub async fn create_deal(args: CreateDealArgs) -> CreateDealResult {
         .into()
 }
 
-/// Accepts (claims) a funded deal, releasing the escrowed tokens to the caller.
+/// Claims a tip, or signs a bound deal as its recipient.
 ///
-/// If the deal has no bound recipient, the caller must supply the correct
-/// `claim_code`. The caller is bound as the recipient and their consent is
-/// automatically set to `Accepted`. The deal transitions from `Funded` to
-/// `Settled`.
+/// - A tip (no bound recipient) needs its `claim_code`. The tokens are released to the caller, who
+///   becomes the recipient, and the deal goes from `Funded` to `Settled`.
+/// - On a bound deal this is the recipient's [`sign_yes`]: the tokens are released only when the
+///   payer signed `Yes` too, and a dispute opens if the payer signed `No`.
+///
+/// Called by a party while a payout of the deal is under way, it finishes
+/// that payout. On a settled deal it returns the deal to its parties and
+/// `RecipientMismatch` to anyone else.
 #[update(guard = "caller_is_not_anonymous")]
 pub async fn accept_deal(
     AcceptDealArgs {
@@ -144,7 +155,12 @@ pub async fn reject_deal(RejectDealArgs { deal_id }: RejectDealArgs) -> RejectDe
 /// (`recipient = None`) reject with `DisputeRequiresBoundRecipient`:
 /// use `accept_deal` (with the claim code) to claim a tip.
 /// While the deal is still `Funded`, re-signing overwrites the
-/// previous vote (latest-wins). At expiry the housekeeping sweep
+/// previous vote (latest-wins), until a payout is under way: then the
+/// same signature finishes it and the other one is refused with
+/// `InvalidState`. A signature is stored also when the dispute it leads
+/// to cannot open yet (`InsufficientArbitrators`,
+/// `AmountTooSmallForArbitration`): signing again tries once more. At
+/// expiry the housekeeping sweep
 /// fills in any unsigned party as the deal's `expiry_policy` says
 /// (`Yes` under the default `ReleaseToRecipient`); calling `sign_yes`
 /// after expiry returns `Expired` to make the transition explicit.
