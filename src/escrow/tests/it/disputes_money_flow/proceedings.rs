@@ -8,12 +8,14 @@ use escrow::{
             results::{DealView, GetDealResult},
         },
         disputes::{
-            params::{CastVoteArgs, FinalizeDisputeArgs},
-            results::{CastVoteResult, FinalizeDisputeResult, SubmitEvidenceResult},
+            params::{CastVoteArgs, FinalizeDisputeArgs, OpenDisputeArgs},
+            results::{
+                CastVoteResult, FinalizeDisputeResult, OpenDisputeResult, SubmitEvidenceResult,
+            },
         },
     },
     types::{
-        deal::{DealStatus, ExpiryPolicy},
+        deal::{DealStatus, ExpiryPolicy, Signature},
         dispute::{DisputePhase, Vote},
     },
     validation::MAX_EVIDENCE_PER_SUBMITTER,
@@ -217,6 +219,44 @@ fn deals_disputes_and_arbitrators_survive_an_upgrade_and_the_sweep_still_runs() 
     env.advance(PAST_DEAL_EXPIRY);
     env.settle_sweeps();
     assert_eq!(env.deal(expiring.id).status, DealStatus::Aborted);
+}
+
+#[test]
+fn a_party_opens_a_dispute_once_and_before_the_deal_expires() {
+    let env = Env::new();
+    let deal = env.funded_deal();
+    let held = env.subaccount_balance(&deal);
+    let open = |deal_id| -> OpenDisputeResult {
+        env.escrow
+            .update(recipient(), "open_dispute", (OpenDisputeArgs { deal_id },))
+            .expect("open_dispute call")
+    };
+
+    let OpenDisputeResult::Ok(opened) = open(deal.id) else {
+        panic!("open_dispute refused");
+    };
+
+    assert_eq!(opened.opened_by, recipient());
+    let disputed = env.deal(deal.id);
+    assert_eq!(disputed.status, DealStatus::Disputed);
+    assert_eq!(disputed.dispute, Some(opened.id));
+    assert_eq!(disputed.recipient_signature, Signature::No);
+    assert_eq!(disputed.payer_signature, Signature::Empty);
+    assert_eq!(env.subaccount_balance(&deal), held, "no funds move");
+
+    let OpenDisputeResult::Ok(again) = open(deal.id) else {
+        panic!("a second call refused");
+    };
+    assert_eq!(again.id, opened.id);
+    assert_eq!(again.voting_deadline_ns, opened.voting_deadline_ns);
+
+    let expired = env.funded_deal();
+    env.pic.advance_time(PAST_DEAL_EXPIRY);
+    let refused = open(expired.id);
+    assert!(
+        matches!(refused, OpenDisputeResult::Err(EscrowError::Expired)),
+        "{refused:?}"
+    );
 }
 
 #[test]
