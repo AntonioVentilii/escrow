@@ -144,6 +144,7 @@ const MAX_DISPUTE_WINDOW_NS: u64 = 30 * 24 * 60 * 60 * 1_000_000_000;
 ///   [`MAX_DISPUTE_WINDOW_NS`].
 /// - `arbitration_fee_bps <= 10_000`: more would take more than the disputed amount in fees.
 /// - `withdraw_fee_pct <= 100`: more would pay arbitrators more than the full arbitration fee.
+/// - `min_arbitrator_score <= 100`: no arbitrator can score more, so no panel could be drawn.
 pub fn validate_dispute_config(cfg: &DisputeConfig) -> Result<(), EscrowError> {
     let DisputeConfig {
         panel_size,
@@ -153,7 +154,8 @@ pub fn validate_dispute_config(cfg: &DisputeConfig) -> Result<(), EscrowError> {
         voting_window_ns,
         arbitration_fee_bps,
         withdraw_fee_pct,
-        ..
+        min_arbitrator_score,
+        arbitration_min_fee: _,
     } = *cfg;
 
     for (name, size) in [("panel_size", panel_size), ("min_panel_size", min)] {
@@ -190,7 +192,11 @@ pub fn validate_dispute_config(cfg: &DisputeConfig) -> Result<(), EscrowError> {
     })?;
     require(withdraw_fee_pct <= 100, || {
         format!("withdraw_fee_pct must be <= 100, got {withdraw_fee_pct}")
-    })
+    })?;
+    require(
+        min_arbitrator_score.is_none_or(|score| score <= 100),
+        || format!("min_arbitrator_score must be <= 100, got {min_arbitrator_score:?}"),
+    )
 }
 
 fn require(holds: bool, otherwise: impl FnOnce() -> String) -> Result<(), EscrowError> {
@@ -1652,23 +1658,19 @@ mod tests {
     }
 
     #[test]
-    fn dispute_config_rejects_withdraw_fee_pct_above_100() {
-        let cfg = DisputeConfig {
-            withdraw_fee_pct: 101,
-            ..DisputeConfig::default()
-        };
-        let msg = validation_err_msg(&cfg);
-        assert!(msg.contains("withdraw_fee_pct"), "msg={msg}");
-    }
-
-    #[test]
-    fn dispute_config_accepts_withdraw_fee_pct_at_boundaries() {
-        for pct in [0_u32, 50, 100] {
-            let cfg = DisputeConfig {
-                withdraw_fee_pct: pct,
+    fn dispute_config_caps_the_withdraw_fee_and_the_score_at_100() {
+        for (value, valid) in [(0_u32, true), (50, true), (100, true), (101, false)] {
+            let withdraw_fee = DisputeConfig {
+                withdraw_fee_pct: value,
                 ..DisputeConfig::default()
             };
-            assert!(validate_dispute_config(&cfg).is_ok(), "pct={pct}");
+            let score = DisputeConfig {
+                min_arbitrator_score: Some(value),
+                ..DisputeConfig::default()
+            };
+            for cfg in [withdraw_fee, score] {
+                assert_eq!(validate_dispute_config(&cfg).is_ok(), valid, "{cfg:?}");
+            }
         }
     }
 

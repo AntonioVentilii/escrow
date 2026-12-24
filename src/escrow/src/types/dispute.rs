@@ -247,7 +247,7 @@ pub struct DisputeConfig {
     pub withdraw_fee_pct: u32,
     /// Optional minimum arbitrator score required to be eligible for
     /// selection (Sybil filter). `None` = bootstrap mode (every active
-    /// arbitrator is eligible; default).
+    /// arbitrator is eligible; default). At most 100, the best score.
     pub min_arbitrator_score: Option<u32>,
 }
 
