@@ -631,24 +631,6 @@ pub async fn raw_rand() -> Result<(Vec<u8>,), EscrowError> {
         .map_err(|e| EscrowError::LedgerError(format!("raw_rand decode failed: {e:?}")))
 }
 
-/// Draws `count` independent random numbers. One `raw_rand` reply holds
-/// four, so a larger `count` takes more calls.
-pub async fn random_numbers(count: usize) -> Result<Vec<u64>, EscrowError> {
-    let mut numbers = Vec::with_capacity(count);
-    while numbers.len() < count {
-        let (random_bytes,) = raw_rand().await?;
-        numbers.extend(numbers_in(&random_bytes));
-    }
-    numbers.truncate(count);
-    Ok(numbers)
-}
-
-fn numbers_in(bytes: &[u8]) -> impl Iterator<Item = u64> + '_ {
-    bytes
-        .chunks_exact(8)
-        .map(|chunk| chunk.iter().fold(0, |n, byte| (n << 8) | u64::from(*byte)))
-}
-
 /// What a transfer of a whole `balance` can send once the ledger takes
 /// its `ledger_fee`, or `None` when the balance does not cover more
 /// than the fee. Sending this amount leaves the account empty, so a
@@ -668,7 +650,7 @@ mod tests {
     use candid::{Nat, Principal};
 
     use super::{
-        amount_after_fee, nat_to_u128, numbers_in, parse_token_metadata, payout_within_balance,
+        amount_after_fee, nat_to_u128, parse_token_metadata, payout_within_balance,
         recorded_transfer_landed, transfer_attempt, transfer_from_attempt, Attempt, TokenMetadata,
         TransferKey,
     };
@@ -921,19 +903,5 @@ mod tests {
         assert_eq!(nat_to_u128(&Nat::from(0_u128)).ok(), Some(0));
         assert_eq!(nat_to_u128(&Nat::from(u128::MAX)).ok(), Some(u128::MAX));
         assert!(nat_to_u128(&(Nat::from(u128::MAX) + 1_u128)).is_err());
-    }
-
-    #[test]
-    fn a_random_reply_holds_four_different_numbers() {
-        let bytes: Vec<u8> = (0..32).collect();
-        assert_eq!(
-            numbers_in(&bytes).collect::<Vec<_>>(),
-            [
-                0x0001_0203_0405_0607,
-                0x0809_0a0b_0c0d_0e0f,
-                0x1011_1213_1415_1617,
-                0x1819_1a1b_1c1d_1e1f,
-            ]
-        );
     }
 }
