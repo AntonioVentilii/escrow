@@ -24,7 +24,7 @@ for tool in "${@}"; do
     )
     ;;
   "cargo-install")
-    cargo install "$tool@$(jq -r '.[env.tool].version' dev-tools.json)"
+    cargo install --locked "$tool@$(jq -r '.[env.tool].version' dev-tools.json)"
     ;;
   "cargo-binstall")
     cargo binstall --force --no-confirm "${tool}@$(jq -r '.[env.tool].version' dev-tools.json)"
