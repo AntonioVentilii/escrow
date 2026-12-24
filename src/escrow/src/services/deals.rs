@@ -640,7 +640,7 @@ pub async fn sign(
         .party(caller)
         .is_some_and(|party| *deal.signature_of(party) == vote)
     {
-        if let Some(finished) = finish_pending_payout(deal_id, caller, now).await {
+        if let Some(finished) = finish_pending_payout(deal_id, caller).await {
             return finished;
         }
     }
