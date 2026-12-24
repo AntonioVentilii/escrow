@@ -74,6 +74,17 @@ Wraps `dfx deploy --ic --upgrade-unchanged`.
 creates one, spends cycles on it and writes its id there: commit that
 change at once, or the next checkout creates another canister.
 
+Before anyone uses that new canister, a controller:
+
+1. Decides which ledgers it takes. The defaults (`DEFAULT_LEDGERS`)
+   include TESTICP, a token from a faucet: deals in it cost nothing, yet
+   they raise the reliability score. `admin_remove_allowed_ledger`
+   removes it.
+2. Registers the arbitrators with `admin_register_arbitrator`, at least
+   as many as a panel has seats (`panel_size`, three by default) and some
+   to spare. Without them no dispute can open, and a deal whose parties
+   disagree stays `Funded` until there are enough.
+
 > [!IMPORTANT]
 > Don't run this from an agent. Surface the request to the user.
 
