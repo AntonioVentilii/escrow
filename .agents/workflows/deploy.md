@@ -58,6 +58,10 @@ npm run deploy:prod
 
 Wraps `dfx deploy --ic --upgrade-unchanged`.
 
+`canister_ids.json` has no production canister yet. The first run
+creates one, spends cycles on it and writes its id there: commit that
+change at once, or the next checkout creates another canister.
+
 > [!IMPORTANT]
 > Don't run this from an agent. Surface the request to the user.
 
@@ -90,10 +94,10 @@ See [`docs/ai/pr-and-ci.md#9-cross-repo-coordination-pandame`](../../docs/ai/pr-
 
 ## Troubleshooting
 
-- **`dfx deploy --upgrade-unchanged` says "already deployed".** Drop
-  the flag to force a redeploy: `dfx deploy --network local`.
 - **`pocket-ic` integration tests fail with "binary not found".**
-  Run `scripts/setup` to re-install the test toolchain.
+  The tests download the server by themselves, so check the network, or
+  point `POCKET_IC_BIN` at a binary you have
+  ([testing](../../docs/ai/testing.md)).
 - **`cargo build` fails after a Rust toolchain bump.** Confirm
   `rust-toolchain.toml` matches what's installed (`rustup show`); if
   it doesn't, `rustup install` the pinned version.
