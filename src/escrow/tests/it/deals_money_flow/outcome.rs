@@ -4,7 +4,11 @@ use core::time::Duration;
 
 use candid::encode_one;
 use escrow::{
-    api::deals::{errors::EscrowError, params::FundDealArgs, results::SignDealResult},
+    api::deals::{
+        errors::EscrowError,
+        params::{FundDealArgs, ReclaimDealArgs},
+        results::{ReclaimDealResult, SignDealResult},
+    },
     types::deal::{DealStatus, Signature},
 };
 
@@ -15,7 +19,7 @@ use super::{
 };
 use crate::utils::{
     pic_canister::PicCanisterTrait,
-    setup::{admin, escrow_and_ledger, get_deal, payer, recipient},
+    setup::{admin, claimer, escrow_and_ledger, get_deal, payer, recipient},
 };
 
 #[test]
@@ -156,6 +160,19 @@ fn settlement_stopped_after_the_first_transfer_finishes_on_retry() {
             SignDealResult::Err(EscrowError::InvalidState { .. })
         ),
         "{flipped:?}"
+    );
+
+    // Only a party may push it to the end: the answer is the full deal.
+    let stranger: ReclaimDealResult = escrow
+        .update(
+            claimer(),
+            "reclaim_deal",
+            (ReclaimDealArgs { deal_id: deal.id },),
+        )
+        .expect("reclaim_deal call");
+    assert!(
+        matches!(stranger, ReclaimDealResult::Err(EscrowError::NotAuthorised)),
+        "{stranger:?}"
     );
 
     // Any retry finishes the same payout without paying the recipient
@@ -331,7 +348,7 @@ fn sign_both_no_aborts_with_refund_money_flow() {
 }
 
 #[test]
-fn sign_mixed_auto_opens_dispute() {
+fn signatures_that_differ_wait_for_arbitrators() {
     let (pic, escrow, ledger) = escrow_and_ledger();
     let amount: u128 = 1_000_000_000;
 

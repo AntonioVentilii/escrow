@@ -1005,6 +1005,7 @@ mod tests {
     #[test]
     fn create_rejects_past_expiry() {
         assert!(validate_create(100, 50, 100).is_err());
+        assert!(validate_create(100, 100, 100).is_err());
     }
 
     #[test]
@@ -1140,14 +1141,6 @@ mod tests {
     }
 
     #[test]
-    fn accept_rejects_expired() {
-        let payer = test_principal(1);
-        let recip = test_principal(2);
-        let deal = make_deal(DealStatus::Funded, Some(payer), Some(recip));
-        assert!(validate_can_accept(&deal, recip, 300, None).is_err());
-    }
-
-    #[test]
     fn accept_rejects_wrong_recipient() {
         let payer = test_principal(1);
         let recip = test_principal(2);
@@ -1197,16 +1190,6 @@ mod tests {
         let payer = test_principal(1);
         let deal = make_deal(DealStatus::Funded, Some(payer), None);
         assert!(!validate_can_reclaim(&deal, payer, 300).unwrap());
-    }
-
-    #[test]
-    fn reclaim_rejects_before_expiry() {
-        let payer = test_principal(1);
-        let deal = make_deal(DealStatus::Funded, Some(payer), None);
-        assert!(matches!(
-            validate_can_reclaim(&deal, payer, 150),
-            Err(EscrowError::NotExpired)
-        ));
     }
 
     #[test]
@@ -1872,14 +1855,10 @@ mod tests {
     }
 
     #[test]
-    fn min_amount_floor_takes_happy_path_when_panel_is_cheap() {
-        // Tiny DC + tiny panel → happy path dominates.
-        // EF=20_000, LF=10_000, DC/2=0, panel=3.
-        // happy = 30_000. dispute = 0 + 4*10_000 = 40_000.
-        // floor = max(30_000, 40_000) = 40_000. (Still dispute, even
-        // with DC=0, because the per-arbitrator fees count.)
-        let f = fees(20_000, 0);
-        assert_eq!(compute_min_viable_amount(&f, 10_000, 3), 40_000);
+    fn min_amount_floor_takes_the_escrow_fee_when_it_is_above_the_dispute() {
+        // happy = 100_000 + 10_000, dispute = 0 + 4 * 10_000.
+        let f = fees(100_000, 0);
+        assert_eq!(compute_min_viable_amount(&f, 10_000, 3), 110_000);
     }
 
     #[test]
@@ -2026,24 +2005,6 @@ mod tests {
     }
 
     #[test]
-    fn open_dispute_rejects_expired_deal_for_direct_caller() {
-        // A party cannot open a dispute
-        // after expiry: the expiry sweep, applying the deal's expiry
-        // policy, is the canonical post-expiry dispatcher. Without
-        // this gate a malicious user could let the deal expire and
-        // then "dispute" it to override the policy's outcome (by
-        // default, the recipient's auto-settle).
-        let payer = test_principal(1);
-        let recip = test_principal(2);
-        let deal = make_deal(DealStatus::Funded, Some(payer), Some(recip));
-        // make_deal sets expires_at_ns = 200. now_ns = 300 → expired.
-        assert!(matches!(
-            validate_can_open_dispute(&deal, payer, 300, DisputeOpening::ByParty),
-            Err(EscrowError::Expired)
-        ));
-    }
-
-    #[test]
     fn the_expiry_sweep_opens_a_dispute_on_an_expired_deal() {
         let payer = test_principal(1);
         let recip = test_principal(2);
@@ -2163,21 +2124,6 @@ mod tests {
                 other => panic!("status={status:?}: wrong response: {other:?}"),
             }
         }
-    }
-
-    #[test]
-    fn sign_rejects_expired_deal() {
-        // After expiry the expiry sweep takes over; direct signs
-        // are surfaced as Expired so the caller can route to the
-        // expiry sweep / process_expired_deals.
-        let payer = test_principal(1);
-        let recip = test_principal(2);
-        let deal = make_deal(DealStatus::Funded, Some(payer), Some(recip));
-        // make_deal sets expires_at_ns = 200; now_ns = 300 → expired.
-        assert!(matches!(
-            validate_can_sign(&deal, payer, 300),
-            Err(EscrowError::Expired)
-        ));
     }
 
     #[test]
@@ -2362,6 +2308,52 @@ mod tests {
             first_tx: 1,
         });
         assert!(!is_fee_collectable(&deal));
+    }
+
+    #[test]
+    fn fee_is_not_collectable_with_a_transfer_whose_outcome_is_unknown() {
+        let mut deal = make_deal(DealStatus::Settled, Some(test_principal(1)), None);
+        deal.pending_transfer = Some(PendingTransfer {
+            leg: TransferLeg::SettlementReserveReturn,
+            from: None,
+            to: Account::of(test_principal(1)),
+            amount: 1,
+            created_at_time: 1,
+            deal_balance_before: 1,
+            ledger_fee: None,
+        });
+        assert!(!is_fee_collectable(&deal));
+    }
+
+    /// `make_deal` expires at 200: from that instant on the parties can no
+    /// longer act, and the payer can reclaim.
+    #[test]
+    fn a_deal_expires_exactly_at_its_deadline() {
+        let payer = test_principal(1);
+        let recipient = test_principal(2);
+        let deal = make_deal(DealStatus::Funded, Some(payer), Some(recipient));
+
+        assert!(validate_can_accept(&deal, recipient, 199, None).is_ok());
+        assert!(validate_can_sign(&deal, payer, 199).is_ok());
+        assert!(validate_can_open_dispute(&deal, payer, 199, DisputeOpening::ByParty).is_ok());
+        assert_eq!(
+            validate_can_reclaim(&deal, payer, 199),
+            Err(EscrowError::NotExpired)
+        );
+
+        assert_eq!(
+            validate_can_accept(&deal, recipient, 200, None),
+            Err(EscrowError::Expired)
+        );
+        assert_eq!(
+            validate_can_sign(&deal, payer, 200),
+            Err(EscrowError::Expired)
+        );
+        assert_eq!(
+            validate_can_open_dispute(&deal, payer, 200, DisputeOpening::ByParty),
+            Err(EscrowError::Expired)
+        );
+        assert!(validate_can_reclaim(&deal, payer, 200).is_ok());
     }
 }
 

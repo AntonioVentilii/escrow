@@ -1,15 +1,17 @@
 //! Creating a deal, and cancelling or rejecting it before it is funded.
 
-use candid::{encode_one, Nat};
+use candid::{decode_one, encode_one, Nat};
 use escrow::{
     api::deals::{
         errors::EscrowError,
         params::CreateDealArgs,
         results::{CreateDealResult, GetDealResult},
     },
+    ledger::TransferKey,
     types::{
         asset::Asset,
         deal::{Consent, DealStatus},
+        ledger_types::TransferLeg,
     },
 };
 
@@ -18,10 +20,13 @@ use super::{
     reject, setup_with_ledger_on_another_subnet, stop_ledger_between_transfers,
     try_create_bound_deal_as,
 };
-use crate::utils::{
-    icrc_ledger::Account,
-    pic_canister::{PicCanister, PicCanisterTrait},
-    setup::{bound_deal_args, escrow_and_ledger, get_deal, payer, recipient, CREATION_FEE},
+use crate::{
+    ledger_dedup,
+    utils::{
+        icrc_ledger::Account,
+        pic_canister::{PicCanister, PicCanisterTrait},
+        setup::{bound_deal_args, escrow_and_ledger, get_deal, payer, recipient, CREATION_FEE},
+    },
 };
 
 #[test]
@@ -227,6 +232,81 @@ fn cancel_returns_the_reserve_when_the_creation_fee_and_its_refund_both_fail() {
 }
 
 #[test]
+fn cancel_returns_a_create_deposit_whose_reply_was_lost() {
+    let (pic, escrow, ledger) = ledger_dedup::setup();
+    let lf = ledger.fee;
+    let amount: u128 = 1_000_000_000;
+    let deposit = amount + amount / 40;
+    ledger.approve(
+        payer(),
+        escrow.canister_id(),
+        payer_create_approval(amount, lf),
+    );
+
+    // The deal appears when its deposit is sent; the ledger stops before
+    // the deposit reaches it.
+    let message = pic
+        .submit_call(
+            escrow.canister_id(),
+            payer(),
+            "create_deal",
+            encode_one(bound_deal_args(&ledger, amount, far_future(&pic))).expect("encode"),
+        )
+        .expect("submit create_deal");
+    let exists = || {
+        let deal: GetDealResult = escrow
+            .query(payer(), "get_deal", (1_u64,))
+            .expect("get_deal call");
+        matches!(deal, GetDealResult::Ok(_))
+    };
+    for _ in 0..200 {
+        if exists() {
+            break;
+        }
+        pic.tick();
+    }
+    ledger.stop();
+    let reply = pic.await_call(message).expect("escrow reply");
+    let created: CreateDealResult = decode_one(&reply).expect("decode");
+    ledger.start();
+    assert!(
+        matches!(
+            created,
+            CreateDealResult::Err(EscrowError::DisputeReserveRequired)
+        ),
+        "{created:?}"
+    );
+    let deal = get_deal(&escrow, payer(), 1);
+    assert_eq!(deal.status, DealStatus::Cancelled);
+
+    // The transfer had gone through, and only its reply was lost.
+    let before = ledger.balance_of_owner(payer());
+    let now_ns = pic.get_time().as_nanos_since_unix_epoch();
+    ledger
+        .transfer_from_as(
+            escrow.canister_id(),
+            Account::for_owner(payer()),
+            Account {
+                owner: escrow.canister_id(),
+                subaccount: Some(deal.escrow_subaccount),
+            },
+            deposit,
+            TransferKey::for_deal(1, TransferLeg::CreatorDeposit, now_ns).memo,
+            now_ns,
+        )
+        .expect("the deposit lands");
+
+    for _ in 0..2 {
+        cancel(&escrow, payer(), 1);
+        assert_eq!(
+            before - ledger.balance_of_owner(payer()),
+            2 * lf,
+            "the deposit comes back once, minus the two ledger fees"
+        );
+    }
+}
+
+#[test]
 fn cancel_never_sends_an_unrecorded_counterparty_deposit_to_the_creator() {
     let (pic, escrow, ledger) = escrow_and_ledger();
     let lf = ledger.fee;
@@ -320,16 +400,7 @@ fn assert_no_deal_stored(escrow: &PicCanister) {
 }
 
 #[test]
-fn reject_after_receiver_consent_refunds_minus_ledger_fee() {
-    // 3a payer-creator deposits at create. Recipient then consents
-    // (deposits DC/2), both consents Accepted and the auto-flip
-    // takes the deal to Funded. Once Funded, `reject_deal` is no
-    // longer applicable (validator rejects with InvalidState); use
-    // `sign_no` to abort post-funding instead. So this test now
-    // covers the pre-recipient-consent rejection path: payer
-    // creates, recipient REJECTS without consenting, and the
-    // payer's create-time deposit is refunded minus one outgoing
-    // LF. creation_fee stays in the treasury (forfeited per design).
+fn reject_before_the_recipient_consents_refunds_the_payer_minus_the_ledger_fee() {
     let (pic, escrow, ledger) = escrow_and_ledger();
     let amount: u128 = 1_000_000_000;
     let lf = ledger.fee;

@@ -45,7 +45,7 @@ fn try_create_tip(
     ledger: &IcrcLedger,
 ) -> CreateDealResult {
     let now_ns = pic.get_time().as_nanos_since_unix_epoch();
-    let args = tip_args(ledger, amount, now_ns + 3_600_000_000_000);
+    let args = tip_args(ledger, amount, now_ns + 60_000_000_000);
     escrow
         .update(payer(), "create_deal", (args,))
         .expect("create_deal call")
@@ -247,8 +247,8 @@ fn a_tip_whose_payout_failed_refunds_the_payer_after_expiry() {
     claim_with_a_refused_payout(&escrow, &ledger, &tip);
     let payer_before = ledger.balance_of_owner(payer());
 
-    pic.advance_time(Duration::from_hours(2));
-    pic.tick();
+    // Past the expiry and before the sweep, which runs every five minutes.
+    pic.advance_time(Duration::from_mins(2));
     let result: ReclaimDealResult = escrow
         .update(
             payer(),
@@ -264,6 +264,7 @@ fn a_tip_whose_payout_failed_refunds_the_payer_after_expiry() {
     let refunded = get_deal(&escrow, payer(), tip.id);
     assert_eq!(refunded.status, DealStatus::Refunded);
     assert_eq!(refunded.recipient, None);
+    assert_eq!(refunded.updated_by, Some(payer()), "not the sweep");
     assert_eq!(
         ledger.balance_of_owner(payer()) - payer_before,
         AMOUNT - tip.fees.escrow_fee - ledger.fee
@@ -277,8 +278,8 @@ fn unclaimed_tip_refunds_payer_after_expiry() {
     let tip = create_tip(&pic, &escrow, &ledger);
     let payer_before = ledger.balance_of_owner(payer());
 
-    pic.advance_time(Duration::from_hours(2));
-    pic.tick();
+    // Past the expiry and before the sweep, which runs every five minutes.
+    pic.advance_time(Duration::from_mins(2));
     let result: ReclaimDealResult = escrow
         .update(
             payer(),
@@ -291,10 +292,9 @@ fn unclaimed_tip_refunds_payer_after_expiry() {
         matches!(result, ReclaimDealResult::Ok(_)),
         "reclaim_deal: {result:?}"
     );
-    assert_eq!(
-        get_deal(&escrow, payer(), tip.id).status,
-        DealStatus::Refunded
-    );
+    let refunded = get_deal(&escrow, payer(), tip.id);
+    assert_eq!(refunded.status, DealStatus::Refunded);
+    assert_eq!(refunded.updated_by, Some(payer()), "not the sweep");
     assert_eq!(
         ledger.balance_of_owner(payer()) - payer_before,
         AMOUNT - tip.fees.escrow_fee - ledger.fee
