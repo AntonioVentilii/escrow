@@ -172,67 +172,57 @@ pub fn eligible_arbitrators(deal: &Deal, cfg: &DisputeConfig) -> Vec<(Principal,
     })
 }
 
-/// Pure weighted-random-without-replacement selector.
+/// Draws a panel without replacement, one seat per number of `draws`, each
+/// arbitrator with a chance proportional to its weight.
 ///
-/// Takes a precomputed `eligible` list of `(principal, weight)` pairs,
-/// the desired `panel_size`, and a slice of random bytes from
-/// `ledger::raw_rand`. Returns the selected panel in selection order.
+/// Every seat needs a number of its own: reusing one makes a seat depend on
+/// an earlier one, and some panels impossible
+/// ([`random_numbers`]). The result depends only on the arguments,
+/// so a draw can be checked again.
 ///
-/// The function is deterministic given the same `randomness` slice — that
-/// makes the selection auditable and easily unit-testable. Each draw
-/// consumes 8 bytes (`u64`) from `randomness`; if the slice is too short
-/// the function falls back to deterministic chunk-rotation, which is
-/// fine for v1 (we always pass 32 `raw_rand` bytes for `panel_size = 3`).
-///
-/// Returns fewer than `panel_size` principals only when the eligible
-/// pool is smaller than `panel_size` — callers (e.g. `open_dispute`)
-/// gate this case via `EscrowError::InsufficientArbitrators` *before*
-/// calling the selector.
+/// Returns fewer arbitrators than `draws` only when `eligible` runs out.
+/// `open` refuses that case with `InsufficientArbitrators` before drawing.
 #[must_use]
-pub fn select_panel(
-    mut eligible: Vec<(Principal, u32)>,
-    panel_size: u32,
-    randomness: &[u8],
-) -> Vec<Principal> {
-    let panel_size = panel_size as usize;
-    let mut selected = Vec::with_capacity(panel_size);
-    let mut cursor = 0_usize;
-
-    while selected.len() < panel_size && !eligible.is_empty() {
-        let total_weight: u128 = eligible.iter().map(|(_, w)| u128::from(*w)).sum();
+pub fn select_panel(mut eligible: Vec<(Principal, u32)>, draws: &[u64]) -> Vec<Principal> {
+    let mut selected = Vec::with_capacity(draws.len());
+    for draw in draws {
+        let total_weight: u64 = eligible.iter().map(|(_, w)| u64::from(*w)).sum();
         if total_weight == 0 {
             break;
         }
-
-        let pick = u128::from(next_u64(randomness, cursor)) % total_weight;
-        cursor = cursor.wrapping_add(8);
-
-        let mut acc: u128 = 0;
-        let mut chosen_idx: usize = eligible.len() - 1;
-        for (idx, (_, w)) in eligible.iter().enumerate() {
-            acc += u128::from(*w);
-            if pick < acc {
-                chosen_idx = idx;
-                break;
-            }
-        }
-
-        let (principal, _) = eligible.swap_remove(chosen_idx);
-        selected.push(principal);
+        let mut pick = draw % total_weight;
+        let chosen =
+            eligible
+                .iter()
+                .position(|(_, weight)| match pick.checked_sub(u64::from(*weight)) {
+                    Some(rest) => {
+                        pick = rest;
+                        false
+                    }
+                    None => true,
+                });
+        let Some(chosen) = chosen else { break };
+        selected.push(eligible.swap_remove(chosen).0);
     }
-
     selected
 }
 
-fn next_u64(bytes: &[u8], cursor: usize) -> u64 {
-    if bytes.is_empty() {
-        return 0;
+/// Draws `count` independent random numbers. One `raw_rand` reply holds
+/// four, so a larger `count` takes more calls.
+async fn random_numbers(count: usize) -> Result<Vec<u64>, EscrowError> {
+    let mut numbers = Vec::with_capacity(count);
+    while numbers.len() < count {
+        let (random_bytes,) = ledger::raw_rand().await?;
+        numbers.extend(numbers_in(&random_bytes));
     }
-    let mut buf = [0_u8; 8];
-    for (i, slot) in buf.iter_mut().enumerate() {
-        *slot = bytes[(cursor + i) % bytes.len()];
-    }
-    u64::from_le_bytes(buf)
+    numbers.truncate(count);
+    Ok(numbers)
+}
+
+fn numbers_in(bytes: &[u8]) -> impl Iterator<Item = u64> + '_ {
+    bytes
+        .chunks_exact(8)
+        .map(|chunk| chunk.iter().fold(0, |n, byte| (n << 8) | u64::from(*byte)))
 }
 
 /// Reads `Config::dispute_config`.
@@ -289,8 +279,8 @@ pub async fn open(
     let ledger_fee = ledger::fee(deal.asset.as_icrc()?).await?;
     validate_dispute_headroom(&deal, arbitration_fee, panel_size, ledger_fee)?;
 
-    let (random_bytes,): (Vec<u8>,) = ledger::raw_rand().await?;
-    let panel = select_panel(eligible, panel_size, &random_bytes);
+    let draws = random_numbers(panel_size as usize).await?;
+    let panel = select_panel(eligible, &draws);
 
     let evidence_deadline_ns = now_ns.saturating_add(cfg.evidence_window_ns);
     let dispute = insert_new_dispute(|dispute_id| Dispute {
@@ -826,16 +816,8 @@ async fn start_new_round(
         .filter(|(p, _)| !has_sat(p))
         .collect();
 
-    let newcomers = if silent == 0 || pool.is_empty() {
-        Vec::new()
-    } else {
-        let (random_bytes,): (Vec<u8>,) = ledger::raw_rand().await?;
-        select_panel(
-            pool,
-            u32::try_from(silent).unwrap_or(u32::MAX),
-            &random_bytes,
-        )
-    };
+    let draws = random_numbers(silent.min(pool.len())).await?;
+    let newcomers = select_panel(pool, &draws);
 
     let voting_deadline_ns = now_ns.saturating_add(cfg.voting_window_ns);
     let updated = with_dispute(dispute.id, |d| {
@@ -1223,12 +1205,14 @@ fn authorize_dispute_view(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use candid::Principal;
 
     use super::{
         arbitration_fee_from_snapshot, compute_arbitration_fee, count_assignments,
-        eligible_arbitrators, get, get_public, list_for_caller, load_dispute_config, select_panel,
-        split_unused_reserve,
+        eligible_arbitrators, get, get_public, list_for_caller, load_dispute_config, numbers_in,
+        select_panel, split_unused_reserve,
     };
     use crate::{
         api::{deals::errors::EscrowError, disputes::params::ListMyDisputesArgs},
@@ -1417,69 +1401,58 @@ mod tests {
 
     // --- select_panel (pure) ---
 
-    #[test]
-    fn select_returns_empty_when_eligible_empty() {
-        let panel = select_panel(vec![], 3, &[1, 2, 3, 4]);
-        assert!(panel.is_empty());
+    fn equal_pool(size: u8) -> Vec<(Principal, u32)> {
+        (1..=size).map(|i| (principal(i), 1)).collect()
     }
 
     #[test]
-    fn select_returns_all_when_pool_smaller_than_panel() {
-        let eligible = vec![(principal(1), 1), (principal(2), 1)];
-        let panel = select_panel(eligible, 3, &[0_u8; 32]);
-        assert_eq!(panel.len(), 2, "selector returns what's available");
+    fn an_empty_pool_gives_an_empty_panel() {
+        assert!(select_panel(vec![], &[1, 2, 3]).is_empty());
     }
 
     #[test]
-    fn select_returns_panel_size_when_pool_large_enough() {
-        let eligible: Vec<_> = (1_u8..=10_u8).map(|i| (principal(i), 1)).collect();
-        let panel = select_panel(
-            eligible,
-            3,
-            &[7, 13, 21, 42, 99, 100, 250, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+    fn a_pool_smaller_than_the_panel_is_drawn_whole() {
+        assert_eq!(select_panel(equal_pool(2), &[0; 3]).len(), 2);
+    }
+
+    #[test]
+    fn a_panel_never_seats_the_same_arbitrator_twice() {
+        let panel = select_panel(equal_pool(10), &[7; 5]);
+        let distinct: BTreeSet<_> = panel.iter().collect();
+        assert_eq!(panel.len(), 5);
+        assert_eq!(distinct.len(), 5, "{panel:?}");
+    }
+
+    #[test]
+    fn every_seat_is_drawn_with_its_own_number() {
+        let fifth_seat = |draw| select_panel(equal_pool(11), &[3, 1, 4, 1, draw])[4];
+        let reachable: BTreeSet<_> = (0..7).map(fifth_seat).collect();
+        assert_eq!(
+            reachable.len(),
+            7,
+            "each of the seven left can take the fifth seat after the same first four"
         );
-        assert_eq!(panel.len(), 3);
     }
 
     #[test]
-    fn select_no_duplicates() {
-        let eligible: Vec<_> = (1_u8..=10_u8).map(|i| (principal(i), 5)).collect();
-        let panel = select_panel(eligible, 5, &[1; 64]);
-        let mut sorted = panel.clone();
-        sorted.sort();
-        sorted.dedup();
-        assert_eq!(sorted.len(), panel.len(), "no duplicates: {panel:?}");
+    fn the_chance_of_an_arbitrator_is_its_weight() {
+        let (high, low) = (principal(1), principal(2));
+        let drawn = |draw| select_panel(vec![(high, 100), (low, 1)], &[draw])[0];
+        assert_eq!((0..101).filter(|d| drawn(*d) == high).count(), 100);
+        assert_eq!(drawn(100), low);
     }
 
     #[test]
-    fn select_is_deterministic_for_same_randomness() {
-        let pool: Vec<_> = (1_u8..=10_u8).map(|i| (principal(i), 1)).collect();
-        let bytes = [42_u8; 32];
-        let a = select_panel(pool.clone(), 3, &bytes);
-        let b = select_panel(pool, 3, &bytes);
-        assert_eq!(a, b);
-    }
-
-    #[test]
-    fn select_weighted_favours_higher_weights() {
-        // Run many iterations with different seeds; the high-weight arbitrator
-        // should be selected more often than the low-weight one.
-        let high = principal(1);
-        let low = principal(2);
-        let mut high_count = 0;
-        let mut low_count = 0;
-        for seed in 0_u8..=200_u8 {
-            let bytes = [seed; 16];
-            let panel = select_panel(vec![(high, 100), (low, 1)], 1, &bytes);
-            if panel == [high] {
-                high_count += 1;
-            } else if panel == [low] {
-                low_count += 1;
-            }
-        }
-        assert!(
-            high_count > low_count * 5,
-            "high={high_count}, low={low_count}"
+    fn a_random_reply_holds_four_different_numbers() {
+        let bytes: Vec<u8> = (0..32).collect();
+        assert_eq!(
+            numbers_in(&bytes).collect::<Vec<_>>(),
+            [
+                0x0001_0203_0405_0607,
+                0x0809_0a0b_0c0d_0e0f,
+                0x1011_1213_1415_1617,
+                0x1819_1a1b_1c1d_1e1f,
+            ]
         );
     }
 
