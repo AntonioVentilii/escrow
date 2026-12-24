@@ -76,16 +76,6 @@ The flows are also drawn, with sequence and state diagrams, in [`docs/flows/`](d
 
 Standards implemented: ICRC-1 and ICRC-2 (token transfers and approvals, through the token's ledger), ICRC-7 (deals as NFTs) and ICRC-10 (supported-standards discovery).
 
-## Project guidelines and AI agent docs
+## Working on this repository
 
-This project follows strict development patterns. AI agents (Claude Code, Cursor, Copilot, Codex, …) and humans should start at the canonical entry point:
-
-- **[AGENTS.md](./AGENTS.md)**: universal entry for every AI agent.
-- **[CLAUDE.md](./CLAUDE.md)**: Claude-specific runtime layer (defers to AGENTS.md).
-- **[docs/ai/](./docs/ai/)**: long-form documentation:
-  - [`docs/ai/governance.md`](./docs/ai/governance.md): truth hierarchy, boundaries, capabilities, RFC workflow, meta-update rule.
-  - [`docs/ai/pr-and-ci.md`](./docs/ai/pr-and-ci.md): PR conventions, CI gates, local quality gates.
-  - [`docs/ai/backend/`](./docs/ai/backend/): Rust + IC + ICRC + state-machine + Candid conventions, structure, patterns.
-- **[docs/rfcs/](./docs/rfcs/)**: substantive design RFCs.
-- **[.agents/workflows/](./.agents/workflows/)**: operational runbooks (deploy, …).
-- **[.claude/rules/](./.claude/rules/)**: Claude-only quick-reference cards that defer to `docs/ai/`.
+Start from [`AGENTS.md`](./AGENTS.md), whether you are a person or an agent. It has the commands, the rules and a table of what to read before each kind of change; the pages behind it are in [`docs/ai/`](./docs/ai/README.md).

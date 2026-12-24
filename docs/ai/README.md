@@ -1,51 +1,22 @@
-# AI Agents Documentation
+# Agent docs
 
-This is the long-form documentation that backs the agent entry points
-([`AGENTS.md`](../../AGENTS.md), [`CLAUDE.md`](../../CLAUDE.md), and the
-legacy [`.claude/rules/`](../../.claude/rules/) cards).
+What an agent or a person needs before changing this repository. Start from
+[`AGENTS.md`](../../AGENTS.md), then read only the page you need.
 
-If you are an agent: do **not** read everything. Read the entry point first
-(`AGENTS.md`), then jump to the specific page you need.
+| Page                                                                   | What it holds                                                              |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| [`code-standard.md`](code-standard.md)                                 | The code standard: the rules every change follows.                         |
+| [`governance.md`](governance.md)                                       | Protected paths, what needs the owner, RFCs, which page to update.         |
+| [`structure.md`](structure.md)                                         | The whole repository: folders, scripts, CI, docs.                          |
+| [`reusability.md`](reusability.md)                                     | The catalog of shared helpers, types, constants, test helpers and scripts. |
+| [`testing.md`](testing.md)                                             | Where tests live, how they are written, how to run them.                   |
+| [`pr-and-ci.md`](pr-and-ci.md)                                         | Pull request conventions, local gates, CI jobs, releases, PandaMe.         |
+| [`backend/README.md`](backend/README.md)                               | The canister: checklist before any change.                                 |
+| [`backend/structure.md`](backend/structure.md)                         | The modules of the canister, naming, the state machine.                    |
+| [`backend/patterns.md`](backend/patterns.md)                           | The patterns the canister uses, and the anti-patterns not to copy.         |
+| [`workflows/add-an-endpoint.md`](workflows/add-an-endpoint.md)         | Adding or changing a canister method.                                      |
+| [`workflows/change-stored-state.md`](workflows/change-stored-state.md) | Changing what survives an upgrade.                                         |
+| [`workflows/add-a-transfer.md`](workflows/add-a-transfer.md)           | Sending tokens in a new place.                                             |
 
-## Map
-
-```
-docs/ai/
-├── README.md                    ← you are here
-├── governance.md                Truth hierarchy, boundaries, capabilities, meta-update rule
-├── pr-and-ci.md                 PR title regex, body template, CI cheatsheet, local gates
-└── backend/
-    ├── README.md                Backend (Rust canister) bootstrap — start here for any change
-    ├── structure.md             Folder taxonomy under src/escrow/src/, naming, module rules
-    └── patterns.md              Rust + IC + ICRC + state-machine + Candid + idempotency idioms
-```
-
-RFCs live under [`docs/rfcs/`](../rfcs/), indexed in its README.
-
-## Audience
-
-- **AI agents** (Claude Code, Cursor, Copilot, Codex, Aider, opencode, …).
-- **Humans** giving instructions to those agents — including non-engineers
-  describing product requirements that need to be turned into Rust + Candid.
-
-## Maintenance — auto-adapting
-
-These docs **must auto-adapt**. When you (agent or human) introduce a
-new pattern, naming convention, shared helper, error variant, or
-workflow, update the relevant page in the **same PR** as the code
-change. See the [meta-update rule](./governance.md#meta-update-rule).
-
-## Relationship to the legacy `.claude/rules/`
-
-The repository also keeps Claude-specific guidance under
-[`.claude/rules/`](../../.claude/rules/) and operational runbooks
-under [`.agents/workflows/`](../../.agents/workflows/):
-
-- `.claude/rules/*.md` — short Claude-only quick-reference cards.
-  Defer to the matching `docs/ai/**` page; only Claude-specific tweaks
-  live there.
-- `.agents/workflows/*.md` — operational runbooks (e.g. local /
-  staging / prod deploy).
-
-If two pages disagree, the page under `docs/ai/` wins (see the
-[truth hierarchy](./governance.md#truth-hierarchy)).
+Design decisions are the RFCs in [`docs/rfcs/`](../rfcs/README.md). The deploy runbook is
+[`.agents/workflows/deploy.md`](../../.agents/workflows/deploy.md).
