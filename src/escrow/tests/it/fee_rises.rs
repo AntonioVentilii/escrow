@@ -15,10 +15,10 @@ use escrow::{
 
 use crate::{
     ledger_dedup::{
-        cancel, consent, create_bound, deal_account, leave_unanswered, lose_consent_reply, setup,
+        cancel, create_bound, deal_account, leave_unanswered, lose_consent_reply, setup,
     },
+    payout_under_way::{funded, sign},
     utils::{
-        pic_canister::PicCanisterTrait,
         setup::{get_deal, payer, recipient},
         unanswered,
     },
@@ -28,23 +28,15 @@ use crate::{
 /// never reaches the ledger, whose fee is then higher than the old one and
 /// the escrow fee together.
 fn the_deal_ends(endpoint: &str, outcome: &DealStatus) {
-    let (pic, escrow, ledger) = setup();
-    let deal = create_bound(&pic, &escrow, &ledger);
-    let reserve = deal.fees.dispute_reserve_per_party;
-    ledger.approve(recipient(), escrow.canister_id(), reserve + ledger.fee);
-    consent(&escrow, deal.id);
-    let args = FundDealArgs { deal_id: deal.id };
-    let first: SignDealResult = escrow
-        .update(recipient(), endpoint, (args.clone(),))
-        .expect("sign call");
+    let (pic, escrow, ledger, deal) = funded();
+    let first = sign(&escrow, recipient(), endpoint, deal.id);
     assert!(matches!(first, SignDealResult::Ok(_)), "{first:?}");
-    let call = (payer(), endpoint, encode_one(&args).expect("encode"));
+    let args = encode_one(FundDealArgs { deal_id: deal.id }).expect("encode");
+    let call = (payer(), endpoint, args);
     leave_unanswered(&pic, &escrow, &ledger, deal.id, Duration::ZERO, call);
 
     ledger.change_transfer_fee(ledger.fee + deal.fees.escrow_fee + 1);
-    let retried: SignDealResult = escrow
-        .update(payer(), endpoint, (args,))
-        .expect("sign call");
+    let retried = sign(&escrow, payer(), endpoint, deal.id);
 
     assert!(matches!(retried, SignDealResult::Ok(_)), "{retried:?}");
     assert_eq!(&get_deal(&escrow, payer(), deal.id).status, outcome);

@@ -2,6 +2,7 @@
 //! can no longer change, and the payout can always be finished.
 
 use core::time::Duration;
+use std::sync::Arc;
 
 use candid::{encode_one, Principal};
 use escrow::{
@@ -10,7 +11,7 @@ use escrow::{
         deals::{
             errors::EscrowError,
             params::{CancelDealArgs, ConsentDealArgs, FundDealArgs},
-            results::{CancelDealResult, ConsentDealResult, SignDealResult},
+            results::{CancelDealResult, ConsentDealResult, DealView, SignDealResult},
         },
         disputes::{params::OpenDisputeArgs, results::OpenDisputeResult},
     },
@@ -20,6 +21,7 @@ use escrow::{
         state::Config,
     },
 };
+use pocket_ic::PocketIc;
 
 use crate::{
     ledger_dedup::{cancel, consent, create_bound, leave_unanswered, setup, AMOUNT},
@@ -31,7 +33,18 @@ use crate::{
     },
 };
 
-fn sign(escrow: &PicCanister, who: Principal, endpoint: &str, deal_id: u64) -> SignDealResult {
+/// A deal both parties have paid into, with the ledger where a test can stop
+/// it before a transfer arrives.
+pub fn funded() -> (Arc<PocketIc>, PicCanister, IcrcLedger, DealView) {
+    let (pic, escrow, ledger) = setup();
+    let deal = create_bound(&pic, &escrow, &ledger);
+    let reserve = deal.fees.dispute_reserve_per_party;
+    ledger.approve(recipient(), escrow.canister_id(), reserve + ledger.fee);
+    consent(&escrow, deal.id);
+    (pic, escrow, ledger, deal)
+}
+
+pub fn sign(escrow: &PicCanister, who: Principal, endpoint: &str, deal_id: u64) -> SignDealResult {
     escrow
         .update(who, endpoint, (FundDealArgs { deal_id },))
         .expect("sign call")
@@ -54,11 +67,7 @@ fn refuses_a_dispute(escrow: &PicCanister, deal_id: u64) {
 /// lands and its reply is lost. The other signature and a dispute are
 /// refused; the same signature finishes the payout, once.
 fn the_outcome_stands(endpoint: &str, other: &str, leg: TransferLeg, outcome: &DealStatus) {
-    let (pic, escrow, ledger) = setup();
-    let deal = create_bound(&pic, &escrow, &ledger);
-    let reserve = deal.fees.dispute_reserve_per_party;
-    ledger.approve(recipient(), escrow.canister_id(), reserve + ledger.fee);
-    consent(&escrow, deal.id);
+    let (pic, escrow, ledger, deal) = funded();
     let before = balances(&ledger);
     let first = sign(&escrow, recipient(), endpoint, deal.id);
     assert!(matches!(first, SignDealResult::Ok(_)), "{first:?}");
@@ -95,6 +104,7 @@ fn the_outcome_stands(endpoint: &str, other: &str, leg: TransferLeg, outcome: &D
     assert_eq!(&ended.status, outcome);
     assert_eq!(ended.pending_transfer, None);
     let after = balances(&ledger);
+    let reserve = deal.fees.dispute_reserve_per_party;
     let main = AMOUNT - deal.fees.escrow_fee + reserve - ledger.fee;
     let returned = reserve - ledger.fee;
     let paid = (after.0 - before.0, after.1 - before.1);
@@ -140,11 +150,7 @@ fn an_outcome_both_signed_stands_when_the_ledger_was_down() {
         ("sign_yes", "sign_no", DealStatus::Settled),
         ("sign_no", "sign_yes", DealStatus::Aborted),
     ] {
-        let (pic, escrow, ledger) = setup();
-        let deal = create_bound(&pic, &escrow, &ledger);
-        let reserve = deal.fees.dispute_reserve_per_party;
-        ledger.approve(recipient(), escrow.canister_id(), reserve + ledger.fee);
-        consent(&escrow, deal.id);
+        let (_pic, escrow, ledger, deal) = funded();
         sign(&escrow, recipient(), endpoint, deal.id);
         ledger.stop();
         let unpaid = sign(&escrow, payer(), endpoint, deal.id);

@@ -627,18 +627,9 @@ pub fn lose_consent_reply(
 ) {
     let reserve = deal.fees.dispute_reserve_per_party;
     ledger.approve(recipient(), escrow.canister_id(), reserve + ledger.fee);
-    let pending = leave_unanswered(
-        pic,
-        escrow,
-        ledger,
-        deal.id,
-        Duration::ZERO,
-        (
-            recipient(),
-            "consent_deal",
-            encode_one(ConsentDealArgs { deal_id: deal.id }).expect("encode"),
-        ),
-    );
+    let args = encode_one(ConsentDealArgs { deal_id: deal.id }).expect("encode");
+    let call = (recipient(), "consent_deal", args);
+    let pending = leave_unanswered(pic, escrow, ledger, deal.id, Duration::ZERO, call);
     assert_eq!(pending.leg, TransferLeg::CounterpartyDeposit);
     land_as_escrow(escrow, ledger, deal, &pending);
     let unrecorded = get_deal(escrow, payer(), deal.id);

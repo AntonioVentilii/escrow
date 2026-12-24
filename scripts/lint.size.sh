@@ -26,7 +26,7 @@ baseline() {
   src/escrow/src/services/icrc7.rs) echo 581 ;;
   src/escrow/src/validation.rs) echo 2451 ;;
   src/escrow/tests/it/admin_treasury.rs) echo 511 ;;
-  src/escrow/tests/it/ledger_dedup.rs) echo 783 ;;
+  src/escrow/tests/it/ledger_dedup.rs) echo 779 ;;
   src/escrow/tests/it/utils/icrc_ledger.rs) echo 752 ;;
   *) echo "$MAX_LINES" ;;
   esac
