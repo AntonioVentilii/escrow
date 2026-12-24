@@ -15,9 +15,10 @@ use crate::{
     validation,
 };
 
-/// Finishes a payout that stopped halfway or whose first transfer is
-/// still unanswered ([`validation::decided_outcome`]), or returns `None`
-/// when the deal has none.
+/// Pays the outcome a `Funded` deal can no longer leave
+/// ([`validation::decided_outcome`]): both parties signed the same and the
+/// payout could not start, its first transfer is still unanswered, or it
+/// stopped halfway. Returns `None` when no outcome is decided.
 ///
 /// The outcome is already decided and may be paid in part, so anyone
 /// may push it to the end: `accept_deal`, `reclaim_deal`, a repeated
