@@ -173,7 +173,7 @@ fn an_outcome_both_signed_stands_when_the_ledger_was_down() {
 
 /// A cancel returned the payer's deposit, its reply was lost, and then the
 /// recipient consents.
-fn cancel_stands_against_a_consent(arbitration_fee_bps: u32, expected: EscrowError) {
+fn cancel_stands_against_a_consent(arbitration_fee_bps: u32, expected: &EscrowError) {
     let (pic, escrow, ledger) = setup();
     let mut config: Config = escrow.query(admin(), "config", ()).expect("config");
     config.dispute_config.arbitration_fee_bps = arbitration_fee_bps;
@@ -204,7 +204,7 @@ fn cancel_stands_against_a_consent(arbitration_fee_bps: u32, expected: EscrowErr
     let ConsentDealResult::Err(refusal) = consented else {
         panic!("the consent went through: {consented:?}");
     };
-    assert_eq!(refusal, expected);
+    assert_eq!(&refusal, expected);
     assert_eq!(
         get_deal(&escrow, payer(), deal.id).status,
         DealStatus::Created
@@ -218,7 +218,7 @@ fn cancel_stands_against_a_consent(arbitration_fee_bps: u32, expected: EscrowErr
 
 #[test]
 fn a_cancel_that_paid_the_payer_back_cannot_become_a_funded_deal() {
-    cancel_stands_against_a_consent(500, EscrowError::DisputeReserveRequired);
+    cancel_stands_against_a_consent(500, &EscrowError::DisputeReserveRequired);
 }
 
 /// Without a reserve the recipient has no deposit to make.
@@ -228,7 +228,7 @@ fn a_cancel_stands_when_the_consent_moves_no_money() {
         expected: "the PayerDepositReturn transfer to finish".to_owned(),
         actual: "no deposit to make".to_owned(),
     };
-    cancel_stands_against_a_consent(0, expected);
+    cancel_stands_against_a_consent(0, &expected);
 }
 
 /// The deposit of a consent lands without an answer, and a cancel that finds
