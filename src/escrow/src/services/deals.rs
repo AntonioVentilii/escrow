@@ -1329,10 +1329,7 @@ mod tests {
         subaccounts::derive_deal_subaccount,
         types::{
             asset::Asset,
-            deal::{
-                Consent, Deal, DealFees, DealMetadata, DealStatus, ExpiryPolicy, Signature,
-                TokenSnapshot,
-            },
+            deal::{Consent, Deal, DealMetadata, DealStatus},
         },
     };
 
@@ -1356,21 +1353,10 @@ mod tests {
             payer,
             recipient,
             asset: Asset::Icrc(ledger_principal()),
-            token: TokenSnapshot::default(),
-            amount: 1_000_000,
-            created_at_ns: 100,
             created_by: payer.or(recipient).unwrap_or(test_principal(1)),
-            updated_at_ns: None,
-            updated_by: None,
             expires_at_ns: 1000,
             status,
             escrow_subaccount: derive_deal_subaccount(deal_id),
-            funded_at_ns: None,
-            settled_at_ns: None,
-            refunded_at_ns: None,
-            funding_tx: None,
-            payout_tx: None,
-            refund_tx: None,
             claim_code: Some("test-code-abc".to_owned()),
             payer_consent,
             recipient_consent,
@@ -1378,16 +1364,7 @@ mod tests {
                 title: Some("Test".to_owned()),
                 note: None,
             }),
-            dispute: None,
-            panel_size: None,
-            fees: DealFees::default(),
-            payer_signature: Signature::Empty,
-            recipient_signature: Signature::Empty,
-            pending_payout: None,
-            pending_transfer: None,
-            unreturned_create_deposit: None,
-            awaiting_arbitrators_since_ns: None,
-            expiry_policy: ExpiryPolicy::default(),
+            ..Deal::sample()
         })
     }
 

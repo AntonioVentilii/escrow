@@ -219,11 +219,7 @@ mod tests {
         Value, COLLECTION_NAME,
     };
     use crate::types::{
-        asset::Asset,
-        deal::{
-            Consent, Deal, DealFees, DealMetadata, DealStatus, ExpiryPolicy, Signature,
-            TokenSnapshot,
-        },
+        deal::{Consent, Deal, DealMetadata, DealStatus},
         ledger_types::Account,
     };
 
@@ -240,36 +236,13 @@ mod tests {
             id: 1,
             payer,
             recipient,
-            asset: Asset::Icrc(test_principal(99)),
-            token: TokenSnapshot::default(),
             amount: 1000,
-            created_at_ns: 100,
             created_by: payer.unwrap_or(test_principal(1)),
-            updated_at_ns: None,
-            updated_by: None,
             expires_at_ns: 200,
             status,
-            escrow_subaccount: vec![0_u8; 32],
-            funded_at_ns: None,
-            settled_at_ns: None,
-            refunded_at_ns: None,
-            funding_tx: None,
-            payout_tx: None,
-            refund_tx: None,
-            claim_code: None,
             payer_consent: Consent::Accepted,
             recipient_consent: Consent::Pending,
-            metadata: None,
-            dispute: None,
-            panel_size: None,
-            fees: DealFees::default(),
-            payer_signature: Signature::Empty,
-            recipient_signature: Signature::Empty,
-            pending_payout: None,
-            pending_transfer: None,
-            unreturned_create_deposit: None,
-            awaiting_arbitrators_since_ns: None,
-            expiry_policy: ExpiryPolicy::default(),
+            ..Deal::sample()
         }
     }
 

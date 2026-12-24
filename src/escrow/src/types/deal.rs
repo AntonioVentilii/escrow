@@ -394,3 +394,49 @@ pub struct PendingPayout {
     /// cancel or reject, the return of the payer's deposit).
     pub first_tx: u128,
 }
+
+#[cfg(test)]
+impl Deal {
+    /// A deal for unit tests, just created by its payer: principal `[1]`
+    /// pays, `[2]` receives. A test writes only the fields it is about and
+    /// takes the rest from here.
+    #[must_use]
+    pub fn sample() -> Self {
+        let payer = Principal::from_slice(&[1]);
+        Self {
+            id: 1,
+            payer: Some(payer),
+            recipient: Some(Principal::from_slice(&[2])),
+            asset: Asset::Icrc(Principal::from_slice(&[99])),
+            token: TokenSnapshot::default(),
+            amount: 1_000_000,
+            created_at_ns: 100,
+            created_by: payer,
+            updated_at_ns: None,
+            updated_by: None,
+            expires_at_ns: 10_000,
+            status: DealStatus::Created,
+            escrow_subaccount: vec![0; 32],
+            funded_at_ns: None,
+            settled_at_ns: None,
+            refunded_at_ns: None,
+            funding_tx: None,
+            payout_tx: None,
+            refund_tx: None,
+            claim_code: None,
+            payer_consent: Consent::Accepted,
+            recipient_consent: Consent::Pending,
+            metadata: None,
+            dispute: None,
+            panel_size: None,
+            fees: DealFees::default(),
+            payer_signature: Signature::Empty,
+            recipient_signature: Signature::Empty,
+            pending_payout: None,
+            pending_transfer: None,
+            unreturned_create_deposit: None,
+            awaiting_arbitrators_since_ns: None,
+            expiry_policy: ExpiryPolicy::default(),
+        }
+    }
+}

@@ -804,10 +804,7 @@ mod tests {
     use candid::Principal;
 
     use super::{deal_count, get_deal, insert_new_deal, lock_deal, with_deal, with_deals};
-    use crate::types::{
-        asset::Asset,
-        deal::{Consent, Deal, DealFees, DealStatus, ExpiryPolicy, Signature, TokenSnapshot},
-    };
+    use crate::types::deal::{Consent, Deal, DealStatus, Signature};
 
     fn test_principal(id: u8) -> Principal {
         Principal::from_slice(&[id])
@@ -818,36 +815,13 @@ mod tests {
             id: deal_id,
             payer: Some(test_principal(1)),
             recipient: None,
-            asset: Asset::Icrc(test_principal(99)),
-            token: TokenSnapshot::default(),
             amount: 1000,
-            created_at_ns: 100,
             created_by: test_principal(1),
-            updated_at_ns: None,
-            updated_by: None,
             expires_at_ns: 200,
             status,
-            escrow_subaccount: vec![0_u8; 32],
-            funded_at_ns: None,
-            settled_at_ns: None,
-            refunded_at_ns: None,
-            funding_tx: None,
-            payout_tx: None,
-            refund_tx: None,
-            claim_code: None,
             payer_consent: Consent::Accepted,
             recipient_consent: Consent::Pending,
-            metadata: None,
-            dispute: None,
-            panel_size: None,
-            fees: DealFees::default(),
-            payer_signature: Signature::Empty,
-            recipient_signature: Signature::Empty,
-            pending_payout: None,
-            pending_transfer: None,
-            unreturned_create_deposit: None,
-            awaiting_arbitrators_since_ns: None,
-            expiry_policy: ExpiryPolicy::default(),
+            ..Deal::sample()
         })
     }
 
@@ -886,36 +860,13 @@ mod tests {
             id: 999_999_999,
             payer: Some(test_principal(1)),
             recipient: None,
-            asset: Asset::Icrc(test_principal(99)),
-            token: TokenSnapshot::default(),
             amount: 1000,
-            created_at_ns: 100,
             created_by: test_principal(1),
-            updated_at_ns: None,
-            updated_by: None,
             expires_at_ns: 200,
             status: DealStatus::Created,
-            escrow_subaccount: vec![0_u8; 32],
-            funded_at_ns: None,
-            settled_at_ns: None,
-            refunded_at_ns: None,
-            funding_tx: None,
-            payout_tx: None,
-            refund_tx: None,
-            claim_code: None,
             payer_consent: Consent::Accepted,
             recipient_consent: Consent::Pending,
-            metadata: None,
-            dispute: None,
-            panel_size: None,
-            fees: DealFees::default(),
-            payer_signature: Signature::Empty,
-            recipient_signature: Signature::Empty,
-            pending_payout: None,
-            pending_transfer: None,
-            unreturned_create_deposit: None,
-            awaiting_arbitrators_since_ns: None,
-            expiry_policy: ExpiryPolicy::default(),
+            ..Deal::sample()
         });
         assert_ne!(deal.id, 999_999_999);
         assert!(get_deal(deal.id).is_some());
@@ -1157,11 +1108,7 @@ mod index_tests {
         STORED_INDEX_VERSION,
     };
     use crate::types::{
-        asset::Asset,
-        deal::{
-            Consent, Deal, DealFees, DealId, DealStatus, ExpiryPolicy, ReliabilityCounts,
-            Signature, TokenSnapshot,
-        },
+        deal::{Consent, Deal, DealId, DealStatus, ReliabilityCounts},
         dispute::{Dispute, DisputeOutcome, DisputePhase, PanelMember, Vote},
     };
 
@@ -1179,36 +1126,13 @@ mod index_tests {
             id: deal_id,
             payer: payer.map(principal),
             recipient: recipient.map(principal),
-            asset: Asset::Icrc(principal(99)),
-            token: TokenSnapshot::default(),
             amount: 1000,
-            created_at_ns: 100,
             created_by: principal(creator),
-            updated_at_ns: None,
-            updated_by: None,
             expires_at_ns: 200,
             status,
-            escrow_subaccount: vec![0_u8; 32],
-            funded_at_ns: None,
-            settled_at_ns: None,
-            refunded_at_ns: None,
-            funding_tx: None,
-            payout_tx: None,
-            refund_tx: None,
-            claim_code: None,
             payer_consent: Consent::Accepted,
             recipient_consent: Consent::Pending,
-            metadata: None,
-            dispute: None,
-            panel_size: None,
-            fees: DealFees::default(),
-            payer_signature: Signature::Empty,
-            recipient_signature: Signature::Empty,
-            pending_payout: None,
-            pending_transfer: None,
-            unreturned_create_deposit: None,
-            awaiting_arbitrators_since_ns: None,
-            expiry_policy: ExpiryPolicy::default(),
+            ..Deal::sample()
         })
     }
 
