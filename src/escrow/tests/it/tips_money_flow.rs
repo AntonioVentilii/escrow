@@ -152,6 +152,25 @@ fn claim_tip_twice_moves_no_more_funds() {
     assert_eq!(ledger.balance_of_owner(claimer()), claimer_after);
 }
 
+#[test]
+fn a_settled_tip_is_shown_to_its_parties_only() {
+    let (pic, escrow, ledger) = escrow_and_ledger();
+    let tip = create_tip(&pic, &escrow, &ledger);
+    let claimed = claim(&escrow, &tip);
+    assert!(matches!(claimed, AcceptDealResult::Ok(_)), "{claimed:?}");
+
+    // With the claim code too: it is spent.
+    let stranger = claim_as(&escrow, &tip, Principal::from_slice(&[77]));
+
+    assert!(
+        matches!(
+            stranger,
+            AcceptDealResult::Err(EscrowError::RecipientMismatch)
+        ),
+        "{stranger:?}"
+    );
+}
+
 /// Claims `tip` while the ledger fee is above the whole tip, so the
 /// ledger refuses the payout, then puts the fee back.
 fn claim_with_a_refused_payout(escrow: &PicCanister, ledger: &IcrcLedger, tip: &DealView) {
