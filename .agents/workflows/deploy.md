@@ -79,7 +79,7 @@ Whenever the canister releases a new version, the PandaMe frontend
 should pick up the new `escrow.did`:
 
 1. Open `../pandame/`.
-2. Run `npm run did` — fetches the latest `escrow.did` from upstream
+2. Run `npm run did`: it fetches the latest `escrow.did` from upstream
    `main`, regenerates the TS bindings.
 3. Open a follow-up PR in PandaMe with title
    `chore(declarations): bump escrow bindings to v<NEW_VERSION>`.
@@ -98,13 +98,11 @@ See [`docs/ai/pr-and-ci.md#9-cross-repo-coordination-pandame`](../../docs/ai/pr-
   `rust-toolchain.toml` matches what's installed (`rustup show`); if
   it doesn't, `rustup install` the pinned version.
 - **`npm run did` produces a `.did` diff against an unrelated change.**
-  Likely an `@icp-sdk/bindgen` bump. Commit the regenerated `.did`
-  together with the bump as `chore(did): regenerate against bindgen
-X.Y.Z`.
+  Likely a `candid` or `candid-extractor` bump. Commit the regenerated
+  `.did` together with the bump.
 
 ## See also
 
-- [`docs/ai/pr-and-ci.md`](../../docs/ai/pr-and-ci.md) — full CI matrix.
-- [`.claude/rules/ic.md`](../../.claude/rules/ic.md) — IC + Candid quick-ref.
-- [`src/escrow/README.md`](../../src/escrow/README.md) — canister
+- [`docs/ai/pr-and-ci.md`](../../docs/ai/pr-and-ci.md): the full CI matrix.
+- [`src/escrow/README.md`](../../src/escrow/README.md): the canister
   README (deal lifecycle, ICRC-7 NFT views, scaling roadmap).
