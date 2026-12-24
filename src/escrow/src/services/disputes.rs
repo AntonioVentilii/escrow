@@ -12,10 +12,8 @@ use ic_cdk::api::canister_self;
 use crate::{
     api::{
         deals::errors::EscrowError,
-        disputes::{
-            params::ListMyDisputesArgs,
-            results::{DisputeView, PublicDisputeView},
-        },
+        disputes::results::{DisputeView, PublicDisputeView},
+        Page,
     },
     ledger::{self, send_deal_payout, send_deal_transfer, PayoutSize},
     memory::{
@@ -1165,29 +1163,19 @@ pub fn get_public(dispute_id: DisputeId) -> Result<PublicDisputeView, EscrowErro
 /// Lists disputes the caller is involved with (party of the parent deal
 /// or arbitrator on the panel), reverse-chronological by `opened_at_ns`.
 #[must_use]
-pub fn list_for_caller(caller: Principal, args: &ListMyDisputesArgs) -> Vec<DisputeView> {
-    // On wasm32 (32-bit usize), `offset > u32::MAX` overflows the
-    // try_from. Saturate to `usize::MAX` so an oversized offset
-    // yields an empty page; previous `unwrap_or(0)` silently reset
-    // to page 0 — wrong-shaped result.
-    let offset = args
-        .offset
-        .map_or(0_usize, |o| usize::try_from(o).unwrap_or(usize::MAX));
-    let limit = args
-        .limit
-        .map_or(50_usize, |l| usize::try_from(l.min(100)).unwrap_or(100));
-
+pub fn list_for_caller(
+    caller: Principal,
+    phase: Option<&DisputePhase>,
+    page: Page,
+) -> Vec<DisputeView> {
     let mut matched: Vec<DisputeView> = dispute_ids_of(caller)
         .into_iter()
         .filter_map(load_dispute)
-        .filter(|d| match &args.phase {
-            Some(p) => &d.phase == p,
-            None => true,
-        })
+        .filter(|d| phase.is_none_or(|p| d.phase == *p))
         .map(|d| DisputeView::for_viewer(&d, caller))
         .collect();
     matched.sort_by_key(|d| Reverse(d.opened_at_ns));
-    matched.into_iter().skip(offset).take(limit).collect()
+    page.of(matched)
 }
 
 fn authorize_dispute_view(
@@ -1215,7 +1203,7 @@ mod tests {
         select_panel, split_unused_reserve,
     };
     use crate::{
-        api::{deals::errors::EscrowError, disputes::params::ListMyDisputesArgs},
+        api::{deals::errors::EscrowError, Page},
         memory::{
             get_arbitrator, insert_new_deal, insert_new_dispute, upsert_arbitrator,
             with_arbitrator, with_dispute,
@@ -1223,8 +1211,7 @@ mod tests {
         subaccounts::derive_deal_subaccount,
         types::{
             arbitrator::{ArbitratorProfile, ArbitratorStatus},
-            asset::Asset,
-            deal::{Consent, Deal, DealFees, DealStatus, ExpiryPolicy, Signature, TokenSnapshot},
+            deal::{Consent, Deal, DealFees, DealStatus},
             dispute::{Dispute, DisputeConfig, DisputePhase, PanelMember},
         },
     };
@@ -1253,36 +1240,13 @@ mod tests {
             id: deal_id,
             payer: Some(payer),
             recipient: Some(recipient),
-            asset: Asset::Icrc(principal(99)),
-            token: TokenSnapshot::default(),
-            amount: 1_000_000,
-            created_at_ns: 100,
             created_by: payer,
-            updated_at_ns: None,
-            updated_by: None,
             expires_at_ns: 10_000,
             status,
             escrow_subaccount: derive_deal_subaccount(deal_id),
-            funded_at_ns: None,
-            settled_at_ns: None,
-            refunded_at_ns: None,
-            funding_tx: None,
-            payout_tx: None,
-            refund_tx: None,
-            claim_code: None,
             payer_consent: Consent::Accepted,
             recipient_consent: Consent::Accepted,
-            metadata: None,
-            dispute: None,
-            panel_size: None,
-            fees: DealFees::default(),
-            payer_signature: Signature::Empty,
-            recipient_signature: Signature::Empty,
-            pending_payout: None,
-            pending_transfer: None,
-            unreturned_create_deposit: None,
-            awaiting_arbitrators_since_ns: None,
-            expiry_policy: ExpiryPolicy::default(),
+            ..Deal::sample()
         })
     }
 
@@ -1682,9 +1646,9 @@ mod tests {
             unused_reserve_refund_tx: None,
             replaced_arbitrators: vec![],
         });
-        let mine = list_for_caller(payer, &ListMyDisputesArgs::default());
+        let mine = list_for_caller(payer, None, Page::new(None, None));
         assert!(mine.iter().any(|d| d.deal_id == deal.id));
-        let theirs = list_for_caller(other, &ListMyDisputesArgs::default());
+        let theirs = list_for_caller(other, None, Page::new(None, None));
         assert!(!theirs.iter().any(|d| d.deal_id == deal.id));
     }
 
@@ -2074,16 +2038,10 @@ mod tests {
             votes(&get(payer, dispute_id).unwrap()),
             vec![None, None, None]
         );
-
-        let args = ListMyDisputesArgs {
-            offset: None,
-            limit: None,
-            phase: None,
-        };
-        let listed = list_for_caller(payer, &args);
+        let listed = list_for_caller(payer, None, Page::new(None, None));
         let mine = listed.iter().find(|d| d.id == dispute_id).unwrap();
         assert_eq!(votes(mine), vec![None, None, None]);
-        let listed = list_for_caller(arbs[0], &args);
+        let listed = list_for_caller(arbs[0], None, Page::new(None, None));
         let mine = listed.iter().find(|d| d.id == dispute_id).unwrap();
         assert_eq!(
             votes(mine),

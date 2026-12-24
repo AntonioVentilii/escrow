@@ -69,7 +69,7 @@ pub fn validate(caller: Principal) -> Result<(), EscrowError> {
         }
         Some(_) => validation::MAX_ACTIVE_DEALS_PER_PRINCIPAL,
     };
-    validation::validate_caller_deal_limit(caller, max_open_deals)
+    validation::validate_open_deal_count(memory::count_active_deals_for(caller), max_open_deals)
 }
 
 #[cfg(test)]
@@ -85,10 +85,7 @@ mod tests {
         memory::{insert_new_deal, insert_new_dispute, with_deal},
         subaccounts::derive_deal_subaccount,
         types::{
-            asset::Asset,
-            deal::{
-                Consent, Deal, DealFees, DealId, DealStatus, ExpiryPolicy, Signature, TokenSnapshot,
-            },
+            deal::{Consent, Deal, DealId, DealStatus},
             dispute::{Dispute, DisputeOutcome, DisputePhase, Vote},
         },
     };
@@ -111,36 +108,16 @@ mod tests {
             id: deal_id,
             payer: Some(payer),
             recipient: Some(recipient),
-            asset: Asset::Icrc(test_principal(99)),
-            token: TokenSnapshot::default(),
             amount: 1000,
-            created_at_ns: 100,
             created_by: payer,
             updated_at_ns: Some(200),
             updated_by: Some(updated_by),
             expires_at_ns: 300,
             status,
             escrow_subaccount: derive_deal_subaccount(deal_id),
-            funded_at_ns: None,
-            settled_at_ns: None,
-            refunded_at_ns: None,
-            funding_tx: None,
-            payout_tx: None,
-            refund_tx: None,
-            claim_code: None,
             payer_consent: Consent::Accepted,
             recipient_consent: Consent::Accepted,
-            metadata: None,
-            dispute: None,
-            panel_size: None,
-            fees: DealFees::default(),
-            payer_signature: Signature::Empty,
-            recipient_signature: Signature::Empty,
-            pending_payout: None,
-            pending_transfer: None,
-            unreturned_create_deposit: None,
-            awaiting_arbitrators_since_ns: None,
-            expiry_policy: ExpiryPolicy::default(),
+            ..Deal::sample()
         })
         .id
     }

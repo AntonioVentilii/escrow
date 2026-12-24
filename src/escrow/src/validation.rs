@@ -2,7 +2,6 @@ use candid::Principal;
 
 use crate::{
     api::deals::errors::EscrowError,
-    memory,
     types::{
         deal::{Consent, Deal, DealFees, DealStatus, ExpiryPolicy, Party, Signature},
         dispute::{Dispute, DisputeConfig, DisputeOpening, PANEL_SIZE_CEILING},
@@ -20,10 +19,11 @@ pub const MAX_ACTIVE_DEALS_PER_PRINCIPAL: u32 = 50;
 /// ~500 years in nanoseconds — the practical u64 ceiling.
 const MAX_EXPIRY_WINDOW_NS: u64 = 500 * 365 * 24 * 60 * 60 * 1_000_000_000;
 
-/// Refuses a new deal when `caller` already has `max` open (non-terminal)
-/// deals that it created. `max` comes from `services::reliability::validate`.
-pub fn validate_caller_deal_limit(caller: Principal, max: u32) -> Result<(), EscrowError> {
-    if memory::count_active_deals_for(caller) >= max {
+/// Refuses a new deal when its creator already has `max` open
+/// (non-terminal) deals. `max` comes from
+/// `services::reliability::validate`.
+pub const fn validate_open_deal_count(open: u32, max: u32) -> Result<(), EscrowError> {
+    if open >= max {
         return Err(EscrowError::TooManyActiveDeals { max });
     }
     Ok(())
@@ -548,7 +548,7 @@ pub fn validate_can_cancel(deal: &Deal, caller: Principal) -> Result<bool, Escro
 /// A first consent on an expired `Created` deal is rejected with
 /// `Expired`: it would fund a deal that is already past its deadline,
 /// where neither party can sign or open a dispute any more and the
-/// expiry sweep would settle it at once on the default-YES rule. A
+/// expiry sweep would end it at once. A
 /// repeated consent from a party that already consented stays an
 /// idempotent success.
 ///
@@ -919,20 +919,19 @@ mod tests {
     use candid::Principal;
 
     use super::{
-        pending_tip_claimer, resolve_parties, validate_caller_deal_limit, validate_can_accept,
-        validate_can_cancel, validate_can_consent, validate_can_preview_claim,
-        validate_can_reclaim, validate_can_reject, validate_create, validate_metadata,
+        pending_tip_claimer, resolve_parties, validate_can_accept, validate_can_cancel,
+        validate_can_consent, validate_can_preview_claim, validate_can_reclaim,
+        validate_can_reject, validate_create, validate_metadata, validate_open_deal_count,
         MAX_ACTIVE_DEALS_PER_PRINCIPAL, MAX_EXPIRY_WINDOW_NS,
     };
     use crate::{
         api::deals::errors::EscrowError,
-        memory::{insert_new_deal, with_deal, with_deals},
+        memory::{count_active_deals_for, insert_new_deal, with_deal, with_deals},
         subaccounts::derive_deal_subaccount,
         types::{
-            asset::Asset,
             deal::{
                 Consent, Deal, DealMetadata, DealStatus, ExpiryPolicy, Party, PendingPayout,
-                Signature, TokenSnapshot,
+                Signature,
             },
             ledger_types::{Account, PendingTransfer, TransferLeg},
         },
@@ -951,22 +950,10 @@ mod tests {
             id: 1,
             payer,
             recipient,
-            asset: Asset::Icrc(test_principal(99)),
-            token: TokenSnapshot::default(),
             amount: 1000,
-            created_at_ns: 100,
             created_by: payer.or(recipient).unwrap_or(test_principal(1)),
-            updated_at_ns: None,
-            updated_by: None,
             expires_at_ns: 200,
             status,
-            escrow_subaccount: vec![0_u8; 32],
-            funded_at_ns: None,
-            settled_at_ns: None,
-            refunded_at_ns: None,
-            funding_tx: None,
-            payout_tx: None,
-            refund_tx: None,
             claim_code: Some("test-code-abc".to_owned()),
             payer_consent: if payer.is_some() {
                 Consent::Accepted
@@ -982,16 +969,7 @@ mod tests {
                 title: None,
                 note: None,
             }),
-            dispute: None,
-            panel_size: None,
-            fees: DealFees::default(),
-            payer_signature: Signature::Empty,
-            recipient_signature: Signature::Empty,
-            pending_payout: None,
-            pending_transfer: None,
-            unreturned_create_deposit: None,
-            awaiting_arbitrators_since_ns: None,
-            expiry_policy: ExpiryPolicy::default(),
+            ..Deal::sample()
         }
     }
 
@@ -1531,36 +1509,14 @@ mod tests {
             id: deal_id,
             payer: Some(creator),
             recipient: None,
-            asset: Asset::Icrc(test_principal(99)),
-            token: TokenSnapshot::default(),
             amount: 1000,
-            created_at_ns: 100,
             created_by: creator,
-            updated_at_ns: None,
-            updated_by: None,
             expires_at_ns: 200,
             status: DealStatus::Created,
             escrow_subaccount: derive_deal_subaccount(deal_id),
-            funded_at_ns: None,
-            settled_at_ns: None,
-            refunded_at_ns: None,
-            funding_tx: None,
-            payout_tx: None,
-            refund_tx: None,
-            claim_code: None,
             payer_consent: Consent::Accepted,
             recipient_consent: Consent::Pending,
-            metadata: None,
-            dispute: None,
-            panel_size: None,
-            fees: DealFees::default(),
-            payer_signature: Signature::Empty,
-            recipient_signature: Signature::Empty,
-            pending_payout: None,
-            pending_transfer: None,
-            unreturned_create_deposit: None,
-            awaiting_arbitrators_since_ns: None,
-            expiry_policy: ExpiryPolicy::default(),
+            ..Deal::sample()
         });
     }
 
@@ -1568,7 +1524,11 @@ mod tests {
     fn deal_limit_allows_under_cap() {
         let creator = test_principal(200);
         store_active_deal(creator);
-        assert!(validate_caller_deal_limit(creator, MAX_ACTIVE_DEALS_PER_PRINCIPAL).is_ok());
+        assert!(validate_open_deal_count(
+            count_active_deals_for(creator),
+            MAX_ACTIVE_DEALS_PER_PRINCIPAL
+        )
+        .is_ok());
     }
 
     #[test]
@@ -1578,7 +1538,7 @@ mod tests {
             store_active_deal(creator);
         }
         assert!(matches!(
-            validate_caller_deal_limit(creator, MAX_ACTIVE_DEALS_PER_PRINCIPAL),
+            validate_open_deal_count(count_active_deals_for(creator), MAX_ACTIVE_DEALS_PER_PRINCIPAL),
             Err(EscrowError::TooManyActiveDeals { max }) if max == MAX_ACTIVE_DEALS_PER_PRINCIPAL
         ));
     }
@@ -1589,7 +1549,11 @@ mod tests {
         for _ in 0..MAX_ACTIVE_DEALS_PER_PRINCIPAL {
             store_active_deal(creator);
         }
-        assert!(validate_caller_deal_limit(creator, MAX_ACTIVE_DEALS_PER_PRINCIPAL).is_err());
+        assert!(validate_open_deal_count(
+            count_active_deals_for(creator),
+            MAX_ACTIVE_DEALS_PER_PRINCIPAL
+        )
+        .is_err());
 
         let first_id = with_deals(|deals| {
             deals
@@ -1599,7 +1563,11 @@ mod tests {
                 .id
         });
         with_deal(first_id, |d| d.status = DealStatus::Cancelled);
-        assert!(validate_caller_deal_limit(creator, MAX_ACTIVE_DEALS_PER_PRINCIPAL).is_ok());
+        assert!(validate_open_deal_count(
+            count_active_deals_for(creator),
+            MAX_ACTIVE_DEALS_PER_PRINCIPAL
+        )
+        .is_ok());
     }
 
     #[test]
@@ -1608,9 +1576,9 @@ mod tests {
         for _ in 0..2 {
             store_active_deal(creator);
         }
-        assert!(validate_caller_deal_limit(creator, 3).is_ok());
+        assert!(validate_open_deal_count(count_active_deals_for(creator), 3).is_ok());
         assert!(matches!(
-            validate_caller_deal_limit(creator, 2),
+            validate_open_deal_count(count_active_deals_for(creator), 2),
             Err(EscrowError::TooManyActiveDeals { max: 2 })
         ));
     }

@@ -262,7 +262,7 @@ pub fn next_dispute_batch(limit: u32, due: impl Fn(&Dispute) -> bool) -> Vec<Dis
 /// the struct.  After `build` returns, the deal's `id` field is forcibly set
 /// to the allocated value (belt-and-suspenders) before insertion.
 pub fn insert_new_deal(build: impl FnOnce(DealId) -> Deal) -> Deal {
-    let deal_id = allocate_deal_id();
+    let deal_id = NEXT_DEAL_ID.with(allocate_id);
     let mut deal = build(deal_id);
     deal.id = deal_id;
     DEALS.with(|d| d.borrow_mut().insert(deal_id, deal.clone()));
@@ -368,13 +368,12 @@ pub fn reliability_counts(principal: Principal) -> ReliabilityCounts {
     RELIABILITY.with(|r| r.borrow().get(&principal).unwrap_or_default())
 }
 
-fn allocate_deal_id() -> DealId {
-    NEXT_DEAL_ID.with(|id| {
-        let mut id = id.borrow_mut();
-        let current = *id.get();
-        id.set(current.checked_add(1).expect("DealId overflow"));
-        current
-    })
+/// Hands out the id `next` holds and moves it to the following one.
+fn allocate_id(next: &RefCell<StableCell<u64, StableMemory>>) -> u64 {
+    let mut next = next.borrow_mut();
+    let id = *next.get();
+    next.set(id.checked_add(1).unwrap_or_else(|| trap("no id left")));
+    id
 }
 
 // --- Dispute storage ---
@@ -388,7 +387,7 @@ fn allocate_deal_id() -> DealId {
 /// is forcibly set to the allocated value before insertion (matches the
 /// `insert_new_deal` belt-and-suspenders pattern).
 pub fn insert_new_dispute(build: impl FnOnce(DisputeId) -> Dispute) -> Dispute {
-    let dispute_id = allocate_dispute_id();
+    let dispute_id = NEXT_DISPUTE_ID.with(allocate_id);
     let mut dispute = build(dispute_id);
     dispute.id = dispute_id;
     DISPUTES.with(|d| d.borrow_mut().insert(dispute_id, dispute.clone()));
@@ -426,15 +425,6 @@ pub fn dispute_ids_of(principal: Principal) -> Vec<DisputeId> {
             .keys_range(keys_of(principal))
             .map(|(_, dispute_id)| dispute_id)
             .collect()
-    })
-}
-
-fn allocate_dispute_id() -> DisputeId {
-    NEXT_DISPUTE_ID.with(|id| {
-        let mut id = id.borrow_mut();
-        let current = *id.get();
-        id.set(current.checked_add(1).expect("DisputeId overflow"));
-        current
     })
 }
 
@@ -814,10 +804,7 @@ mod tests {
     use candid::Principal;
 
     use super::{deal_count, get_deal, insert_new_deal, lock_deal, with_deal, with_deals};
-    use crate::types::{
-        asset::Asset,
-        deal::{Consent, Deal, DealFees, DealStatus, ExpiryPolicy, Signature, TokenSnapshot},
-    };
+    use crate::types::deal::{Consent, Deal, DealStatus, Signature};
 
     fn test_principal(id: u8) -> Principal {
         Principal::from_slice(&[id])
@@ -828,36 +815,13 @@ mod tests {
             id: deal_id,
             payer: Some(test_principal(1)),
             recipient: None,
-            asset: Asset::Icrc(test_principal(99)),
-            token: TokenSnapshot::default(),
             amount: 1000,
-            created_at_ns: 100,
             created_by: test_principal(1),
-            updated_at_ns: None,
-            updated_by: None,
             expires_at_ns: 200,
             status,
-            escrow_subaccount: vec![0_u8; 32],
-            funded_at_ns: None,
-            settled_at_ns: None,
-            refunded_at_ns: None,
-            funding_tx: None,
-            payout_tx: None,
-            refund_tx: None,
-            claim_code: None,
             payer_consent: Consent::Accepted,
             recipient_consent: Consent::Pending,
-            metadata: None,
-            dispute: None,
-            panel_size: None,
-            fees: DealFees::default(),
-            payer_signature: Signature::Empty,
-            recipient_signature: Signature::Empty,
-            pending_payout: None,
-            pending_transfer: None,
-            unreturned_create_deposit: None,
-            awaiting_arbitrators_since_ns: None,
-            expiry_policy: ExpiryPolicy::default(),
+            ..Deal::sample()
         })
     }
 
@@ -896,36 +860,13 @@ mod tests {
             id: 999_999_999,
             payer: Some(test_principal(1)),
             recipient: None,
-            asset: Asset::Icrc(test_principal(99)),
-            token: TokenSnapshot::default(),
             amount: 1000,
-            created_at_ns: 100,
             created_by: test_principal(1),
-            updated_at_ns: None,
-            updated_by: None,
             expires_at_ns: 200,
             status: DealStatus::Created,
-            escrow_subaccount: vec![0_u8; 32],
-            funded_at_ns: None,
-            settled_at_ns: None,
-            refunded_at_ns: None,
-            funding_tx: None,
-            payout_tx: None,
-            refund_tx: None,
-            claim_code: None,
             payer_consent: Consent::Accepted,
             recipient_consent: Consent::Pending,
-            metadata: None,
-            dispute: None,
-            panel_size: None,
-            fees: DealFees::default(),
-            payer_signature: Signature::Empty,
-            recipient_signature: Signature::Empty,
-            pending_payout: None,
-            pending_transfer: None,
-            unreturned_create_deposit: None,
-            awaiting_arbitrators_since_ns: None,
-            expiry_policy: ExpiryPolicy::default(),
+            ..Deal::sample()
         });
         assert_ne!(deal.id, 999_999_999);
         assert!(get_deal(deal.id).is_some());
@@ -1167,11 +1108,7 @@ mod index_tests {
         STORED_INDEX_VERSION,
     };
     use crate::types::{
-        asset::Asset,
-        deal::{
-            Consent, Deal, DealFees, DealId, DealStatus, ExpiryPolicy, ReliabilityCounts,
-            Signature, TokenSnapshot,
-        },
+        deal::{Consent, Deal, DealId, DealStatus, ReliabilityCounts},
         dispute::{Dispute, DisputeOutcome, DisputePhase, PanelMember, Vote},
     };
 
@@ -1189,36 +1126,13 @@ mod index_tests {
             id: deal_id,
             payer: payer.map(principal),
             recipient: recipient.map(principal),
-            asset: Asset::Icrc(principal(99)),
-            token: TokenSnapshot::default(),
             amount: 1000,
-            created_at_ns: 100,
             created_by: principal(creator),
-            updated_at_ns: None,
-            updated_by: None,
             expires_at_ns: 200,
             status,
-            escrow_subaccount: vec![0_u8; 32],
-            funded_at_ns: None,
-            settled_at_ns: None,
-            refunded_at_ns: None,
-            funding_tx: None,
-            payout_tx: None,
-            refund_tx: None,
-            claim_code: None,
             payer_consent: Consent::Accepted,
             recipient_consent: Consent::Pending,
-            metadata: None,
-            dispute: None,
-            panel_size: None,
-            fees: DealFees::default(),
-            payer_signature: Signature::Empty,
-            recipient_signature: Signature::Empty,
-            pending_payout: None,
-            pending_transfer: None,
-            unreturned_create_deposit: None,
-            awaiting_arbitrators_since_ns: None,
-            expiry_policy: ExpiryPolicy::default(),
+            ..Deal::sample()
         })
     }
 

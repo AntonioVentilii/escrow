@@ -8,10 +8,13 @@ use ic_cdk::{
 
 use super::{disputes, reliability};
 use crate::{
-    api::deals::{
-        errors::EscrowError,
-        params::CreateDealArgs,
-        results::{ClaimableDealView, DealView},
+    api::{
+        deals::{
+            errors::EscrowError,
+            params::CreateDealArgs,
+            results::{ClaimableDealView, DealView},
+        },
+        Page,
     },
     ledger::{self, send_deal_transfer, TransferKey},
     memory::{
@@ -810,14 +813,14 @@ fn is_on_dispute_panel(deal: &Deal, caller: Principal) -> bool {
 }
 
 #[must_use]
-pub fn list_for_caller(caller: Principal, offset: usize, limit: usize) -> Vec<DealView> {
+pub fn list_for_caller(caller: Principal, page: Page) -> Vec<DealView> {
     let mut matched: Vec<DealView> = deal_ids_of(caller)
         .into_iter()
         .filter_map(load_deal)
         .map(|d| DealView::from(&d))
         .collect();
     matched.sort_by_key(|d| Reverse(d.created_at_ns));
-    matched.into_iter().skip(offset).take(limit).collect()
+    page.of(matched)
 }
 
 /// Reduced view for claim/share-link pages: the deal's creator and
@@ -1336,15 +1339,12 @@ mod tests {
 
     use super::{create_deposit_refund, get, get_claimable, get_escrow_account, list_for_caller};
     use crate::{
-        api::deals::errors::EscrowError,
+        api::{deals::errors::EscrowError, Page},
         memory::insert_new_deal,
         subaccounts::derive_deal_subaccount,
         types::{
             asset::Asset,
-            deal::{
-                Consent, Deal, DealFees, DealMetadata, DealStatus, ExpiryPolicy, Signature,
-                TokenSnapshot,
-            },
+            deal::{Consent, Deal, DealMetadata, DealStatus},
         },
     };
 
@@ -1368,21 +1368,10 @@ mod tests {
             payer,
             recipient,
             asset: Asset::Icrc(ledger_principal()),
-            token: TokenSnapshot::default(),
-            amount: 1_000_000,
-            created_at_ns: 100,
             created_by: payer.or(recipient).unwrap_or(test_principal(1)),
-            updated_at_ns: None,
-            updated_by: None,
             expires_at_ns: 1000,
             status,
             escrow_subaccount: derive_deal_subaccount(deal_id),
-            funded_at_ns: None,
-            settled_at_ns: None,
-            refunded_at_ns: None,
-            funding_tx: None,
-            payout_tx: None,
-            refund_tx: None,
             claim_code: Some("test-code-abc".to_owned()),
             payer_consent,
             recipient_consent,
@@ -1390,16 +1379,7 @@ mod tests {
                 title: Some("Test".to_owned()),
                 note: None,
             }),
-            dispute: None,
-            panel_size: None,
-            fees: DealFees::default(),
-            payer_signature: Signature::Empty,
-            recipient_signature: Signature::Empty,
-            pending_payout: None,
-            pending_transfer: None,
-            unreturned_create_deposit: None,
-            awaiting_arbitrators_since_ns: None,
-            expiry_policy: ExpiryPolicy::default(),
+            ..Deal::sample()
         })
     }
 
@@ -1471,10 +1451,10 @@ mod tests {
         let other = test_principal(2);
         let deal = store_tip(payer);
 
-        let own = list_for_caller(payer, 0, 50);
+        let own = list_for_caller(payer, Page::new(Some(0), Some(50)));
         assert!(own.iter().any(|d| d.id == deal.id));
 
-        let theirs = list_for_caller(other, 0, 50);
+        let theirs = list_for_caller(other, Page::new(Some(0), Some(50)));
         assert!(!theirs.iter().any(|d| d.id == deal.id));
     }
 

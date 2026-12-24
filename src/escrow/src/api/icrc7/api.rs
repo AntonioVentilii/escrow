@@ -153,7 +153,8 @@ pub fn icrc7_token_metadata(token_ids: Vec<Nat>) -> Vec<Option<Vec<(String, Valu
 /// Returns the owner account for each requested token ID.
 ///
 /// Ownership follows deal lifecycle: the payer owns the token in all states
-/// except `Settled`, where the recipient becomes the owner.
+/// except `Settled` and `ArbitratedSettled`, where the recipient does. While
+/// a deal has no payer yet, its creator owns the token.
 /// Unknown IDs produce `None`.
 #[query]
 #[must_use]

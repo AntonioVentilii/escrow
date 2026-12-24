@@ -1,6 +1,5 @@
 use candid::{CandidType, Deserialize, Principal};
 
-use super::errors::EscrowError;
 use crate::types::{
     asset::Asset,
     deal::{
@@ -10,25 +9,6 @@ use crate::types::{
     dispute::DisputeId,
     ledger_types::{Account, PendingTransfer},
 };
-
-macro_rules! candid_result {
-    ($name:ident, $ok:ty) => {
-        #[derive(CandidType, Deserialize, Clone, Debug)]
-        pub enum $name {
-            Ok(Box<$ok>),
-            Err(EscrowError),
-        }
-
-        impl From<Result<$ok, EscrowError>> for $name {
-            fn from(result: Result<$ok, EscrowError>) -> Self {
-                match result {
-                    Ok(v) => Self::Ok(Box::new(v)),
-                    Err(e) => Self::Err(e),
-                }
-            }
-        }
-    };
-}
 
 candid_result!(CreateDealResult, DealView);
 candid_result!(AcceptDealResult, DealView);
@@ -42,7 +22,8 @@ candid_result!(GetClaimableDealResult, ClaimableDealView);
 candid_result!(GetEscrowAccountResult, Account);
 candid_result!(ProcessExpiredDealsResult, Vec<DealId>);
 
-/// Full deal view returned to authorised participants (payer or recipient).
+/// Full deal view, returned to the deal's creator and parties and to the
+/// panel of its dispute.
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub struct DealView {
     /// Unique deal identifier.
@@ -223,13 +204,7 @@ mod tests {
     use candid::Principal;
 
     use super::{ClaimableDealView, DealView};
-    use crate::types::{
-        asset::Asset,
-        deal::{
-            Consent, Deal, DealFees, DealMetadata, DealStatus, ExpiryPolicy, Signature,
-            TokenSnapshot,
-        },
-    };
+    use crate::types::deal::{Consent, Deal, DealMetadata, DealStatus, TokenSnapshot};
 
     fn test_principal(id: u8) -> Principal {
         Principal::from_slice(&[id])
@@ -241,22 +216,9 @@ mod tests {
             id: 1,
             payer: Some(test_principal(1)),
             recipient: None,
-            asset: Asset::Icrc(test_principal(99)),
-            token: TokenSnapshot::default(),
-            amount: 1_000_000,
-            created_at_ns: 100,
             created_by: test_principal(1),
-            updated_at_ns: None,
-            updated_by: None,
             expires_at_ns: 1000,
             status: DealStatus::Created,
-            escrow_subaccount: vec![0_u8; 32],
-            funded_at_ns: None,
-            settled_at_ns: None,
-            refunded_at_ns: None,
-            funding_tx: None,
-            payout_tx: None,
-            refund_tx: None,
             claim_code: Some("abc123".to_owned()),
             payer_consent: Consent::Accepted,
             recipient_consent: Consent::Pending,
@@ -264,16 +226,7 @@ mod tests {
                 title: Some("Test tip".to_owned()),
                 note: None,
             }),
-            dispute: None,
-            panel_size: None,
-            fees: DealFees::default(),
-            payer_signature: Signature::Empty,
-            recipient_signature: Signature::Empty,
-            pending_payout: None,
-            pending_transfer: None,
-            unreturned_create_deposit: None,
-            awaiting_arbitrators_since_ns: None,
-            expiry_policy: ExpiryPolicy::default(),
+            ..Deal::sample()
         };
         let view = DealView::from(&deal);
         assert_eq!(view.title.as_deref(), Some("Test tip"));
@@ -294,40 +247,20 @@ mod tests {
             id: 1,
             payer: Some(test_principal(1)),
             recipient: Some(test_principal(2)),
-            asset: Asset::Icrc(test_principal(99)),
             token: TokenSnapshot {
                 symbol: "ckUSDC".to_owned(),
                 name: "ckUSDC".to_owned(),
                 decimals: 6,
             },
             amount: 500,
-            created_at_ns: 100,
             created_by: test_principal(1),
-            updated_at_ns: None,
-            updated_by: None,
             expires_at_ns: 1000,
             status: DealStatus::Funded,
-            escrow_subaccount: vec![0_u8; 32],
             funded_at_ns: Some(200),
-            settled_at_ns: None,
-            refunded_at_ns: None,
-            funding_tx: None,
-            payout_tx: None,
-            refund_tx: None,
             claim_code: Some("secret".to_owned()),
             payer_consent: Consent::Accepted,
             recipient_consent: Consent::Accepted,
-            metadata: None,
-            dispute: None,
-            panel_size: None,
-            fees: DealFees::default(),
-            payer_signature: Signature::Empty,
-            recipient_signature: Signature::Empty,
-            pending_payout: None,
-            pending_transfer: None,
-            unreturned_create_deposit: None,
-            awaiting_arbitrators_since_ns: None,
-            expiry_policy: ExpiryPolicy::default(),
+            ..Deal::sample()
         };
         let view = ClaimableDealView::from(&deal);
         assert!(view.is_recipient_bound);
