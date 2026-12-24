@@ -101,6 +101,12 @@ costs one decode per entry, and the deal map grows with every deal
 ever created. Never scan it on a call or a sweep: read an index
 instead.
 
+One call still does: `next_fee_batch`, for `admin_collect_escrow_fees`,
+decodes deals until it finds enough concluded ones. A decode costs about
+0.73 million instructions, so past some 50,000 deals in a row that carry
+no fee the call would hit the instruction limit. It needs an index of the
+collectable deals before then.
+
 | Index reader                                                    | Gives                                                                 |
 | --------------------------------------------------------------- | --------------------------------------------------------------------- |
 | `deal_ids_of(p)`                                                | Deals `p` created, pays or receives.                                  |
