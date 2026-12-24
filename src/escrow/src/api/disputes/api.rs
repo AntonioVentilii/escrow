@@ -72,7 +72,8 @@ pub fn cast_vote(CastVoteArgs { dispute_id, vote }: CastVoteArgs) -> CastVoteRes
 /// `NotAuthorised`); the housekeeping sweep finalizes every due
 /// dispute anyway. Without a majority the call succeeds and the
 /// dispute stays open: a new voting round starts, with new arbitrators
-/// in the seats that did not vote, so read `phase` in the reply.
+/// in the seats that did not vote while there are any left to draw. Read
+/// `phase` in the reply.
 /// Idempotent: replays after a successful
 /// finalize return the resolved view; an agreed withdrawal whose
 /// payouts failed is finished whatever the deadline; partial replays (some

@@ -11,9 +11,10 @@ pub type DisputeId = u64;
 /// What is allowed follows the deadlines (`evidence_deadline_ns` and
 /// `voting_deadline_ns`, set at `open_dispute` time from the windows in
 /// [`DisputeConfig`]). The stored phase follows the calls: it becomes
-/// `Voting` with the first vote and `Resolved` with the outcome. Past
-/// `evidence_deadline_ns` a dispute is open for voting even if its phase
-/// still says `Evidence`.
+/// `Voting` with the first vote, or with the second round when nobody
+/// voted in the first, and `Resolved` with the outcome. So in the first
+/// round, past `evidence_deadline_ns`, a dispute is open for voting even if
+/// its phase still says `Evidence`.
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum DisputePhase {
     /// Evidence submission window. Both parties + arbitrators may post
@@ -160,9 +161,8 @@ pub struct Dispute {
     pub panel: Vec<PanelMember>,
     /// Evidence submissions in submission order.
     pub evidence: Vec<Evidence>,
-    /// Arbitration fee in the deal's token, computed at `open_dispute` and
-    /// frozen for the dispute's lifetime. Sourced from the disputed amount
-    /// in the escrow subaccount.
+    /// Arbitration fee in the deal's token: the two dispute reserves the
+    /// parties deposited, so it is fixed when the deal is created.
     pub arbitration_fee: u128,
     /// Tally + outcome. `None` until the dispute is `Resolved`.
     pub outcome: Option<DisputeOutcome>,
@@ -229,9 +229,10 @@ pub struct DisputeConfig {
     /// Arbitration fee in basis points of the disputed amount
     /// (default 500 = 5%). Combined with [`Self::arbitration_min_fee`].
     pub arbitration_fee_bps: u32,
-    /// Minimum arbitration fee in the deal's token. The effective fee
-    /// at `open_dispute` is `max(arbitration_min_fee, amount *
-    /// arbitration_fee_bps / 10_000)`.
+    /// Minimum arbitration fee in the deal's token. The fee of a deal is
+    /// `max(arbitration_min_fee, amount * arbitration_fee_bps / 10_000)`,
+    /// fixed at `create_deal`: a later change does not touch deals already
+    /// made.
     pub arbitration_min_fee: u128,
     /// Percentage of the arbitration fee paid to the panel when both
     /// parties resolve out-of-band via `withdraw_dispute` (default
