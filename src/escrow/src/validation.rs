@@ -143,16 +143,13 @@ const MAX_DISPUTE_WINDOW_NS: u64 = 30 * 24 * 60 * 60 * 1_000_000_000;
 /// a controller-supplied config so the dispute machinery can rely on
 /// the invariants at runtime.
 ///
-/// Invariants enforced:
-/// - `panel_size >= 3` and `panel_size % 2 == 1` (odd-only: the tally rules assume no tie is
-///   possible without an abstention).
-/// - `evidence_window_ns > 0` and `voting_window_ns > 0` (zero windows make deadlines pass
-///   instantly, leaving no time for submissions / votes).
-/// - Both windows `<= MAX_DISPUTE_WINDOW_NS` (~30 days; protects against admin foot-guns).
-/// - `arbitration_fee_bps <= 10_000` (100%: anything higher would take more than the disputed
-///   amount in fees).
-/// - `withdraw_fee_pct <= 100` (percentage; values above 100 would pay arbitrators more than the
-///   full arbitration fee).
+/// - `panel_size` and both bounds are odd (the tally rules assume no tie is possible without an
+///   abstention), `panel_size` and `min_panel_size` are at least 3, and `min_panel_size <=
+///   panel_size <= max_panel_size <= PANEL_SIZE_CEILING`.
+/// - Both windows are above 0 (a zero window leaves no time for submissions or votes) and at most
+///   [`MAX_DISPUTE_WINDOW_NS`].
+/// - `arbitration_fee_bps <= 10_000`: more would take more than the disputed amount in fees.
+/// - `withdraw_fee_pct <= 100`: more would pay arbitrators more than the full arbitration fee.
 pub fn validate_dispute_config(cfg: &DisputeConfig) -> Result<(), EscrowError> {
     let DisputeConfig {
         panel_size,
@@ -1005,6 +1002,7 @@ mod tests {
     #[test]
     fn create_rejects_past_expiry() {
         assert!(validate_create(100, 50, 100).is_err());
+        assert!(validate_create(100, 100, 100).is_err());
     }
 
     #[test]

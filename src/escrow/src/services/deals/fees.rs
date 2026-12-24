@@ -32,8 +32,8 @@ pub(super) fn load_fees_for(ledger_fee: u128) -> (u128, u128) {
 /// dispute_config).div_ceil(2)`. Ceiling division ensures
 /// `2 × dispute_reserve_per_party ≥ full_dispute_cost` even when
 /// the full cost is odd, so the panel can always be paid in full
-/// at finalize time. The (at-most-one-unit) overage on odd fees
-/// stays in the deal subaccount and accrues to the operator.
+/// at finalize time. The extra unit of an odd cost is the parties': it
+/// goes back to them with the reserve.
 ///
 /// Returns the bound-deal snapshot. `create` zeroes the creation
 /// fee and the dispute reserve for tips, which have no bound

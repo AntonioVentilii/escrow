@@ -20,7 +20,8 @@ pub enum EscrowError {
     AlreadyFinalised,
     /// A reclaim was attempted before the deal's expiry deadline.
     NotExpired,
-    /// An accept was attempted after the deal's expiry deadline.
+    /// The deal is past its expiry deadline: it can no longer be claimed,
+    /// consented to, signed or disputed by a party.
     Expired,
     /// The supplied amount is invalid (e.g. zero).
     InvalidAmount,
@@ -143,8 +144,8 @@ pub enum EscrowError {
     ///   without parsing a free-form message.
     /// - `got` carries the value the caller sent so error logs are self-contained: clients don't
     ///   need to correlate the rejection with the request payload to know which value was wrong,
-    ///   and a downstream `got` value of `4` (even, in-range) is distinguishable from `got = 11`
-    ///   (out-of-range) without re-checking the inputs.
+    ///   and an even value inside the range is distinguishable from one outside it without
+    ///   re-checking the inputs.
     PanelSizeOutOfRange { min: u32, max: u32, got: u32 },
     /// The supplied `Asset` is not handled by the canister.
     /// `create_deal` returns it for an ICRC ledger that is not in
