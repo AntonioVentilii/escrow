@@ -43,7 +43,7 @@ use crate::utils::{
     unanswered::{self, land_as_escrow},
 };
 
-const AMOUNT: u128 = 1_000_000_000;
+pub const AMOUNT: u128 = 1_000_000_000;
 
 fn stranger() -> Principal {
     Principal::from_slice(&[5])
@@ -53,7 +53,7 @@ fn stranger() -> Principal {
 /// round: a transfer the escrow sends reaches the ledger one round
 /// later, so a test can stop the ledger between the escrow recording a
 /// transfer and the ledger receiving it.
-fn setup() -> (Arc<PocketIc>, PicCanister, IcrcLedger) {
+pub fn setup() -> (Arc<PocketIc>, PicCanister, IcrcLedger) {
     let pic = Arc::new(
         PocketIcBuilder::new()
             .with_nns_subnet()
@@ -73,7 +73,7 @@ fn setup() -> (Arc<PocketIc>, PicCanister, IcrcLedger) {
     (pic, escrow, ledger)
 }
 
-fn now_ns(pic: &PocketIc) -> u64 {
+pub fn now_ns(pic: &PocketIc) -> u64 {
     pic.get_time().as_nanos_since_unix_epoch()
 }
 
@@ -131,7 +131,7 @@ fn create_tip(
 
 /// A bound deal created by the payer, still waiting for the
 /// recipient's consent.
-fn create_bound(pic: &PocketIc, escrow: &PicCanister, ledger: &IcrcLedger) -> DealView {
+pub fn create_bound(pic: &PocketIc, escrow: &PicCanister, ledger: &IcrcLedger) -> DealView {
     ledger.approve(
         payer(),
         escrow.canister_id(),
@@ -171,7 +171,7 @@ fn reclaim(escrow: &PicCanister, deal_id: u64) -> ReclaimDealResult {
         .expect("reclaim_deal call")
 }
 
-fn consent(escrow: &PicCanister, deal_id: u64) -> ConsentDealResult {
+pub fn consent(escrow: &PicCanister, deal_id: u64) -> ConsentDealResult {
     escrow
         .update(recipient(), "consent_deal", (ConsentDealArgs { deal_id },))
         .expect("consent_deal call")
@@ -192,7 +192,7 @@ fn pending_transfer(escrow: &PicCanister, deal_id: u64) -> PendingTransfer {
 
 /// [`unanswered::leave_unanswered`] for the transfer of `deal_id` (see
 /// [`setup`]).
-fn leave_unanswered(
+pub fn leave_unanswered(
     pic: &PocketIc,
     escrow: &PicCanister,
     ledger: &IcrcLedger,
@@ -604,13 +604,13 @@ fn the_expiry_sweep_pays_an_unanswered_tip_claim_to_its_claimer() {
     assert_eq!(ledger.balance_of_owner(payer()), payer_before);
 }
 
-fn cancel(escrow: &PicCanister, caller: Principal, deal_id: u64) -> CancelDealResult {
+pub fn cancel(escrow: &PicCanister, caller: Principal, deal_id: u64) -> CancelDealResult {
     escrow
         .update(caller, "cancel_deal", (CancelDealArgs { deal_id },))
         .expect("cancel_deal call")
 }
 
-fn reject(escrow: &PicCanister, caller: Principal, deal_id: u64) -> RejectDealResult {
+pub fn reject(escrow: &PicCanister, caller: Principal, deal_id: u64) -> RejectDealResult {
     escrow
         .update(caller, "reject_deal", (RejectDealArgs { deal_id },))
         .expect("reject_deal call")
