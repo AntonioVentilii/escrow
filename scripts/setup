@@ -13,6 +13,11 @@ for tool in "${@}"; do
     sudo apt-get install -yy "${tool}"
     ;;
   "curl")
+    # The urls in dev-tools.json name the Linux builds.
+    if [[ "$(uname -sm)" != "Linux x86_64" ]]; then
+      echo "ERROR: scripts/setup installs '$tool' on Linux x86_64 only. Install it with your package manager." >&2
+      exit 1
+    fi
     url="$(jq -r '.[env.tool].version as $version | .[env.tool].url | gsub("[$]{VERSION}"; $version)' dev-tools.json)"
     mapfile -t pipe < <(jq -r '.[env.tool].pipe // "cat"' dev-tools.json)
     mkdir -p "$(dirname "$target")"
