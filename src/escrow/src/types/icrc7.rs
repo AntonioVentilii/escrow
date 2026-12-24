@@ -97,10 +97,7 @@ pub fn token_owner(deal: &Deal) -> Account {
         | DealStatus::ArbitratedRefunded
         | DealStatus::Aborted => deal.payer.unwrap_or(deal.created_by),
     };
-    Account {
-        owner,
-        subaccount: None,
-    }
+    Account::of(owner)
 }
 
 /// The principal whose tokens `account` holds: its owner for the
