@@ -37,7 +37,8 @@
 		"version": "2.0.16"
 	},
 	"ic-wasm": {
-		"method": "cargo-binstall",
+		"method": "cargo-install",
+		"note": "Built from source: it rewrites the wasm of a release",
 		"version": "0.8.5"
 	},
 	"cargo-audit": {
