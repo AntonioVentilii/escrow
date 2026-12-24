@@ -1,0 +1,126 @@
+//! A two-party deal whose payout reached the ledger but whose reply was
+//! lost: its outcome can no longer change, and it can always be finished.
+
+use core::time::Duration;
+
+use candid::{encode_one, Principal};
+use escrow::{
+    api::{
+        deals::{errors::EscrowError, params::FundDealArgs, results::SignDealResult},
+        disputes::{params::OpenDisputeArgs, results::OpenDisputeResult},
+    },
+    types::{deal::DealStatus, ledger_types::TransferLeg},
+};
+
+use crate::{
+    ledger_dedup::{consent, create_bound, leave_unanswered, setup, AMOUNT},
+    utils::{
+        icrc_ledger::IcrcLedger,
+        pic_canister::{PicCanister, PicCanisterTrait},
+        setup::{get_deal, payer, recipient},
+        unanswered::land_as_escrow,
+    },
+};
+
+fn sign(escrow: &PicCanister, who: Principal, endpoint: &str, deal_id: u64) -> SignDealResult {
+    escrow
+        .update(who, endpoint, (FundDealArgs { deal_id },))
+        .expect("sign call")
+}
+
+/// Both parties sign through `endpoint`, the first transfer of the payout
+/// lands and its reply is lost. The other signature and a dispute are
+/// refused; the same signature finishes the payout, once.
+fn the_outcome_stands(endpoint: &str, other: &str, leg: TransferLeg, outcome: &DealStatus) {
+    let (pic, escrow, ledger) = setup();
+    let deal = create_bound(&pic, &escrow, &ledger);
+    let reserve = deal.fees.dispute_reserve_per_party;
+    ledger.approve(recipient(), escrow.canister_id(), reserve + ledger.fee);
+    consent(&escrow, deal.id);
+    let before = balances(&ledger);
+    let first = sign(&escrow, recipient(), endpoint, deal.id);
+    assert!(matches!(first, SignDealResult::Ok(_)), "{first:?}");
+
+    let pending = leave_unanswered(
+        &pic,
+        &escrow,
+        &ledger,
+        deal.id,
+        Duration::ZERO,
+        (
+            payer(),
+            endpoint,
+            encode_one(FundDealArgs { deal_id: deal.id }).expect("encode"),
+        ),
+    );
+    assert_eq!(pending.leg, leg);
+    land_as_escrow(&escrow, &ledger, &deal, &pending);
+
+    let changed = sign(&escrow, payer(), other, deal.id);
+    assert!(
+        matches!(
+            changed,
+            SignDealResult::Err(EscrowError::InvalidState { .. })
+        ),
+        "{changed:?}"
+    );
+    let disputed: OpenDisputeResult = escrow
+        .update(
+            payer(),
+            "open_dispute",
+            (OpenDisputeArgs { deal_id: deal.id },),
+        )
+        .expect("open_dispute call");
+    assert!(
+        matches!(
+            disputed,
+            OpenDisputeResult::Err(EscrowError::InvalidState { .. })
+        ),
+        "{disputed:?}"
+    );
+
+    let repeated = sign(&escrow, payer(), endpoint, deal.id);
+
+    assert!(matches!(repeated, SignDealResult::Ok(_)), "{repeated:?}");
+    let ended = get_deal(&escrow, payer(), deal.id);
+    assert_eq!(&ended.status, outcome);
+    assert_eq!(ended.pending_transfer, None);
+    let after = balances(&ledger);
+    let main = AMOUNT - deal.fees.escrow_fee + reserve - ledger.fee;
+    let returned = reserve - ledger.fee;
+    let paid = (after.0 - before.0, after.1 - before.1);
+    let expected = if *outcome == DealStatus::Settled {
+        (returned, main)
+    } else {
+        (main, returned)
+    };
+    assert_eq!(paid, expected, "each party is paid once");
+}
+
+/// What the payer and the recipient hold.
+fn balances(ledger: &IcrcLedger) -> (u128, u128) {
+    (
+        ledger.balance_of_owner(payer()),
+        ledger.balance_of_owner(recipient()),
+    )
+}
+
+#[test]
+fn a_settlement_whose_reply_was_lost_cannot_become_a_dispute() {
+    the_outcome_stands(
+        "sign_yes",
+        "sign_no",
+        TransferLeg::SettlementPayout,
+        &DealStatus::Settled,
+    );
+}
+
+#[test]
+fn a_refund_whose_reply_was_lost_cannot_become_a_dispute() {
+    the_outcome_stands(
+        "sign_no",
+        "sign_yes",
+        TransferLeg::RefundPayout,
+        &DealStatus::Aborted,
+    );
+}
