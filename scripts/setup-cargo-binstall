@@ -34,7 +34,8 @@ else
   exit 1
 fi
 
-./cargo-binstall -y --force cargo-binstall
+# Without a version this would replace the pinned release with the latest one.
+./cargo-binstall -y --force "cargo-binstall${version:+@$version}"
 
 CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
 

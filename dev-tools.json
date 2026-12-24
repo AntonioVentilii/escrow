@@ -30,7 +30,7 @@
 	},
 	"cargo-binstall": {
 		"method": "sh",
-		"version": "1.7.4"
+		"version": "1.31.0"
 	},
 	"solana": {
 		"method": "sh",
