@@ -344,10 +344,10 @@ type DealFees = record {
 	// disputed.
 	dispute_reserve_per_party : nat;
 	// Ledger `icrc1_fee` value at create time, in the deal's
-	// token. RECORD ONLY, never used for arithmetic. Every
-	// actual transfer re-queries the live fee via
-	// `ledger::fee`. Snapshotted so the audit trail can answer
-	// "what was the user shown at create time?" even if the
+	// token. Amounts are never computed from
+	// it: every transfer asks the ledger for its fee. It only decides
+	// whether a cancel or a reject can return the recipient's reserve. Snapshotted so the audit
+	// trail can answer "what was the user shown at create time?" even if the
 	// ledger later changes its fee. If it does, each transfer
 	// takes the live fee out of the amount it sends, so the party
 	// receiving it absorbs the difference; `escrow_fee` is
@@ -554,9 +554,10 @@ type DisputeOutcome = variant {
 // What is allowed follows the deadlines (`evidence_deadline_ns` and
 // `voting_deadline_ns`, set at `open_dispute` time from the windows in
 // [`DisputeConfig`]). The stored phase follows the calls: it becomes
-// `Voting` with the first vote and `Resolved` with the outcome. Past
-// `evidence_deadline_ns` a dispute is open for voting even if its phase
-// still says `Evidence`.
+// `Voting` with the first vote, or with the second round when nobody
+// voted in the first, and `Resolved` with the outcome. So in the first
+// round, past `evidence_deadline_ns`, a dispute is open for voting even if
+// its phase still says `Evidence`.
 type DisputePhase = variant {
 	// Evidence submission window. Both parties + arbitrators may post
 	// evidence; voting is closed.
@@ -1159,7 +1160,8 @@ service : () -> {
 	// - A tip (no bound recipient) needs its `claim_code`. The tokens are released to the caller, who
 	// becomes the recipient, and the deal goes from `Funded` to `Settled`.
 	// - On a bound deal this is the recipient's [`sign_yes`]: the tokens are released only when the
-	// payer signed `Yes` too, and a dispute opens if the payer signed `No`.
+	// payer signed `Yes` too, and if the payer signed `No` a dispute is opened, with the errors
+	// [`sign_yes`] can give.
 	//
 	// Called by a party while a payout of the deal is under way, it finishes
 	// that payout. On a settled deal it returns the deal to its parties and
@@ -1239,8 +1241,9 @@ service : () -> {
 	//
 	// Either party may cancel. The deal transitions from `Created` to
 	// `Cancelled`, and each deposit goes back to the party that made it,
-	// minus one ledger fee. No `escrow_fee` is charged; the `creation_fee`
-	// stays in the treasury. Calling it again on a cancelled deal returns the
+	// minus one ledger fee. A recipient's reserve that did not cover a ledger
+	// fee when the deal was created stays in the deal's subaccount. No `escrow_fee` is charged; the
+	// `creation_fee` stays in the treasury. Calling it again on a cancelled deal returns the
 	// creator's deposit when `create_deal` cancelled the deal and could not
 	// refund it. Funded deals cannot be cancelled: a tip ends when it is
 	// claimed or expires, a bound deal by the parties' signatures, by a dispute
@@ -1305,7 +1308,8 @@ service : () -> {
 	// `NotAuthorised`); the housekeeping sweep finalizes every due
 	// dispute anyway. Without a majority the call succeeds and the
 	// dispute stays open: a new voting round starts, with new arbitrators
-	// in the seats that did not vote, so read `phase` in the reply.
+	// in the seats that did not vote while there are any left to draw. Read
+	// `phase` in the reply.
 	// Idempotent: replays after a successful
 	// finalize return the resolved view; an agreed withdrawal whose
 	// payouts failed is finished whatever the deadline; partial replays (some

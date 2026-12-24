@@ -11,9 +11,10 @@ pub type DisputeId = u64;
 /// What is allowed follows the deadlines (`evidence_deadline_ns` and
 /// `voting_deadline_ns`, set at `open_dispute` time from the windows in
 /// [`DisputeConfig`]). The stored phase follows the calls: it becomes
-/// `Voting` with the first vote and `Resolved` with the outcome. Past
-/// `evidence_deadline_ns` a dispute is open for voting even if its phase
-/// still says `Evidence`.
+/// `Voting` with the first vote, or with the second round when nobody
+/// voted in the first, and `Resolved` with the outcome. So in the first
+/// round, past `evidence_deadline_ns`, a dispute is open for voting even if
+/// its phase still says `Evidence`.
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum DisputePhase {
     /// Evidence submission window. Both parties + arbitrators may post

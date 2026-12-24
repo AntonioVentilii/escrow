@@ -144,10 +144,10 @@ pub struct DealFees {
     pub withdraw_fee_pct: u32,
 
     /// Ledger `icrc1_fee` value at create time, in the deal's
-    /// token. RECORD ONLY, never used for arithmetic. Every
-    /// actual transfer re-queries the live fee via
-    /// `ledger::fee`. Snapshotted so the audit trail can answer
-    /// "what was the user shown at create time?" even if the
+    /// token. Amounts are never computed from
+    /// it: every transfer asks the ledger for its fee. It only decides
+    /// whether a cancel or a reject can return the recipient's reserve. Snapshotted so the audit
+    /// trail can answer "what was the user shown at create time?" even if the
     /// ledger later changes its fee. If it does, each transfer
     /// takes the live fee out of the amount it sends, so the party
     /// receiving it absorbs the difference; `escrow_fee` is
