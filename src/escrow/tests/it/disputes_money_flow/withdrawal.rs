@@ -2,7 +2,7 @@
 
 use core::time::Duration;
 
-use candid::{decode_one, encode_one, Principal};
+use candid::{encode_one, Principal};
 use escrow::{
     api::{
         deals::{errors::EscrowError, results::DealView},
@@ -17,7 +17,7 @@ use escrow::{
 
 use super::{arbitrators, paid_seats, recorded_seat_fee, Env, AMOUNT, PAST_EVIDENCE, PAST_VOTING};
 use crate::utils::{
-    pic_canister::PicCanisterTrait,
+    pic_canister::{tick_until, PicCanisterTrait},
     setup::{claimer, payer, recipient, INITIAL_BALANCE},
     unanswered::land_as_escrow,
 };
@@ -192,22 +192,16 @@ fn withdraw_retried_after_a_partial_panel_payout_leaves_nothing_when_the_ledger_
     // The parties agree; the ledger stops once the first arbitrator
     // has been paid.
     env.propose_withdraw(payer(), dispute_id, Vote::ConcludedCorrectly);
-    let message = env
-        .pic
-        .submit_call(
-            env.escrow.canister_id(),
-            recipient(),
-            "withdraw_dispute",
-            encode_one(WithdrawDisputeArgs {
-                dispute_id,
-                proposal: Some(Vote::ConcludedCorrectly),
-            })
-            .expect("encode"),
-        )
-        .expect("submit withdraw_dispute");
+    let message = env.escrow.submit(
+        recipient(),
+        "withdraw_dispute",
+        WithdrawDisputeArgs {
+            dispute_id,
+            proposal: Some(Vote::ConcludedCorrectly),
+        },
+    );
     env.stop_ledger_after_the_first_panel_payout();
-    let reply = env.pic.await_call(message).expect("escrow reply");
-    let stopped: WithdrawDisputeResult = decode_one(&reply).expect("decode");
+    let stopped: WithdrawDisputeResult = env.escrow.reply(message);
     assert!(
         matches!(stopped, WithdrawDisputeResult::Err(_)),
         "{stopped:?}"
@@ -373,28 +367,17 @@ fn the_unused_reserve_goes_back_once_when_the_main_payout_is_retried() {
 
     // The ledger stops once the payer has its half of the unused reserve,
     // before the recipient is paid.
-    let message = env
-        .pic
-        .submit_call(
-            env.escrow.canister_id(),
-            recipient(),
-            "withdraw_dispute",
-            encode_one(WithdrawDisputeArgs {
-                dispute_id,
-                proposal: Some(Vote::ConcludedCorrectly),
-            })
-            .expect("encode"),
-        )
-        .expect("submit withdraw_dispute");
-    for _ in 0..300 {
-        if env.balance(payer()) > payer_before {
-            break;
-        }
-        env.pic.tick();
-    }
+    let message = env.escrow.submit(
+        recipient(),
+        "withdraw_dispute",
+        WithdrawDisputeArgs {
+            dispute_id,
+            proposal: Some(Vote::ConcludedCorrectly),
+        },
+    );
+    tick_until(&env.pic, || env.balance(payer()) > payer_before);
     env.ledger.stop();
-    let reply = env.pic.await_call(message).expect("escrow reply");
-    let stopped: WithdrawDisputeResult = decode_one(&reply).expect("decode");
+    let stopped: WithdrawDisputeResult = env.escrow.reply(message);
     assert!(
         matches!(stopped, WithdrawDisputeResult::Err(_)),
         "{stopped:?}"
