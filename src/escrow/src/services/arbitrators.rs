@@ -295,6 +295,9 @@ mod tests {
         assert!(above_50.iter().any(|a| a.principal == high));
         assert!(!above_50.iter().any(|a| a.principal == low));
         assert!(!above_50.iter().any(|a| a.principal == unscored));
+
+        let from_80 = list(None, Some(80), Page::new(None, None));
+        assert!(from_80.iter().any(|a| a.principal == high));
     }
 
     #[test]

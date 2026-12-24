@@ -110,3 +110,73 @@ fn record_consent(deal_id: DealId, caller: Principal, party: Party, now: u64) {
         }
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{super::fixtures::*, holds_both_deposits, record_consent};
+    use crate::{
+        memory::get_deal,
+        types::{
+            deal::{Consent, Deal, DealStatus, Party, PendingPayout},
+            ledger_types::{Account, PendingTransfer, TransferLeg},
+        },
+    };
+
+    fn store_bound(payer_consent: Consent, recipient_consent: Consent) -> Deal {
+        store_deal(
+            Some(test_principal(1)),
+            Some(test_principal(2)),
+            DealStatus::Created,
+            payer_consent,
+            recipient_consent,
+        )
+    }
+
+    #[test]
+    fn a_deal_with_both_consents_and_nothing_under_way_holds_both_deposits() {
+        let both = store_bound(Consent::Accepted, Consent::Accepted);
+        assert!(holds_both_deposits(&both));
+
+        for one_missing in [
+            store_bound(Consent::Pending, Consent::Accepted),
+            store_bound(Consent::Accepted, Consent::Pending),
+        ] {
+            assert!(!holds_both_deposits(&one_missing));
+        }
+    }
+
+    #[test]
+    fn a_deal_that_started_to_return_its_deposits_does_not_hold_them() {
+        let mut returning = store_bound(Consent::Accepted, Consent::Accepted);
+        returning.pending_transfer = Some(PendingTransfer {
+            leg: TransferLeg::PayerDepositReturn,
+            from: None,
+            to: Account::of(test_principal(1)),
+            amount: 1,
+            created_at_time: 1,
+            deal_balance_before: 1,
+            ledger_fee: None,
+        });
+        assert!(!holds_both_deposits(&returning));
+
+        let mut half_returned = store_bound(Consent::Accepted, Consent::Accepted);
+        half_returned.pending_payout = Some(PendingPayout {
+            target_status: DealStatus::Cancelled,
+            first_tx: 1,
+        });
+        assert!(!holds_both_deposits(&half_returned));
+    }
+
+    #[test]
+    fn a_deal_is_funded_by_the_second_consent_only() {
+        let deal = store_bound(Consent::Pending, Consent::Pending);
+
+        record_consent(deal.id, test_principal(1), Party::Payer, 7);
+        assert_eq!(get_deal(deal.id).unwrap().status, DealStatus::Created);
+
+        record_consent(deal.id, test_principal(2), Party::Recipient, 8);
+        let funded = get_deal(deal.id).unwrap();
+        assert_eq!(funded.status, DealStatus::Funded);
+        assert_eq!(funded.funded_at_ns, Some(8));
+    }
+}

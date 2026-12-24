@@ -659,8 +659,8 @@ mod tests {
 
     use super::{
         amount_after_fee, nat_to_u128, parse_token_metadata, payout_within_balance,
-        recorded_transfer_landed, transfer_attempt, transfer_from_attempt, Attempt, TokenMetadata,
-        TransferKey,
+        recorded_transfer_landed, transfer_attempt, transfer_from_attempt, Attempt, LegRequest,
+        TokenMetadata, TransferKey,
     };
     use crate::{
         api::deals::errors::EscrowError,
@@ -772,6 +772,25 @@ mod tests {
             deal_balance_before: 1_000,
             ledger_fee: None,
         }
+    }
+
+    #[test]
+    fn a_leg_retries_only_the_same_leg_between_the_same_accounts() {
+        let account = |id: u8| Account::of(Principal::from_slice(&[id]));
+        let earlier = pending(None);
+        let request = |leg, from, to| LegRequest {
+            leg,
+            from,
+            to,
+            amount: 300,
+            payout: None,
+        };
+        let refund = TransferLeg::RefundPayout;
+
+        assert!(request(refund, None, account(1)).is_retry_of(&earlier));
+        assert!(!request(refund, None, account(2)).is_retry_of(&earlier));
+        assert!(!request(refund, Some(account(3)), account(1)).is_retry_of(&earlier));
+        assert!(!request(TransferLeg::SettlementPayout, None, account(1)).is_retry_of(&earlier));
     }
 
     #[test]

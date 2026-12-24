@@ -1,6 +1,9 @@
 //! What `create_deal` refuses before it takes any money.
 
-use escrow::api::deals::{errors::EscrowError, params::CreateDealArgs, results::CreateDealResult};
+use escrow::{
+    api::deals::{errors::EscrowError, params::CreateDealArgs, results::CreateDealResult},
+    types::deal::ExpiryPolicy,
+};
 
 use super::{far_future, payer_create_approval};
 use crate::utils::{
@@ -36,6 +39,12 @@ fn create_deal_checks_its_arguments_before_any_money_moves() {
         ..valid.clone()
     });
     assert!(matches!(long_title, EscrowError::MetadataTooLong { .. }));
+    let tip_with_policy = refusal(CreateDealArgs {
+        recipient: None,
+        expiry_policy: Some(ExpiryPolicy::RefundToPayer),
+        ..valid.clone()
+    });
+    assert!(matches!(tip_with_policy, EscrowError::ValidationError(_)));
     let too_small = refusal(CreateDealArgs {
         amount: 4 * ledger.fee,
         ..valid

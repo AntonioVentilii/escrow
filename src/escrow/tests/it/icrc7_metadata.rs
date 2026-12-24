@@ -40,6 +40,16 @@ fn stranger() -> Principal {
 }
 
 fn create_tip_with_text(pic: &PocketIc, escrow: &PicCanister, ledger: &IcrcLedger) -> DealView {
+    create_tip_with(pic, escrow, ledger, Some(TITLE), Some(NOTE))
+}
+
+fn create_tip_with(
+    pic: &PocketIc,
+    escrow: &PicCanister,
+    ledger: &IcrcLedger,
+    title: Option<&str>,
+    note: Option<&str>,
+) -> DealView {
     ledger.approve(payer(), escrow.canister_id(), AMOUNT + ledger.fee);
     let now_ns = pic.get_time().as_nanos_since_unix_epoch();
     let args = CreateDealArgs {
@@ -48,8 +58,8 @@ fn create_tip_with_text(pic: &PocketIc, escrow: &PicCanister, ledger: &IcrcLedge
         expires_at_ns: now_ns + 3_600_000_000_000,
         payer: None,
         recipient: None,
-        title: Some(TITLE.to_owned()),
-        note: Some(NOTE.to_owned()),
+        title: title.map(str::to_owned),
+        note: note.map(str::to_owned),
         panel_size: None,
         expiry_policy: None,
     };
@@ -101,6 +111,17 @@ fn assert_only_public(meta: &[(String, Value)], parties: &[Principal]) {
             other => panic!("{key} has an unexpected value {other:?}"),
         }
     }
+}
+
+#[test]
+fn a_deal_keeps_its_title_or_its_note_alone() {
+    let (pic, escrow, ledger) = escrow_and_ledger();
+
+    let titled = create_tip_with(&pic, &escrow, &ledger, Some(TITLE), None);
+    assert_eq!((titled.title.as_deref(), titled.note), (Some(TITLE), None));
+
+    let noted = create_tip_with(&pic, &escrow, &ledger, None, Some(NOTE));
+    assert_eq!((noted.title, noted.note.as_deref()), (None, Some(NOTE)));
 }
 
 #[test]
