@@ -15,6 +15,7 @@
 | `ledger_dedup`                                                                                  | Lost replies, resends, `Duplicate`, `TooOld`, fee changes. |
 | `disputes_open`, `disputes_evidence`, `disputes_vote`, `disputes_finalize`, `disputes_withdraw` | Refusals of each dispute endpoint.                         |
 | `payout_under_way`                                                                              | An outcome that can no longer change.                      |
+| `fee_rises`                                                                                     | A ledger fee that rises between a transfer and its retry.  |
 | `small_deals`                                                                                   | Amounts close to the ledger fee.                           |
 | `guards`                                                                                        | Who may call each endpoint of `escrow.did`.                |
 | `housekeeping`                                                                                  | The expiry sweep called by hand.                           |

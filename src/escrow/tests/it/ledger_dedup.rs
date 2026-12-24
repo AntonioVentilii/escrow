@@ -177,7 +177,7 @@ pub fn consent(escrow: &PicCanister, deal_id: u64) -> ConsentDealResult {
         .expect("consent_deal call")
 }
 
-fn deal_account(escrow: &PicCanister, deal: &DealView) -> Account {
+pub fn deal_account(escrow: &PicCanister, deal: &DealView) -> Account {
     Account {
         owner: escrow.canister_id(),
         subaccount: Some(deal.escrow_subaccount.clone()),
@@ -619,21 +619,17 @@ pub fn reject(escrow: &PicCanister, caller: Principal, deal_id: u64) -> RejectDe
 /// The recipient consents to `deal`, its reserve lands in the deal
 /// subaccount and the reply is lost: the deal stays `Created`, with the
 /// recipient's consent `Pending` and the deposit recorded.
-fn lose_consent_reply(pic: &PocketIc, escrow: &PicCanister, ledger: &IcrcLedger, deal: &DealView) {
+pub fn lose_consent_reply(
+    pic: &PocketIc,
+    escrow: &PicCanister,
+    ledger: &IcrcLedger,
+    deal: &DealView,
+) {
     let reserve = deal.fees.dispute_reserve_per_party;
     ledger.approve(recipient(), escrow.canister_id(), reserve + ledger.fee);
-    let pending = leave_unanswered(
-        pic,
-        escrow,
-        ledger,
-        deal.id,
-        Duration::ZERO,
-        (
-            recipient(),
-            "consent_deal",
-            encode_one(ConsentDealArgs { deal_id: deal.id }).expect("encode"),
-        ),
-    );
+    let args = encode_one(ConsentDealArgs { deal_id: deal.id }).expect("encode");
+    let call = (recipient(), "consent_deal", args);
+    let pending = leave_unanswered(pic, escrow, ledger, deal.id, Duration::ZERO, call);
     assert_eq!(pending.leg, TransferLeg::CounterpartyDeposit);
     land_as_escrow(escrow, ledger, deal, &pending);
     let unrecorded = get_deal(escrow, payer(), deal.id);
