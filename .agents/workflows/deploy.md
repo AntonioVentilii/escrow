@@ -41,11 +41,19 @@ For iterating locally against a fresh dfx replica.
 (`umxj5-niaaa-aaaae-af2sq-cai`).
 
 ```bash
+dfx canister stop escrow --network staging
 npm run deploy:staging
+dfx canister start escrow --network staging
 ```
 
 Wraps `dfx deploy --network staging --upgrade-unchanged`. Requires
 controller credentials in your local dfx identity.
+
+**Stop the canister first.** `dfx deploy` does not. Stopping waits for the
+calls that are waiting on a ledger; an upgrade in the middle of one loses
+what its reply would have done, and a `create_deal` cut there can leave a
+deal that says its creator paid when it did not. The canister stays stopped
+after the upgrade, also when it fails: always run the `start`.
 
 > [!IMPORTANT]
 > Don't run this from an agent. Surface the request to the user.
@@ -53,10 +61,18 @@ controller credentials in your local dfx identity.
 ## Production
 
 ```bash
+dfx canister stop escrow --ic
 npm run deploy:prod
+dfx canister start escrow --ic
 ```
 
+The first deploy has nothing to stop or start.
+
 Wraps `dfx deploy --ic --upgrade-unchanged`.
+
+`canister_ids.json` has no production canister yet. The first run
+creates one, spends cycles on it and writes its id there: commit that
+change at once, or the next checkout creates another canister.
 
 > [!IMPORTANT]
 > Don't run this from an agent. Surface the request to the user.
@@ -79,21 +95,22 @@ Whenever the canister releases a new version, the PandaMe frontend
 should pick up the new `escrow.did`:
 
 1. Open `../pandame/`.
-2. Run `npm run did`: it fetches the latest `escrow.did` from upstream
-   `main`, regenerates the TS bindings.
-3. Open a follow-up PR in PandaMe with title
+2. Set `ESCROW_REF` in `scripts/import-candid.sh` to the new tag.
+3. Run `npm run did`: it fetches `escrow.did` at that tag and
+   regenerates the TS bindings.
+4. Open a follow-up PR in PandaMe with title
    `chore(declarations): bump escrow bindings to v<NEW_VERSION>`.
-4. If the new version added endpoints PandaMe wants to consume,
+5. If the new version added endpoints PandaMe wants to consume,
    that's a separate `feat:` PR following the bindings bump.
 
 See [`docs/ai/pr-and-ci.md#9-cross-repo-coordination-pandame`](../../docs/ai/pr-and-ci.md#9-cross-repo-coordination-pandame).
 
 ## Troubleshooting
 
-- **`dfx deploy --upgrade-unchanged` says "already deployed".** Drop
-  the flag to force a redeploy: `dfx deploy --network local`.
 - **`pocket-ic` integration tests fail with "binary not found".**
-  Run `scripts/setup` to re-install the test toolchain.
+  The tests download the server by themselves, so check the network, or
+  point `POCKET_IC_BIN` at a binary you have
+  ([testing](../../docs/ai/testing.md)).
 - **`cargo build` fails after a Rust toolchain bump.** Confirm
   `rust-toolchain.toml` matches what's installed (`rustup show`); if
   it doesn't, `rustup install` the pinned version.
