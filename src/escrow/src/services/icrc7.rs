@@ -260,9 +260,9 @@ fn nat_to_deal_id(nat: &Nat) -> Option<DealId> {
 }
 
 fn effective_take(take: Option<&Nat>) -> usize {
-    let raw = take
-        .and_then(nat_to_deal_id)
-        .map_or(DEFAULT_TAKE, |t| t.min(MAX_TAKE));
+    let raw = take.map_or(DEFAULT_TAKE, |t| {
+        nat_to_deal_id(t).map_or(MAX_TAKE, |t| t.min(MAX_TAKE))
+    });
     usize::try_from(raw).unwrap_or(usize::MAX)
 }
 
@@ -285,8 +285,8 @@ mod tests {
     use candid::{Nat, Principal};
 
     use super::{
-        balance_of, collection_metadata, name, nat_to_deal_id, owner_of, supported_standards,
-        symbol, token_metadata, tokens, tokens_of, total_supply, transfer,
+        balance_of, collection_metadata, effective_take, name, nat_to_deal_id, owner_of,
+        supported_standards, symbol, token_metadata, tokens, tokens_of, total_supply, transfer,
     };
     use crate::{
         memory::insert_new_deal,
@@ -489,6 +489,13 @@ mod tests {
     }
 
     #[test]
+    fn a_take_of_any_size_is_capped() {
+        assert_eq!(effective_take(None), 50);
+        assert_eq!(effective_take(Some(&Nat::from(501_u64))), 500);
+        assert_eq!(effective_take(Some(&Nat::from(u128::MAX))), 500);
+    }
+
+    #[test]
     fn tokens_empty_when_cursor_past_end() {
         let ids = tokens(Some(Nat::from(u64::MAX - 1)), Some(Nat::from(50_u64)));
         assert!(ids.is_empty());
@@ -503,10 +510,7 @@ mod tests {
         let d1 = store_deal(DealStatus::Created, owner, None);
         store_deal(DealStatus::Created, other, None);
 
-        let account = Account {
-            owner,
-            subaccount: None,
-        };
+        let account = Account::of(owner);
         let ids = tokens_of(account.clone(), None, Some(Nat::from(500_u64)));
         assert_eq!(ids, vec![Nat::from(d1.id)]);
     }
@@ -529,10 +533,7 @@ mod tests {
         let d1 = store_deal(DealStatus::Created, owner, None);
         let d2 = store_deal(DealStatus::Created, owner, None);
 
-        let account = Account {
-            owner,
-            subaccount: None,
-        };
+        let account = Account::of(owner);
         let page1 = tokens_of(account.clone(), None, Some(Nat::from(1_u64)));
         assert_eq!(page1.len(), 1);
 
