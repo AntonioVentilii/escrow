@@ -47,7 +47,7 @@ use pocket_ic::{PocketIc, PocketIcBuilder};
 
 use crate::utils::{
     icrc_ledger::{IcrcLedger, IcrcLedgerBuilder},
-    pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
+    pic_canister::{tick_until, PicCanister, PicCanisterBuilder, PicCanisterTrait},
     setup::{admin, payer, recipient, CREATION_FEE, INITIAL_BALANCE},
     unanswered::{self},
 };
@@ -437,14 +437,9 @@ impl Env {
     /// Ticks until the first panel member is paid, then stops the
     /// ledger so the rest of the panel payout fails.
     fn stop_ledger_after_the_first_panel_payout(&self) {
-        let any_paid = || arbitrators().iter().any(|a| self.balance(*a) > 0);
-        for _ in 0..200 {
-            if any_paid() {
-                break;
-            }
-            self.pic.tick();
-        }
-        assert!(any_paid(), "no panel member was paid");
+        tick_until(&self.pic, || {
+            arbitrators().iter().any(|a| self.balance(*a) > 0)
+        });
         self.ledger.stop();
     }
 
