@@ -4,7 +4,7 @@
 
 The tip flow is a simple **YES/YES escrow flow** under the canister's commit-at-first-action principle: the payer's `create_deal` ALSO funds the deal in one shot (no separate `fund_deal` step). The shape:
 
-- the payer pre-approves the canister for `amount + LF`, then calls `create_deal({ recipient: None, amount, expires_at_ns })` — the canister pulls the funds and the deal goes straight to `Funded`
+- the payer pre-approves the canister for `amount + LF`, then calls `create_deal({ recipient: None, amount, expires_at_ns })`: the canister pulls the funds and the deal goes straight to `Funded`
 - the recipient receives a QR code or link containing the `deal_id` and `claim_code`
 - if the recipient signs up, provides the correct claim code, and accepts before expiry, the funds are released
 - if the recipient never claims the tip, the funds are refunded after the deadline
@@ -56,7 +56,7 @@ sequenceDiagram
     participant L as Token Ledger (ICRC)
     participant R as Recipient (User B)
 
-    %% --- CREATE DEAL (commit-at-first-action — pulls funds atomically) ---
+    %% --- CREATE DEAL (commit-at-first-action: pulls funds atomically) ---
     P->>L: approve(E, amount + LF)
     P->>F: Start tip flow
     F->>E: create_deal(amount, expiry, recipient = None)
@@ -102,8 +102,8 @@ sequenceDiagram
 
 The two-party deal and dispute flows used to live here as standalone Mermaid diagrams. They've moved into the dedicated visual-flow docs so they stay in sync with the canister behaviour:
 
-- [`docs/flows/payer-creator.md`](docs/flows/payer-creator.md) — payer creates a bound deal with a known recipient (former "Two-party deal flow").
-- [`docs/flows/recipient-creator.md`](docs/flows/recipient-creator.md) — recipient creates an invoice for a known payer (atomic dispute reserve at create time).
-- [`docs/flows/dispute.md`](docs/flows/dispute.md) — open / evidence / vote / finalize / out-of-band withdraw.
+- [`docs/flows/payer-creator.md`](docs/flows/payer-creator.md): payer creates a bound deal with a known recipient (former "Two-party deal flow").
+- [`docs/flows/recipient-creator.md`](docs/flows/recipient-creator.md): recipient creates an invoice for a known payer (atomic dispute reserve at create time).
+- [`docs/flows/dispute.md`](docs/flows/dispute.md): open / evidence / vote / finalize / out-of-band withdraw.
 
 The **post-funding** behaviour for bound deals is no longer "recipient unilaterally calls `accept_deal` and the deal settles". It's now a two-party signature tally: each side calls `sign_yes` / `sign_no` and the outcome is decided by the combined result (both `Yes` → `Settled`, both `No` → `Aborted`, mixed → auto-`Disputed`). At expiry, any `Empty` signature defaults to `Yes` (silence = release), unless the deal chose another `expiry_policy` at creation (`RefundToPayer`: silence counts as `No`; `OpenDispute`: silence opens a dispute). See the visual flows for the diagrams.

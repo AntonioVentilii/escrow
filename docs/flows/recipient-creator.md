@@ -1,6 +1,6 @@
-# Recipient-creator deal (3b — invoice)
+# Recipient-creator deal (3b: invoice)
 
-Recipient creates the deal with the payer specified — their `DC/2` reserve and the `creation_fee` are pulled atomically inside `create_deal`. Payer's `consent_deal` then **deposits `amount + DC/2`** (the payer's first money-moving action) and auto-flips status to `Funded`. Both parties sign at settlement time.
+Recipient creates the deal with the payer specified: their `DC/2` reserve and the `creation_fee` are pulled atomically inside `create_deal`. Payer's `consent_deal` then **deposits `amount + DC/2`** (the payer's first money-moving action) and auto-flips status to `Funded`. Both parties sign at settlement time.
 
 There is no separate `fund_deal` step.
 
@@ -22,7 +22,7 @@ sequenceDiagram
     E->>L: transfer_from(R → treasury subaccount, creation_fee)
     Note over T: treasury += creation_fee (forfeited, never refunded)
     E-->>R: deal_id (R consent = Accepted, P consent = Pending)
-    Note over E: Created — recipient has deposited everything they owe
+    Note over E: Created: recipient has deposited everything they owe
 
     %% --- Payer consent (deposits amount + DC/2 + auto-flips to Funded) ---
     P->>L: icrc2_approve(E, amount + DC/2 + LF)
@@ -35,7 +35,7 @@ sequenceDiagram
     Note over E: payer_signature = Yes, tally Pending → stays Funded
     R->>E: sign_yes(deal_id)
     Note over E: BothYes tally → settle
-    Note over E: (R can also call accept_deal — routes to sign_yes for bound deals)
+    Note over E: (R can also call accept_deal: routes to sign_yes for bound deals)
     E->>L: transfer(escrow → R, amount − EF + DC/2 − LF)
     E->>L: transfer(escrow → P, DC/2 − LF)
     Note over E: Settled
@@ -43,7 +43,7 @@ sequenceDiagram
 
 ## Status path
 
-Same as [payer-creator](./payer-creator.md#status-path) — the post-`Funded` state machine is shared. The only difference is the path _into_ `Created`:
+Same as [payer-creator](./payer-creator.md#status-path): the post-`Funded` state machine is shared. The only difference is the path _into_ `Created`:
 
 - **3a** → payer creates and deposits `amount + DC/2` at create.
 - **3b** → recipient creates and deposits `DC/2` at create; payer deposits `amount + DC/2` at consent.

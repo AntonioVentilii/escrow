@@ -19,7 +19,7 @@ sequenceDiagram
     Note over E: generate claim_code (raw_rand)
     E->>L: transfer_from(P → escrow subaccount, amount)
     E-->>P: deal_id + claim_code (in DealView)
-    Note over E: Funded — no counterparty consent needed for tips
+    Note over E: Funded, no counterparty consent needed for tips
 
     Note over P,R: Payer shares QR / link (deal_id + claim_code)
 
@@ -37,7 +37,7 @@ stateDiagram-v2
     Funded --> Refunded: expiry sweep OR manual reclaim_deal(P)
 ```
 
-Tips skip `Created` entirely — the payer's deposit is the only obligation, and it happens inside `create_deal`. Status goes straight to `Funded`.
+Tips skip `Created` entirely: the payer's deposit is the only obligation, and it happens inside `create_deal`. Status goes straight to `Funded`.
 
 ## Endpoints
 
@@ -53,7 +53,7 @@ Tips skip `Created` entirely — the payer's deposit is the only obligation, and
 
 - **No `creation_fee`.** Tips have no bound counterparty to spam, so no anti-spam deterrent applies.
 - **No signature tally.** `sign_yes` / `sign_no` reject tip deals with `DisputeRequiresBoundRecipient`.
-- **Disputes unavailable.** Same reason — no bound counterparty in canister state.
+- **Disputes unavailable.** Same reason, no bound counterparty in canister state.
 - **Expiry = refund payer.** A tip has no signatures, so an unclaimed tip always goes back to the payer. Bound deals instead follow their `expiry_policy`: by default (`ReleaseToRecipient`) silence releases to the recipient.
 - **A failed claim leaves the tip a tip.** The claimer becomes the recipient only in the write that stores the landed payout. If the ledger refuses the payout, nothing moved and the tip is unclaimed again: anyone with the code may claim it, and at expiry it refunds the payer.
 - **A claim whose payout went unanswered belongs to its claimer.** The payout is recorded on the deal (`pending_transfer`) before it is sent and may have landed. Until its outcome is known, another caller with the code gets `RecipientMismatch`; the claimer's next `accept_deal` (even after expiry), `reclaim_deal` and the expiry sweep resend that same payout to the claimer instead of refunding, and the ledger answers `Duplicate` if it had landed.

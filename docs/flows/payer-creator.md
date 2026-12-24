@@ -1,6 +1,6 @@
 # Payer-creator deal (3a)
 
-Payer creates a bound deal with a known recipient and **deposits everything they owe at create time** — `amount + DC/2` to the deal subaccount and `creation_fee` to the canister-owned treasury subaccount. Recipient consents (which deposits _their_ `DC/2` and auto-flips status to `Funded`). Both parties then sign at settlement time.
+Payer creates a bound deal with a known recipient and **deposits everything they owe at create time**: `amount + DC/2` to the deal subaccount and `creation_fee` to the canister-owned treasury subaccount. Recipient consents (which deposits _their_ `DC/2` and auto-flips status to `Funded`). Both parties then sign at settlement time.
 
 There is no separate `fund_deal` step.
 
@@ -22,7 +22,7 @@ sequenceDiagram
     E->>L: transfer_from(P → treasury subaccount, creation_fee)
     Note over T: treasury += creation_fee (forfeited, never refunded)
     E-->>P: deal_id (P consent = Accepted, R consent = Pending)
-    Note over E: Created — payer has deposited everything they owe
+    Note over E: Created: payer has deposited everything they owe
 
     %% --- Recipient consent (deposits DC/2 + auto-flips to Funded) ---
     R->>L: icrc2_approve(E, DC/2 + LF)
@@ -33,7 +33,7 @@ sequenceDiagram
     %% --- Two-signature tally (happy path: both Yes) ---
     R->>E: sign_yes(deal_id)
     Note over E: recipient_signature = Yes, tally Pending → stays Funded
-    Note over E: (R can also call accept_deal — routes to sign_yes for bound deals)
+    Note over E: (R can also call accept_deal: routes to sign_yes for bound deals)
     P->>E: sign_yes(deal_id)
     Note over E: BothYes tally → settle
     E->>L: transfer(escrow → R, amount − EF + DC/2 − LF)
@@ -79,13 +79,13 @@ Note that `Funded` is now reached **at consent time** for bound deals (when the 
 | `Yes` + `No` (or vice versa) | `Disputed` | Funds locked pending arbitration                           |
 | `Empty` + anything           | `Funded`   | No movement; deal waits                                    |
 
-`creation_fee` was deposited at create and lives in the treasury subaccount throughout the deal's lifetime — every terminal leaves it untouched.
+`creation_fee` was deposited at create and lives in the treasury subaccount throughout the deal's lifetime: every terminal leaves it untouched.
 
 `Aborted` and `Refunded` use **identical** fee math. The difference is the audit trail: `Aborted` is a bound deal whose effective signatures are both `No` (signed, or silence under `RefundToPayer`), `Refunded` a tip that expired unclaimed.
 
 ## Cancel / reject before consent
 
-If the payer cancels (or the recipient rejects) BEFORE the recipient consents, the payer's create-time deposit (`amount + DC/2`) is refunded back to them minus one outgoing ledger fee. The `creation_fee` is already in the treasury and stays there (forfeited by design — it's the cost of having created a deal that consumed system resources).
+If the payer cancels (or the recipient rejects) BEFORE the recipient consents, the payer's create-time deposit (`amount + DC/2`) is refunded back to them minus one outgoing ledger fee. The `creation_fee` is already in the treasury and stays there (forfeited by design: it's the cost of having created a deal that consumed system resources).
 
 If the `creation_fee` pull fails at create, `create_deal` returns `CreationFeeRequired`, cancels the deal and refunds the deposit. When that refund fails too, the deal records the deposit and it waits in the subaccount of the cancelled deal: `cancel_deal` on it sends the payer back at most that recorded deposit, minus one ledger fee, and a second call moves nothing. Money in the subaccount that the deal does not record (for example tokens someone sent to it directly) is never sent to anyone.
 
