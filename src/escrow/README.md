@@ -1,6 +1,6 @@
 # Escrow Engine Canister
 
-An Internet Computer escrow canister implementing **tip and deal flows** under a single principle — **commit-at-first-action**: every party deposits everything they owe as part of their first money-moving call (creator → `create_deal`, counterparty → `consent_deal`); there is no separate `fund_deal` step. For **two-party deals** both sides record a settlement signature (`Yes` / `No`) after both have deposited and the tally drives the outcome. For **tips** (unknown recipient) a claim code lets anyone claim before expiry, and otherwise the payer is refunded. Bound deals also pay a small `creation_fee` at create time that lands in the canister's treasury subaccount as an anti-spam deterrent — drainable only by canister controllers. Each deal is also exposed as an **ICRC-7 non-fungible token**, making deals queryable via standard NFT interfaces.
+An Internet Computer escrow canister implementing **tip and deal flows** under a single principle, **commit-at-first-action**: every party deposits everything they owe as part of their first money-moving call (creator → `create_deal`, counterparty → `consent_deal`); there is no separate `fund_deal` step. For **two-party deals** both sides record a settlement signature (`Yes` / `No`) after both have deposited and the tally drives the outcome. For **tips** (unknown recipient) a claim code lets anyone claim before expiry, and otherwise the payer is refunded. Bound deals also pay a small `creation_fee` at create time that lands in the canister's treasury subaccount as an anti-spam deterrent: drainable only by canister controllers. Each deal is also exposed as an **ICRC-7 non-fungible token**, making deals queryable via standard NFT interfaces.
 
 ## Security model
 
@@ -9,7 +9,7 @@ An Internet Computer escrow canister implementing **tip and deal flows** under a
 Every deal is assigned a **cryptographically random 128-bit claim code** (32-character hex string) generated via the IC management canister's `raw_rand`. This code is the bearer secret that authorizes fund release for open (unbound-recipient) deals.
 
 - The QR code / share link encodes `deal_id + claim_code`, not just `deal_id`.
-- `deal_id` remains a sequential `u64` used for ICRC-7 token IDs and subaccount derivation — knowing the ID alone is not sufficient to claim funds.
+- `deal_id` remains a sequential `u64` used for ICRC-7 token IDs and subaccount derivation: knowing the ID alone is not sufficient to claim funds.
 - Recipient-bound deals do not require the claim code (the caller's principal is the auth).
 - The claim code is returned to the creator in `DealView` but is **never** exposed via `get_claimable_deal`.
 
@@ -17,7 +17,7 @@ Every deal is assigned a **cryptographically random 128-bit claim code** (32-cha
 
 Two distinct mechanisms gate funds across the lifecycle:
 
-**Pre-funding consent** (`Consent` enum: `Pending` / `Accepted` / `Rejected`) — gates whether the deal can be funded at all:
+**Pre-funding consent** (`Consent` enum: `Pending` / `Accepted` / `Rejected`): gates whether the deal can be funded at all:
 
 - The creator's consent is automatically set to `Accepted` at creation time.
 - For deals with a known counterparty, the counterparty must call `consent_deal` before funding can proceed.
@@ -25,7 +25,7 @@ Two distinct mechanisms gate funds across the lifecycle:
 - For tips (unknown recipient), the recipient's consent is implicitly granted when they claim.
 - Either party can call `reject_deal` to permanently refuse, transitioning the deal to `Rejected`.
 
-**Post-funding settlement signatures** (`Signature` enum: `Empty` / `Yes` / `No`, bound deals only) — drive the terminal outcome of a `Funded` deal via a two-party tally:
+**Post-funding settlement signatures** (`Signature` enum: `Empty` / `Yes` / `No`, bound deals only): drive the terminal outcome of a `Funded` deal via a two-party tally:
 
 - Each bound party calls `sign_yes` or `sign_no` (latest-wins while `Funded`).
 - The tally fires on each call: both `Yes` → `Settled`; both `No` → `Aborted`; mixed → auto-`Disputed`; one still `Empty` → deal stays `Funded`.
@@ -77,14 +77,14 @@ The score does not weigh deals by amount: the canister has no common price acros
 
 ### Node provider visibility
 
-> **Important:** On the Internet Computer, node providers have access to the raw state of canisters running on their subnet. This means that any unencrypted data stored in a canister — including claim codes, deal amounts, and participant principals — is technically readable by node operators.
+> **Important:** On the Internet Computer, node providers have access to the raw state of canisters running on their subnet. This means that any unencrypted data stored in a canister (including claim codes, deal amounts, and participant principals) is technically readable by node operators.
 >
 > **Implications:**
 >
 > - A malicious node operator could read a claim code from canister state and front-run a legitimate recipient's claim.
 > - This is an **inherent property of the IC's current architecture**, not specific to this canister.
 > - For the **tip flow** (payer → unknown recipient via QR code), the claim code is a bearer token. This makes tips fundamentally vulnerable to node-level snooping, though the attack window is limited by expiry deadlines and the small amounts typical of tips.
-> - For **deals between known parties** (both payer and recipient specified), the claim code is not required — authentication is based on the caller's principal, which is cryptographically verified. These deals are **not vulnerable** to node-level claim code extraction.
+> - For **deals between known parties** (both payer and recipient specified), the claim code is not required: authentication is based on the caller's principal, which is cryptographically verified. These deals are **not vulnerable** to node-level claim code extraction.
 >
 > **Mitigations (defense in depth):**
 >
@@ -129,7 +129,7 @@ The score does not weigh deals by amount: the canister has no common price acros
 | Method                                  | Description                                                                                                                                                                                                                                                                                 |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `get_dispute(dispute_id)`               | Full dispute view. Caller must be a party of the parent deal or an arbitrator on the panel. Until the dispute is `Resolved` an arbitrator sees only their own vote and a party sees none (other votes come back as `None`); the same holds for every endpoint that returns a `DisputeView`. |
-| `get_public_dispute(dispute_id)`        | Reduced public view — no party / panel principals, no evidence URLs. Tally + outcome are revealed only after the dispute reaches `Resolved` (phase-gated disclosure).                                                                                                                       |
+| `get_public_dispute(dispute_id)`        | Reduced public view, no party / panel principals, no evidence URLs. Tally + outcome are revealed only after the dispute reaches `Resolved` (phase-gated disclosure).                                                                                                                        |
 | `list_my_disputes(ListMyDisputesArgs)`  | Paginated reverse-chronological list of disputes the caller is involved with (party or arbitrator on the panel). Optional `phase` filter.                                                                                                                                                   |
 | `get_arbitrator(principal)`             | Returns the arbitrator profile for `principal`, or `None` if unregistered. Public read.                                                                                                                                                                                                     |
 | `list_arbitrators(ListArbitratorsArgs)` | Paginated arbitrator list with optional `status` and `min_score` filters.                                                                                                                                                                                                                   |
@@ -138,10 +138,10 @@ The score does not weigh deals by amount: the canister has no common price acros
 
 | Method                                     | Description                                                                                                                                                                                             |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_deal(deal_id)`                        | Full deal view including claim code. Caller must be payer or recipient.                                                                                                                                 |
-| `list_my_deals(ListMyDealsArgs)`           | Paginated deals where caller is payer or recipient.                                                                                                                                                     |
+| `get_deal(deal_id)`                        | Full deal view including claim code. Caller must be the creator, the payer, the recipient or an arbitrator on the panel of its dispute.                                                                 |
+| `list_my_deals(ListMyDealsArgs)`           | Paginated deals the caller created, pays or receives, newest first.                                                                                                                                     |
 | `get_claimable_deal(deal_id, claim_code?)` | Reduced view for claim/share-link pages. No claim code, no payer. The deal's creator and parties may read it; anyone else must pass the claim code (`MissingClaimCode` / `InvalidClaimCode` otherwise). |
-| `get_escrow_account(deal_id)`              | Returns the escrow `Account` (canister principal + deal subaccount). Caller must be payer or recipient.                                                                                                 |
+| `get_escrow_account(deal_id)`              | Returns the escrow `Account` (canister principal + deal subaccount). Caller must be the creator, the payer or the recipient.                                                                            |
 | `get_fees()`                               | The fee schedule: escrow and creation fee as multiples of the deal ledger's `icrc1_fee`, arbitration bps and minimum, withdraw percentage. Public.                                                      |
 | `list_allowed_ledgers()`                   | The ICRC ledgers `create_deal` accepts, as canister ids; symbol, decimals and fee are read from each ledger. Public.                                                                                    |
 | `get_reliability(principal)`               | Reliability score of any principal as payer or recipient. See [Reliability score](#reliability-score-and-limits-on-new-principals).                                                                     |
@@ -150,7 +150,7 @@ The score does not weigh deals by amount: the canister has no common price acros
 
 ### ICRC-7 NFT queries (open, no auth required)
 
-Every deal is a non-fungible token. Ownership follows deal lifecycle: the payer owns the token until `Settled`, at which point the recipient becomes the owner. Token metadata carries no parties, amount, title or note: see [What is public](#what-is-public).
+Every deal is a non-fungible token. Ownership follows deal lifecycle: the payer owns the token until `Settled` or `ArbitratedSettled`, at which point the recipient becomes the owner. Token metadata carries no parties, amount, title or note: see [What is public](#what-is-public).
 
 | Method                                 | Description                                                   |
 | -------------------------------------- | ------------------------------------------------------------- |
@@ -177,9 +177,9 @@ Every deal is a non-fungible token. Ownership follows deal lifecycle: the payer 
 
 ### ICRC-7 transfer (always rejected)
 
-| Method                 | Description                                                                             |
-| ---------------------- | --------------------------------------------------------------------------------------- |
-| `icrc7_transfer(args)` | Always returns `GenericError` — ownership is managed through escrow operations instead. |
+| Method                 | Description                                                                            |
+| ---------------------- | -------------------------------------------------------------------------------------- |
+| `icrc7_transfer(args)` | Always returns `GenericError`: ownership is managed through escrow operations instead. |
 
 ### ICRC-10 supported standards
 
@@ -263,17 +263,17 @@ EXPIRY (bound deal):     expiry_policy fills in Empty signatures → re-tally �
 EXPIRY (tip):            refund payer → Refunded (also via manual reclaim_deal)
 ```
 
-`Settled`, `Refunded`, `Aborted`, `Cancelled`, `Rejected`, `ArbitratedSettled`, and `ArbitratedRefunded` are terminal states. `Disputed` is non-terminal — funds stay in escrow until the dispute resolves.
+`Settled`, `Refunded`, `Aborted`, `Cancelled`, `Rejected`, `ArbitratedSettled`, and `ArbitratedRefunded` are terminal states. `Disputed` is non-terminal: funds stay in escrow until the dispute resolves.
 
 > **Two-signature tally:** For bound deals, settlement is driven by per-party signatures (`Yes` / `No`) recorded via `sign_yes` / `sign_no` (or via `accept_deal` for the recipient, which routes through `sign_yes`). The tally fires on each call: both `Yes` → `Settled`; both `No` → `Aborted`; mixed → auto-`Disputed`; one party still `Empty` → deal stays `Funded`.
 
 > **Expiry policy:** A repeating timer (every 5 minutes) sweeps expired funded deals via `process_expired_deals`. For tips it refunds the payer (legacy behaviour: a tip has no signatures, and silence on a tip means no taker). For bound deals it applies the deal's `expiry_policy`, chosen at `create_deal`, to any `Empty` signature: the default, `ReleaseToRecipient`, counts it as `Yes`; `RefundToPayer` counts it as `No`; `OpenDispute` sends any silence to a panel. A signature a party already gave always stands. Then it runs the same tally + dispatch as `sign_*`, so silence means "release to recipient" only under the default policy. The `reclaim_deal` endpoint on bound deals routes through the same dispatcher, so a payer calling `reclaim_deal` after expiry on an unsigned bound deal gets what the policy says: under the default that is a settlement to the recipient, not a refund to themselves. Both paths are idempotent. The sweep skips deals in `Disputed` state. Each call handles at most `MAX_EXPIRED_BATCH` deals (in `services/expiry.rs`) and starts after the last deal of the previous call, so deals whose payout keeps failing do not hold back the others.
 
-> **Automatic dispute finalize:** A second repeating timer (every 5 minutes) auto-finalises disputes whose `voting_deadline_ns` has passed. Per-dispute errors are swallowed so a single failure (e.g. ledger temporarily unreachable) doesn't block the sweep — it gets retried on a later cycle, and each cycle starts after the last dispute of the previous one so failing disputes do not hold back the others. The two sweeps share the re-entrancy-guard pattern but use independent flags so they can interleave.
+> **Automatic dispute finalize:** A second repeating timer (every 5 minutes) auto-finalises disputes whose `voting_deadline_ns` has passed. Per-dispute errors are swallowed so a single failure (e.g. ledger temporarily unreachable) doesn't block the sweep: it gets retried on a later cycle, and each cycle starts after the last dispute of the previous one so failing disputes do not hold back the others. The two sweeps share the re-entrancy-guard pattern but use independent flags so they can interleave.
 
 ### Flows
 
-> **Visual reference:** every flow below has a sequence + state diagram in [`docs/flows/`](../../docs/flows/) — start there if you want a picture.
+> **Visual reference:** every flow below has a sequence + state diagram in [`docs/flows/`](../../docs/flows/): start there if you want a picture.
 
 **Tip flow** (payer → unknown recipient): no signatures, claim-code based unilateral settle. Payer commits everything at create time. Visual: [`docs/flows/tip.md`](../../docs/flows/tip.md).
 
@@ -282,7 +282,7 @@ EXPIRY (tip):            refund payer → Refunded (also via manual reclaim_deal
 3. Recipient claims with `accept_deal(claim_code)` → `recipient_consent = Accepted`, `Settled`.
 4. (Or: expiry hits with no claimer → `Refunded`.)
 
-**Two-party deal — payer-creator (3a)**: payer commits everything at create; recipient consent deposits their reserve and auto-flips to `Funded`; two-signature tally drives the outcome. Visual: [`docs/flows/payer-creator.md`](../../docs/flows/payer-creator.md).
+**Two-party deal: payer-creator (3a)**: payer commits everything at create; recipient consent deposits their reserve and auto-flips to `Funded`; two-signature tally drives the outcome. Visual: [`docs/flows/payer-creator.md`](../../docs/flows/payer-creator.md).
 
 1. Payer pre-approves `amount + DC/2 + creation_fee + 2*LF`, calls `create_deal({ recipient: Some(R), … })` → canister pulls everything (`amount + DC/2` to deal subaccount, `creation_fee` to treasury subaccount). Status `Created`. `payer_consent = Accepted`, `recipient_consent = Pending`.
 2. Recipient pre-approves `DC/2 + LF`, calls `consent_deal(deal_id)` → canister pulls `DC/2`. Status auto-flips `Created → Funded`. Both consents `Accepted`.
@@ -294,7 +294,7 @@ EXPIRY (tip):            refund payer → Refunded (also via manual reclaim_deal
    - one still `Empty` → deal stays `Funded`; wait for the other party or expiry
 5. At expiry the deal's `expiry_policy` fills in any `Empty` signature (`ReleaseToRecipient`, the default: `Yes`; `RefundToPayer`: `No`; `OpenDispute`: any silence opens a dispute), explicit votes preserved, then re-tally.
 
-**Invoice flow — recipient-creator (3b)**: recipient commits at create; payer's consent deposits `amount + DC/2` and auto-flips to `Funded`. Visual: [`docs/flows/recipient-creator.md`](../../docs/flows/recipient-creator.md).
+**Invoice flow: recipient-creator (3b)**: recipient commits at create; payer's consent deposits `amount + DC/2` and auto-flips to `Funded`. Visual: [`docs/flows/recipient-creator.md`](../../docs/flows/recipient-creator.md).
 
 1. Recipient pre-approves `DC/2 + creation_fee + 2*LF`, calls `create_deal({ payer: Some(P), … })` → canister pulls `DC/2` to deal subaccount + `creation_fee` to treasury. Status `Created`. `recipient_consent = Accepted`, `payer_consent = Pending`.
 2. Payer pre-approves `amount + DC/2 + LF`, calls `consent_deal(deal_id)` → canister pulls `amount + DC/2`. Status auto-flips `Created → Funded`. Both consents `Accepted`.
@@ -302,7 +302,7 @@ EXPIRY (tip):            refund payer → Refunded (also via manual reclaim_deal
 
 ### Fee accounting
 
-Every deal locks a [`DealFees`](./src/types/deal.rs) snapshot at `create_deal` time so subsequent admin `update_config` calls cannot retroactively change the agreed economics. The snapshot carries the escrow service fee, the per-party dispute reserve, the withdraw-fee percentage, the create-time ledger fee (record-only — every actual transfer re-queries the live `icrc1_fee`), and the anti-spam `creation_fee`. Next to it, `Deal.token` records the token's symbol, name and decimals as the ledger reported them at create time (one `icrc1_metadata` call), so the deal keeps what the parties saw even if the ledger later changes them; amounts stay in the ledger's base units.
+Every deal locks a [`DealFees`](./src/types/deal.rs) snapshot at `create_deal` time so subsequent admin `update_config` calls cannot retroactively change the agreed economics. The snapshot carries the escrow service fee, the per-party dispute reserve, the withdraw-fee percentage, the create-time ledger fee (record-only: every actual transfer re-queries the live `icrc1_fee`), and the anti-spam `creation_fee`. Next to it, `Deal.token` records the token's symbol, name and decimals as the ledger reported them at create time (one `icrc1_metadata` call), so the deal keeps what the parties saw even if the ledger later changes them; amounts stay in the ledger's base units.
 
 If the ledger raises its fee after create, each transfer takes the live fee out of the amount it sends, so the party receiving it gets that much less; `escrow_fee` is unaffected.
 
@@ -310,15 +310,15 @@ Every transfer the canister sends carries a `created_at_time` and a memo: one by
 
 On the post-funding terminal states reached without arbitration (`Settled`, `Refunded`, `Aborted`), the party the funds go to (the recipient on `Settled`, the payer otherwise) receives `amount − escrow_fee + its own dispute reserve − one ledger fee` in a single transfer, and the other party gets its dispute reserve back minus one ledger fee in a separate transfer. A tip has no bound counterparty, so only the first transfer happens. Arbitrated outcomes (`ArbitratedSettled`, `ArbitratedRefunded`) follow the dispute payout described in [`docs/flows/dispute.md`](../../docs/flows/dispute.md). The `escrow_fee` stays in the per-deal subaccount as the operator's share until a controller moves it to the treasury with `admin_collect_escrow_fees` (see [Treasury subaccount](#treasury-subaccount)). The `creation_fee` was already moved to the treasury subaccount at create time and is unaffected by terminal transitions.
 
-| Field on `DealFees`         | What it locks                                                                                                                                                                                                                                                                                                                                                               |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `escrow_fee`                | Service fee charged on every post-funding terminal. `Config.escrow_fee_multiplier` (default 2) times the ledger's transfer fee at create time, so it follows each token's units.                                                                                                                                                                                            |
-| `creation_fee`              | Anti-spam fee paid by the creator at `create_deal` time on bound deals (recipient is `Some`). Routed to the canister-owned treasury subaccount. `Config.creation_fee_multiplier` (default 2) times the ledger's transfer fee at create time. Tip flows snapshot `0`. **Never refunded** on any terminal — the cost of having created a deal that consumed system resources. |
-| `dispute_reserve_per_party` | Each party's half of the full dispute cost. Snapshot of `compute_arbitration_fee(amount, DisputeConfig) / 2`. Used by the two-sided reserve flow.                                                                                                                                                                                                                           |
-| `withdraw_fee_pct`          | Reduced arbitrator fee on out-of-band withdrawal resolution. Snapshot of `DisputeConfig.withdraw_fee_pct`.                                                                                                                                                                                                                                                                  |
-| `ledger_fee_at_create`      | Record-only. The ledger's fee at the time of create, read with the token's metadata — never used for arithmetic.                                                                                                                                                                                                                                                            |
+| Field on `DealFees`         | What it locks                                                                                                                                                                                                                                                                                                                                                              |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `escrow_fee`                | Service fee charged when a funded deal ends without arbitration. `Config.escrow_fee_multiplier` (default 2) times the ledger's transfer fee at create time, so it follows each token's units.                                                                                                                                                                              |
+| `creation_fee`              | Anti-spam fee paid by the creator at `create_deal` time on bound deals (recipient is `Some`). Routed to the canister-owned treasury subaccount. `Config.creation_fee_multiplier` (default 2) times the ledger's transfer fee at create time. Tip flows snapshot `0`. **Never refunded** on any terminal: the cost of having created a deal that consumed system resources. |
+| `dispute_reserve_per_party` | Each party's half of the full dispute cost. Snapshot of `compute_arbitration_fee(amount, DisputeConfig) / 2`. Used by the two-sided reserve flow.                                                                                                                                                                                                                          |
+| `withdraw_fee_pct`          | Reduced arbitrator fee on out-of-band withdrawal resolution. Snapshot of `DisputeConfig.withdraw_fee_pct`.                                                                                                                                                                                                                                                                 |
+| `ledger_fee_at_create`      | Record-only. The ledger's fee at the time of create, read with the token's metadata, never used for arithmetic.                                                                                                                                                                                                                                                            |
 
-The min-amount check at `create_deal` rejects deals whose `amount` is too small to leave a positive remainder after all fee deductions — see `validation::validate_min_amount`.
+The min-amount check at `create_deal` rejects deals whose `amount` is too small to leave a positive remainder after all fee deductions, see `validation::validate_min_amount`.
 
 ### Treasury subaccount
 
@@ -382,7 +382,7 @@ Deals, disputes and arbitrators live in `ic-stable-structures` `StableBTreeMap`s
 
 The ICRC-7 standard defines a **query interface** for non-fungible tokens, but it has **no built-in mechanism for sharding or archiving token state** across multiple canisters. All token ownership and metadata lives in the single canister that implements the standard.
 
-ICRC-3 (the transaction log standard used by ICRC-1 and ICRC-7 ledgers) only archives the **transaction history** — the append-only log of mints, transfers, and burns — not the live token data. So even with ICRC-3, the ownership map and metadata for every token must fit inside one canister.
+ICRC-3 (the transaction log standard used by ICRC-1 and ICRC-7 ledgers) only archives the **transaction history** (the append-only log of mints, transfers, and burns), not the live token data. So even with ICRC-3, the ownership map and metadata for every token must fit inside one canister.
 
 This is a known limitation of the current IC NFT ecosystem. There is no standardized cross-canister NFT sharding protocol.
 
@@ -414,11 +414,11 @@ The design is structured to accommodate the following without breaking changes:
 The `Deal` struct intentionally stores only the **current state**, not a history of transitions. A full audit trail (who changed what, when, and from which state) is deferred to the ICRC-3 transaction log standard, which is purpose-built for this:
 
 - **ICRC-3** defines an append-only, tamper-evident transaction log for ICRC-7 tokens. Each state transition (create, fund, consent, settle, refund, reject) would be recorded as a transaction entry with the caller's principal, timestamp, and previous/new status.
-- This aligns with Phase 2 of the [scaling roadmap](#scaling-roadmap) — when the deal ledger is extracted into a dedicated canister, ICRC-3 logging comes naturally as part of its standard interface.
+- This aligns with Phase 2 of the [scaling roadmap](#scaling-roadmap): when the deal ledger is extracted into a dedicated canister, ICRC-3 logging comes naturally as part of its standard interface.
 - Keeping history **out** of the `Deal` struct has deliberate benefits:
   - **Privacy**: the audit trail can have separate access control from the deal itself (e.g. visible only to arbiters during disputes, not to both parties by default).
   - **Scalability**: the `Deal` struct stays fixed-size, which is critical for the `StableBTreeMap` migration (Phase 1). An inline `Vec<Transition>` would grow unboundedly with dispute back-and-forth.
-  - **Standards compliance**: no custom storage format — the ICRC-3 log is interoperable with any IC tooling that supports the standard.
+  - **Standards compliance**: no custom storage format: the ICRC-3 log is interoperable with any IC tooling that supports the standard.
 
 Until ICRC-3 is implemented, the existing `updated_at_ns` / `updated_by` fields on `Deal`, plus the `payer_signature` / `recipient_signature` snapshot (which records each party's last vote), provide a lightweight last-modified record. The `DealStatus` + `Consent` + `Signature` fields together fully describe the current state. A temporary `BTreeMap<DealId, Vec<StateTransition>>` audit log can be added as an intermediate step if needed before the full ICRC-3 integration.
 
@@ -435,12 +435,12 @@ Dispute resolution is fully implemented:
 - The expiry sweep skips `Disputed` deals so a deal mid-arbitration cannot be auto-refunded out from under the panel.
 - `count_active_deals_for` treats the arbitrated terminals like their unilateral counterparts. The reliability score counts an outcome the panel decided against the party that lost it (see [Reliability score](#reliability-score-and-limits-on-new-principals)).
 - All knobs (`panel_size`, `min_panel_size`, `max_panel_size`, `evidence_window_ns`, `voting_window_ns`, `arbitration_fee_bps`, `arbitration_min_fee`, `withdraw_fee_pct`, `min_arbitrator_score`) live on `Config::dispute_config: DisputeConfig` and are admin-tunable via `update_config`. `max_panel_size` cannot exceed `PANEL_SIZE_CEILING` (in `types/dispute.rs`), which keeps the evidence of a dispute bounded.
-- **Per-deal panel-size override:** the deal creator can pin `CreateDealArgs.panel_size: Option<u32>` to lock a specific panel size into the deal terms, bounded by `[DisputeConfig.min_panel_size, DisputeConfig.max_panel_size]`. `None` falls back to the canister default at `open_dispute` time. The locked value persists across subsequent `update_config` changes — admin can't retroactively grow or shrink panels for existing deals. Out-of-range or even values return `EscrowError::PanelSizeOutOfRange { min, max, got }` carrying the offending value alongside the active range.
+- **Per-deal panel-size override:** the deal creator can pin `CreateDealArgs.panel_size: Option<u32>` to lock a specific panel size into the deal terms, bounded by `[DisputeConfig.min_panel_size, DisputeConfig.max_panel_size]`. `None` falls back to the canister default at `open_dispute` time. The locked value persists across subsequent `update_config` changes: admin can't retroactively grow or shrink panels for existing deals. Out-of-range or even values return `EscrowError::PanelSizeOutOfRange { min, max, got }` carrying the offending value alongside the active range.
 - **Waiting for arbitrators:** when the expiry sweep cannot open a dispute because too few arbitrators can fill the deal's panel, the deal stays `Funded`, `Deal.awaiting_arbitrators_since_ns` records the first attempt, and the sweep retries on every round with the deal's panel size (its locked `panel_size`, or the canister default at that attempt when it has none) until enough arbitrators are registered. The panel is never shrunk below that.
 
 ### Multi-asset / multi-ledger
 
-The per-deal settlement currency is captured by an `Asset` enum (`src/types/asset.rs`) — today carrying only `Asset::Icrc(Principal)` for ICRC-1/-2 ledgers, but with the variant shape ready to absorb future settlement domains (EVM ERC-20 / native EVM, Solana SPL, …) as backward-compatible Candid variant additions. `ledger.rs` provides a small abstraction layer around ICRC calls; service code calls `asset.as_icrc()?` to dispatch to it. Adding a new variant is a typed-error-returning extension at every existing site (`EscrowError::UnsupportedAsset`) plus a new ledger-helper module — no structural change to the storage / state-machine.
+The per-deal settlement currency is captured by an `Asset` enum (`src/types/asset.rs`): today carrying only `Asset::Icrc(Principal)` for ICRC-1/-2 ledgers, but with the variant shape ready to absorb future settlement domains (EVM ERC-20 / native EVM, Solana SPL, …) as backward-compatible Candid variant additions. `ledger.rs` provides a small abstraction layer around ICRC calls; service code calls `asset.as_icrc()?` to dispatch to it. Adding a new variant is a typed-error-returning extension at every existing site (`EscrowError::UnsupportedAsset`) plus a new ledger-helper module, no structural change to the storage / state-machine.
 
 ### Scheduled / instalment payments
 
@@ -454,16 +454,16 @@ Introduce a `Resolver` trait or enum (`Admin`, `Oracle(Principal)`, `DaoVote { .
 
 See the [Scalability & limitations](#scalability--limitations) section for the full analysis and phased roadmap. Phase 1 (`StableBTreeMap`) is in place; the `memory.rs` accessor API keeps the later phases transparent to callers.
 
-### Deal ledger — deals as ICRC-7 NFTs (implemented)
+### Deal ledger: deals as ICRC-7 NFTs (implemented)
 
 Each deal is exposed as a non-fungible token via the **ICRC-7** standard query interface. The canister natively implements all ICRC-7 query methods plus ICRC-10 supported-standards discovery. Ownership follows deal lifecycle: the payer owns the token until settlement, at which point the recipient becomes the owner.
 
-Direct `icrc7_transfer` calls are rejected — ownership transitions are managed exclusively through escrow operations (`accept_deal`, `sign_yes` / `sign_no`, `reclaim_deal`, etc.).
+Direct `icrc7_transfer` calls are rejected: ownership transitions are managed exclusively through escrow operations (`accept_deal`, `sign_yes` / `sign_no`, `reclaim_deal`, etc.).
 
 | Deal concept                                                       | ICRC-7 equivalent                                            |
 | ------------------------------------------------------------------ | ------------------------------------------------------------ |
-| `create_deal`                                                      | `icrc7_mint` — mint a new NFT with deal metadata             |
-| `accept_deal` (tip) / `sign_yes` (bound deal both-yes tally)       | `icrc7_transfer` — transfer the NFT from payer to recipient  |
+| `create_deal`                                                      | `icrc7_mint`: mint a new NFT with deal metadata              |
+| `accept_deal` (tip) / `sign_yes` (bound deal both-yes tally)       | `icrc7_transfer`: transfer the NFT from payer to recipient   |
 | Terminal states (`Settled`, `Refunded`, `Aborted`, `Cancelled`, …) | `icrc7_burn` or metadata update marking the token as settled |
 | Public deal details (name, status, asset, token symbol)            | Token metadata fields (ICRC-16 value map)                    |
 | Deal history / audit trail                                         | ICRC-3 transaction log (built into compliant ledgers)        |

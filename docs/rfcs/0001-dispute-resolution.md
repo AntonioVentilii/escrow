@@ -1,17 +1,17 @@
-# RFC-001 — Dispute resolution + arbitrators
+# RFC-001: Dispute resolution + arbitrators
 
-| Field    | Value                                                                                                                                         |
-| -------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Author   | @antonioventilii                                                                                                                              |
-| Created  | 2026-05-09                                                                                                                                    |
-| Accepted | 2026-05-10                                                                                                                                    |
-| Targets  | escrow `v0.1.x` (next minor — adds Candid types but no on-canister data migration; existing `Deal` records deserialise with `dispute = None`) |
-| Related  | `Pluggable resolvers` sketch in `src/escrow/README.md`                                                                                        |
+| Field    | Value                                                                                                                                        |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Author   | @antonioventilii                                                                                                                             |
+| Created  | 2026-05-09                                                                                                                                   |
+| Accepted | 2026-05-10                                                                                                                                   |
+| Targets  | escrow `v0.1.x` (next minor: adds Candid types but no on-canister data migration; existing `Deal` records deserialise with `dispute = None`) |
+| Related  | `Pluggable resolvers` sketch in `src/escrow/README.md`                                                                                       |
 
 > **What is this RFC?** A design proposal that has to be agreed before
 > any implementation lands. Each "Open question" in the document is a
 > decision the implementation depends on. Comments on this PR are the
-> conversation surface — questions become decisions in the same PR.
+> conversation surface: questions become decisions in the same PR.
 > Once accepted, the implementation is split across multiple atomic
 > PRs that each reference RFC-001 in their commit body.
 
@@ -51,10 +51,10 @@ delivered (a post-claim challenge). Today both parties have only
 one lever: refuse to consent / refuse to claim. There is no way to
 **arbitrate** a contested delivery.
 
-The v1 scope this RFC pins down is the first of those — disputes
+The v1 scope this RFC pins down is the first of those: disputes
 opened **while the deal is `Funded`** (before the recipient claims).
 Whether to also support post-claim challenges (a "settlement
-challenge window") is open — see [Q2](#q2-who-can-open-a-dispute).
+challenge window") is open, see [Q2](#q2-who-can-open-a-dispute).
 
 Adding dispute resolution unlocks the v1 product spec
 (`old_escrow/Product.docx`'s "Evaluation" section) and is the first
@@ -70,7 +70,7 @@ in the canister README.
 - Both parties can submit evidence within a fixed evidence window.
   Evidence is a free-form text note plus a reference to an
   off-canister artefact (URL + SHA-256 hash); binary blobs are
-  **not** stored on-canister in v1 — see
+  **not** stored on-canister in v1, see
   [Q8](#q8-evidence-storage).
 - A randomly-selected panel of arbitrators reviews the evidence and
   votes for one of two outcomes: **CC** (Concluded Correctly →
@@ -87,9 +87,9 @@ in the canister README.
 
 ### In scope, but the v1-vs-v2 split is open
 
-- **Reputation-weighted voting** — `Product.docx` flags it as
+- **Reputation-weighted voting**: `Product.docx` flags it as
   _"(TO BE DISCUSSED)"_. See [Q13](#q13-weighted-voting-now-or-v2).
-- **Competency / subject-matter tags** — `Product.docx`'s alternative
+- **Competency / subject-matter tags**: `Product.docx`'s alternative
   weight (_"history of correct decision … or the competency"_). See
   [Q14](#q14-competency--subject-matter-tags).
 
@@ -100,7 +100,7 @@ in the canister README.
 - Multi-round arbitration / appeals.
 - Cross-chain / fiat evidence.
 - Insurance / indemnity for slashed arbitrators.
-- Disputes on `Created` deals (no funds at risk yet — use `cancel` /
+- Disputes on `Created` deals (no funds at risk yet: use `cancel` /
   `reject` instead).
 
 ## Proposed state machine
@@ -122,11 +122,11 @@ Rejected                  Cancelled             │ Disputed
 
 New variants on `DealStatus`:
 
-- `Disputed` — dispute open, evidence and voting in progress.
-- `ArbitratedSettled` — distinct from `Settled` so call sites can
+- `Disputed`: dispute open, evidence and voting in progress.
+- `ArbitratedSettled`: distinct from `Settled` so call sites can
   treat "settled by arbitration" differently in UX (e.g. show vote
   tally).
-- `ArbitratedRefunded` — distinct from `Refunded` for the same
+- `ArbitratedRefunded`: distinct from `Refunded` for the same
   reason.
 
 `ArbitratedSettled`, `ArbitratedRefunded` are terminal.
@@ -159,9 +159,9 @@ pub enum DisputePhase {
 
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Vote {
-    /// "Concluded Correctly" — release funds to recipient.
+    /// "Concluded Correctly": release funds to recipient.
     ConcludedCorrectly,
-    /// "Incorrectly Concluded" — refund payer.
+    /// "Incorrectly Concluded": refund payer.
     IncorrectlyConcluded,
     /// Arbitrator abstained; counts toward the "no-vote" tally.
     Abstain,
@@ -171,7 +171,7 @@ pub enum Vote {
 pub struct Evidence {
     pub submitter: Principal,
     pub submitted_at_ns: u64,
-    /// Free-form note (max 4 KiB — `EscrowError::EvidenceTooLarge` if exceeded).
+    /// Free-form note (max 4 KiB: `EscrowError::EvidenceTooLarge` if exceeded).
     pub note: Option<String>,
     /// Off-canister artefact URL. On-canister blob storage is out of
     /// scope for v1 (see Q8).
@@ -181,7 +181,7 @@ pub struct Evidence {
     /// (`EscrowError::ValidationError("artefact_sha256 must be 32 bytes")`).
     /// We use `Vec<u8>` rather than `[u8; 32]` because Candid emits
     /// fixed-size arrays as records of indexed fields, which is
-    /// awkward in TS / didc — the length invariant is enforced at the
+    /// awkward in TS / didc: the length invariant is enforced at the
     /// canister boundary instead.
     pub artefact_sha256: Option<Vec<u8>>,
 }
@@ -212,9 +212,9 @@ pub struct Dispute {
 
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum DisputeOutcome {
-    /// Majority voted CC (Concluded Correctly) — funds released to recipient.
+    /// Majority voted CC (Concluded Correctly): funds released to recipient.
     Settled { cc: u32, ic: u32, abstain: u32 },
-    /// Majority voted IC (Incorrectly Concluded) — funds refunded to payer.
+    /// Majority voted IC (Incorrectly Concluded): funds refunded to payer.
     Refunded { cc: u32, ic: u32, abstain: u32 },
     /// Voting deadline reached without enough non-abstain votes. See Q9
     /// for the fallback behaviour.
@@ -285,7 +285,7 @@ submit_evidence : (SubmitEvidenceArgs) -> (SubmitEvidenceResult);
 cast_vote : (CastVoteArgs) -> (CastVoteResult);
 
 // Force-finalise a dispute whose voting_deadline_ns has passed.
-// Anyone can call (anonymous gate aside) — idempotent. Triggers tally
+// Anyone can call (anonymous gate aside): idempotent. Triggers tally
 // + outcome propagation + ledger transfers.
 finalize_dispute : (FinalizeDisputeArgs) -> (FinalizeDisputeResult);
 
@@ -296,7 +296,7 @@ finalize_dispute : (FinalizeDisputeArgs) -> (FinalizeDisputeResult);
 get_dispute : (DisputeId) -> (GetDisputeResult) query;
 
 // Reduced public view for status pages (no party principals, no
-// evidence URLs — just status, phase, deadlines, vote tally).
+// evidence URLs, just status, phase, deadlines, vote tally).
 // Mirrors the `get_claimable_deal` pattern from the deal flow. Any
 // authenticated caller may query.
 get_public_dispute : (DisputeId) -> (GetPublicDisputeResult) query;
@@ -402,7 +402,7 @@ arbitrated vs unilateral.
 naming). Single-status + field is cleaner schema-wise but loses the
 ICRC-7 token-status signal.
 
-**Decision:** Distinct statuses — add `Disputed`,
+**Decision:** Distinct statuses: add `Disputed`,
 `ArbitratedSettled`, `ArbitratedRefunded` to `DealStatus`. Mirrors
 the existing `Cancelled` vs `Rejected` convention (distinct
 terminals when the _reason_ differs); preserves exhaustive `match`
@@ -410,7 +410,7 @@ safety in `validate_can_*`; gives ICRC-7 a single-field status
 signal. The `Deal.dispute: Option<DisputeId>` field carries the
 audit-trail link. Future external resolvers (oracle, DAO) can
 introduce a generic `Resolved` + `resolution: Option<…>` field at
-_that_ point — Q1 doesn't preclude it.
+_that_ point: Q1 doesn't preclude it.
 
 ### Q2. Who can open a dispute?
 
@@ -422,7 +422,7 @@ and `recipient` set), in `Funded` state, before `expires_at_ns`.
 (b) Either party in `Settled` state too, within a "settlement
 challenge window" (e.g. 24h post-claim).
 
-**Trade-off.** (a) leaves the recipient with all the leverage —
+**Trade-off.** (a) leaves the recipient with all the leverage:
 payer can't dispute a settled-but-undelivered deal. (b) opens the
 door to claw-back, which is operationally harder (already-released
 funds need to be reversible).
@@ -455,7 +455,7 @@ Schema rider: add `EscrowError::DisputeRequiresBoundRecipient` for
 this gate (distinct from `NotAuthorised`, matching the granularity
 of existing variants like `MissingClaimCode` and `RecipientMismatch`).
 
-### Q4. Arbitrator pool — permissioned vs permissionless
+### Q4. Arbitrator pool: permissioned vs permissionless
 
 **Current proposal.** **Permissionless.** Anyone non-anonymous can
 call `register_arbitrator` and become eligible. The per-arbitrator
@@ -467,7 +467,7 @@ pool; users apply, controller approves. Lower abuse surface but
 adds a centralised gatekeeper to a "trustless escrow" claim.
 
 **Decision (original).** Permissionless self-registration via
-`register_arbitrator` (idempotent — re-registering returns the
+`register_arbitrator` (idempotent: re-registering returns the
 existing profile, no error). Admin retains emergency suspension
 via `admin_set_arbitrator_status`. Future
 `DisputeConfig::min_arbitrator_score: Option<u32>` knob (default
@@ -478,7 +478,7 @@ centralised gatekeeper at the most consequential layer.
 **Decision (revised, 2026-05-10).** Flipped to **admin-curated**
 registration during PR #29 review. The original "score-weighted
 selection + admin suspension + min-score gate" defences are all
-_reactive_ — a fresh attacker can flood the pool with Sybils on
+_reactive_: a fresh attacker can flood the pool with Sybils on
 day 1 before any quality signal exists. With base weight = 1
 across an unscored bootstrap pool, selection degrades to
 uniform-random across the flooded pool and the defenses don't
@@ -516,7 +516,7 @@ Randomness via `raw_rand()` (already used for claim codes).
 **Alternatives.**
 (a) Pure uniform random.
 (b) First-N self-select after dispute is opened (Kleros-style).
-(c) Stake-weighted (requires a stake mechanic — out of scope for v1).
+(c) Stake-weighted (requires a stake mechanic: out of scope for v1).
 
 **Trade-off.** Score-weighted gives newer arbitrators a chance
 (non-zero base probability) while rewarding consistently-correct ones.
@@ -528,7 +528,7 @@ time, **base weight = 1** for unscored (`score = None`)
 arbitrators, hard-exclude `payer` and `recipient` of the disputed
 deal. Randomness via the existing `ledger::raw_rand` wrapper (same
 primitive used by `services::deals::create_deal` for claim codes).
-Selection is committed once to `Dispute.panel` — no re-selection
+Selection is committed once to `Dispute.panel`, no re-selection
 on tally, keeping the dispute deterministic from the moment it's
 opened. Insufficient pool returns
 `EscrowError::InsufficientArbitrators { need, have }` with the
@@ -562,16 +562,16 @@ exists on the canister.
 **Decision (revised, 2026-05-13).** Added per-deal panel-size
 override after the spec owner noticed the canister-wide
 restriction. The original "single canister-wide value" is
-inadequate for products with mixed deal sizes — a $10 tip and a
+inadequate for products with mixed deal sizes: a $10 tip and a
 $1M deal should not be forced to share the same arbitration
 weight. New shape:
 
 - `DisputeConfig` gains `min_panel_size: u32` (default 3) and
-  `max_panel_size: u32` (default 11) — admin-tunable bounds.
+  `max_panel_size: u32` (default 11): admin-tunable bounds.
   Default 11 (4 odd choices: 3, 5, 7, 9, 11) accommodates the FE's
   3 / 7 / 11 picker triplet without needing an admin
   `update_config` call.
-- `Deal` gains `panel_size: Option<u32>` — locked at create time
+- `Deal` gains `panel_size: Option<u32>`: locked at create time
   via `CreateDealArgs.panel_size: Option<u32>`.
 - `validate_panel_size_choice(panel_size, &cfg)` enforces odd +
   in-range at create time; out-of-range / even values return
@@ -581,7 +581,7 @@ weight. New shape:
   even-in-range can be distinguished from out-of-range by checking
   whether `got` is in `[min, max]`.
 - `services::disputes::open` uses
-  `deal.panel_size.unwrap_or(cfg.panel_size)` — the deal's
+  `deal.panel_size.unwrap_or(cfg.panel_size)`: the deal's
   locked-in value takes precedence over the canister-wide default,
   so admin can't retroactively grow / shrink panels for existing
   deals via `update_config`.
@@ -592,7 +592,7 @@ weight. New shape:
   committed dispute terms before consenting.
 
 The amount-scaling alt from Q6's original framing
-(`min(3 + log2(amount_in_usd), 9)`) is still deferred — it would
+(`min(3 + log2(amount_in_usd), 9)`) is still deferred: it would
 require a price oracle and would override the creator's choice.
 The per-deal-override design preserves creator sovereignty: the
 party who knows the deal's value picks the panel size, bounded by
@@ -608,30 +608,30 @@ be the per-outcome vote counts at `voting_deadline_ns`. Define
 - **Quorum reached** ⇔ `non_abstain >= floor(P / 2) + 1`. For
   panel of 3 that's **≥ 2 non-abstain votes**.
 - **If quorum reached:** majority = whichever of `cc` / `ic` is
-  greater. (Ties are impossible while panel size stays odd — see
+  greater. (Ties are impossible while panel size stays odd, see
   below.)
 - **If quorum not reached:** dispute resolves to `NoQuorum`; the
   fallback (refund payer / re-arbitrate / etc.) is decided in [Q9](#q9-evidence--voting-windows).
 
 **Examples (panel = 3):**
 
-| `cc` | `ic` | `abstain` | Outcome                                                                                                                                                        |
-| ---- | ---- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2    | 0    | 1         | `Settled`                                                                                                                                                      |
-| 2    | 1    | 0         | `Settled`                                                                                                                                                      |
-| 0    | 2    | 1         | `Refunded`                                                                                                                                                     |
-| 1    | 1    | 1         | `NoQuorum` (single non-abstain CC vs single non-abstain IC — `non_abstain = 2`, but the outcome is split, so this case is **resolved by tie rule**: see below) |
-| 1    | 0    | 2         | `NoQuorum` (`non_abstain = 1` < 2)                                                                                                                             |
-| 0    | 0    | 3         | `NoQuorum`                                                                                                                                                     |
+| `cc` | `ic` | `abstain` | Outcome                                                                                                                                                       |
+| ---- | ---- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2    | 0    | 1         | `Settled`                                                                                                                                                     |
+| 2    | 1    | 0         | `Settled`                                                                                                                                                     |
+| 0    | 2    | 1         | `Refunded`                                                                                                                                                    |
+| 1    | 1    | 1         | `NoQuorum` (single non-abstain CC vs single non-abstain IC: `non_abstain = 2`, but the outcome is split, so this case is **resolved by tie rule**: see below) |
+| 1    | 0    | 2         | `NoQuorum` (`non_abstain = 1` < 2)                                                                                                                            |
+| 0    | 0    | 3         | `NoQuorum`                                                                                                                                                    |
 
 **Ties.** A tie requires equal `cc` and `ic` with `non_abstain ≥
 quorum`, which is only possible when both are non-zero AND equal.
 With odd panel sizes this only happens when one arbitrator
-abstains. The current proposal **treats ties as `NoQuorum`** —
+abstains. The current proposal **treats ties as `NoQuorum`**:
 mathematically a tie means there's no majority, and the dispute
 flow's fallback rule (Q9) takes over. This keeps the formula
 simple. (The original wording "≥ 50% + 1 of non-abstain" was
-ambiguous on this case — fixed here.)
+ambiguous on this case: fixed here.)
 
 **Tie-avoidance.** Mandate odd panel sizes via
 `DisputeConfig::panel_size: u32` validator (`panel_size % 2 == 1`).
@@ -704,7 +704,7 @@ perverse incentive to engineer abstentions; re-arbitrate adds a
 phase + timer that's not justified for v1; controller escalation
 breaks the trust model.
 
-### Q10. Arbitration fee — model + sourcing
+### Q10. Arbitration fee: model + sourcing
 
 **Current proposal.**
 
@@ -752,7 +752,7 @@ fixed-fee-in-separate-token rejected (no such token).
    ```
 
 2. **Integer-division remainder of the arbitration fee rolls back
-   to the prevailing party** — every arbitrator gets exactly the
+   to the prevailing party**: every arbitrator gets exactly the
    same share; remainder is implicit in the subtraction above.
 3. **Schema change to support per-arbitrator payout idempotency.**
    Replace the RFC's `Dispute.arbitrators: Vec<Principal>` +
@@ -807,7 +807,7 @@ cannot cover `MIN_FEE + N * estimated_ledger_fee`. New
 the per-deal `PROCESSING` lock in `memory.rs` to serialise
 concurrent finalize calls.
 
-### Q11. Reliability score — arbitrator side
+### Q11. Reliability score: arbitrator side
 
 **Current proposal.** Add `disputes_assigned`, `disputes_voted`,
 `disputes_with_majority` to `ArbitratorProfile`. Compute `score`
@@ -831,8 +831,8 @@ at most 3 open deals it created. The arbitrator score is unchanged.
 **Decision:** Schema as proposed (`disputes_assigned`,
 `disputes_voted`, `disputes_with_majority`, `score: Option<u32>`,
 `MIN_VOTES_FOR_SCORE = 5` constant). **Refinement:** NoQuorum
-disputes only update `disputes_assigned` — they do **not** update
-`disputes_voted` or `disputes_with_majority` — to avoid a perverse
+disputes only update `disputes_assigned`: they do **not** update
+`disputes_voted` or `disputes_with_majority`, to avoid a perverse
 incentive to abstain on hard-to-quorum disputes. Update rules:
 
 | Outcome            | Voter type                  | `assigned` | `voted` | `with_majority` |
@@ -865,21 +865,21 @@ their time.
 Cleaner protocol but worse UX for parties who want to make peace.
 (b) Allow only before any evidence is submitted.
 
-**Decision:** Accept `withdraw_dispute` for v1 — unconditional, not
+**Decision:** Accept `withdraw_dispute` for v1: unconditional, not
 gated on this question. Caller must be payer or recipient.
 Restricted to the Evidence phase. `WithdrawDisputeArgs { dispute_id,
-proposal: Option<Vote> }` — `Some(ConcludedCorrectly)` /
+proposal: Option<Vote> }`: `Some(ConcludedCorrectly)` /
 `Some(IncorrectlyConcluded)` records the caller's proposed
 outcome; `None` retracts. `Some(Abstain)` is rejected via
 `EscrowError::ValidationError`. Latest-wins overwrite. Resolution
-fires when both parties' proposals are `Some` and equal — dispute
+fires when both parties' proposals are `Some` and equal: dispute
 moves to `Resolved`, deal moves to `ArbitratedSettled` /
 `ArbitratedRefunded`, arbitrators receive a reduced fee
 (`DisputeConfig::withdraw_fee_pct: u32`, default 25, validator
 `0..=100`). Arbitrator score impact mirrors NoQuorum (only
 `disputes_assigned` updates). Disagreement is silent (both
 proposals stay recorded, no resolution fires; either party can
-call again to change or retract). No new error variants — reuses
+call again to change or retract). No new error variants: reuses
 `NotAuthorised` / `InvalidDisputePhase` / `ValidationError`.
 
 Schema rider for batch F: `Dispute` gains
@@ -909,7 +909,7 @@ arbitrators contribute 1; established ones up to 100. Outcome
 decided by greater weighted sum.
 (c) **Square-root or log-weighted.** Same idea, but
 `vote_weight = sqrt(score)` to soften reputation concentration.
-Compromise between (a) and (b) — high-score arbitrators matter
+Compromise between (a) and (b): high-score arbitrators matter
 more than newbies, but no single arbitrator can dominate.
 (d) **Defer to v2** as currently proposed. v1 ships simple majority;
 revisit after observing real disputes.
@@ -920,7 +920,7 @@ revisit after observing real disputes.
   win") and removes a whole class of fairness arguments
   ("my vote weighed less because…").
 - (b) and (c) are honest about reputation differences, but punish
-  low-score arbitrators who were **selected by the canister** —
+  low-score arbitrators who were **selected by the canister**:
   they didn't ask to be there. Feels unfair unless arbitrators
   opt in per dispute (which makes selection even harder).
 - (b)/(c) also create a Sybil-resistance question: an attacker who
@@ -932,7 +932,7 @@ revisit after observing real disputes.
 weighted voting deferred to a future RFC. Q11's score schema is
 already in v1, so the v2 switch is a service-level change with no
 schema migration. Avoids double-counting the score (already used by
-Q5's selection-weighting — combining selection + vote weighting
+Q5's selection-weighting: combining selection + vote weighting
 concentrates power dangerously in established arbitrators) and
 keeps the protocol Sybil-resistant in v1 (a single high-score
 account is capped at "1 vote"). Matches the spec's "in future
@@ -945,7 +945,7 @@ correct decision of each node **or the competency**"_. Competency
 is the alternative-or-additional weighting dimension to history.
 
 **Current proposal.** **Schema in v1, behaviour in v2.** Add a
-`tags: Vec<String>` field to `ArbitratorProfile` (self-declared —
+`tags: Vec<String>` field to `ArbitratorProfile` (self-declared:
 free-form for v1 to avoid taxonomy bikeshedding) and a
 `category: Option<String>` field on `Deal` (set at create time, can
 be `None` for backward-compat). v1 selection and voting **ignore**
@@ -969,7 +969,7 @@ Adds a category taxonomy decision and a fallback algorithm.
 
 - (a) keeps the canister narrow but drops half of `Product.docx`'s
   weight-source proposal.
-- (b) is enforceable but inflexible — any new category needs a
+- (b) is enforceable but inflexible: any new category needs a
   Candid update.
 - (c) is forward-compatible: v1 doesn't bias on tags, but the
   schema is ready, so v2 can flip the switch without a data
@@ -984,7 +984,7 @@ Vec<String>` on `ArbitratorProfile`; **no** `category:
 Option<String>` on `Deal`. Diverges from the RFC's "schema in v1,
 behaviour in v2" current proposal. Reasons: (a) self-declared tags
 without a verification mechanic (KYC, certifications, on-chain
-reputation primitive) are signal noise — an arbitrator can claim
+reputation primitive) are signal noise: an arbitrator can claim
 any tag, and selection bias on noise is worse than no bias; (b)
 public Candid fields carry permanent maintenance cost regardless
 of use; (c) "schema only" leaves fossil fields and selection-bias
@@ -994,7 +994,7 @@ real design, it lands as one focused RFC + impl PR with the schema
 and the behaviour together. Aligns with `AGENTS.md` core rule 11
 ("Don't overengineer. A 10x engineer ships the smallest correct
 change"). The `services::arbitrators::select_panel` doc comment
-should mention competency-based selection bias is a v2 RFC away —
+should mention competency-based selection bias is a v2 RFC away:
 keeps the door open without leaving a half-built thing.
 
 ## Implementation plan
@@ -1002,33 +1002,33 @@ keeps the door open without leaving a half-built thing.
 After this RFC is accepted, the implementation lands in **separate
 atomic PRs**, each referencing `RFC-001` in the commit body:
 
-1. `feat(types): add Dispute, Arbitrator, vote types` — types only,
+1. `feat(types): add Dispute, Arbitrator, vote types`: types only,
    no endpoints, no behaviour change. Add `Disputed` /
    `ArbitratedSettled` / `ArbitratedRefunded` to `DealStatus`. Add
    `dispute: Option<DisputeId>` to `Deal`. Run `npm run did`.
-2. `feat(memory): add dispute + arbitrator stable storage` —
+2. `feat(memory): add dispute + arbitrator stable storage`:
    `BTreeMap<DisputeId, Dispute>`, `BTreeMap<Principal, ArbitratorProfile>`,
    atomic ID allocators, save/restore.
-3. `feat(arbitrators): register / deregister / list endpoints` —
+3. `feat(arbitrators): register / deregister / list endpoints`,
    no dispute integration yet.
 4. `feat(disputes): open_dispute endpoint + Funded → Disputed
-transition` — selection algorithm + Evidence phase. Doesn't
+transition`: selection algorithm + Evidence phase. Doesn't
    support voting yet.
 5. `feat(disputes): submit_evidence endpoint`.
 6. `feat(disputes): cast_vote endpoint + Voting phase transition`.
 7. `feat(disputes): finalize_dispute + Disputed →
-ArbitratedSettled / ArbitratedRefunded transition` — ledger
+ArbitratedSettled / ArbitratedRefunded transition`: ledger
    transfers + arbitrator fee distribution + reliability-score
    updates.
 8. `feat(disputes): housekeeping timer for auto-finalize after
-voting_deadline_ns` — reuses the expiry-sweep pattern.
-9. `feat(disputes): withdraw_dispute (out-of-band settlement)` —
+voting_deadline_ns`: reuses the expiry-sweep pattern.
+9. `feat(disputes): withdraw_dispute (out-of-band settlement)`,
    only if Q12 is accepted.
 10. `docs: update README + future-expansion section to mark dispute
 flow as implemented`.
 
 Each PR is independently mergeable behind feature flags is _not_
-proposed — instead, the `Disputed` status simply isn't reachable
+proposed, instead, the `Disputed` status simply isn't reachable
 until step 4 lands, and `cast_vote` rejects until step 6 lands.
 This keeps `main` releasable at every step without a feature-flag
 mechanism.
@@ -1041,7 +1041,7 @@ the Figma file go live as steps 3–7 land.
 
 ## Alternatives considered
 
-### Off-the-shelf — Kleros / SAJE / etc.
+### Off-the-shelf: Kleros / SAJE / etc.
 
 Existing decentralised dispute systems (Kleros on Ethereum, etc.)
 are mature. We don't reuse them because:
@@ -1077,13 +1077,13 @@ proposed schema (stake field can be added later as `Option<u128>`).
 - Cross-chain evidence (everything off-canister is just a URL +
   hash for v1; bridging proofs is a separate problem).
 - Fiat-side enforcement (real-life asset delivery is unverifiable
-  on-chain — arbitrators rule on the evidence; off-chain
+  on-chain: arbitrators rule on the evidence; off-chain
   enforcement is not the canister's problem).
 - Arbitrator slashing for misconduct beyond the existing reliability
   score (Q11). Real slashing requires the stake mechanic.
 
 > **Note:** reputation-weighted voting and competency weighting are
-> **not** out of scope — they're explicit `Product.docx`
+> **not** out of scope: they're explicit `Product.docx`
 > requirements captured as [Q13](#q13-weighted-voting-now-or-v2) and
 > [Q14](#q14-competency--subject-matter-tags). The "open" question is
 > only whether they ship in v1 (active behaviour) or v2 (schema-only
@@ -1111,4 +1111,4 @@ proposed schema (stake field can be added later as `Option<u128>`).
 | Q11 | 2026-05-10 | Schema as proposed; refinement: NoQuorum disputes only update `disputes_assigned` (not `voted` / `with_majority`). **Revised 2026-12-10 (#85):** `NoQuorum` no longer resolves a dispute; replaced arbitrators keep only `disputes_assigned`, and those still on the panel are scored when a later round reaches a majority. **Revised 2026-12-10 (#92):** the payer/recipient-side score counts deals as either party, and a dispute the panel decided counts against the party that lost it (see Q11). | RFC-001 design review (2026-05-10)                            |
 | Q12 | 2026-05-10 | Accept `withdraw_dispute` for v1 (unconditional). Evidence-phase only; latest-wins overwrite; `None`-to-retract; resolution fires on matching `Some` proposals; reduced-fee tunable via `withdraw_fee_pct` (default 25).                                                                                                                                                                                                                                                                                 | RFC-001 design review (2026-05-10)                            |
 | Q13 | 2026-05-10 | Simple majority in v1; weighted voting deferred to a future RFC (Q11 schema is already in place, so v2 is service-level only).                                                                                                                                                                                                                                                                                                                                                                           | RFC-001 design review (2026-05-10)                            |
-| Q14 | 2026-05-10 | Skip entirely for v1 — no `tags` on `ArbitratorProfile`, no `category` on `Deal`. Diverges from RFC draft's "schema-only in v1"; competency lands as one RFC + impl PR when a real verification mechanic exists.                                                                                                                                                                                                                                                                                         | RFC-001 design review (2026-05-10)                            |
+| Q14 | 2026-05-10 | Skip entirely for v1, no `tags` on `ArbitratorProfile`, no `category` on `Deal`. Diverges from RFC draft's "schema-only in v1"; competency lands as one RFC + impl PR when a real verification mechanic exists.                                                                                                                                                                                                                                                                                          | RFC-001 design review (2026-05-10)                            |

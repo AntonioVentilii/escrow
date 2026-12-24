@@ -1,4 +1,4 @@
-# Backend Structure & Naming
+# Backend structure and naming
 
 The folder taxonomy is **closed**: do not add new top-level folders
 under `src/escrow/src/` without explicit user approval. Place new code
@@ -10,7 +10,7 @@ in the folder that already owns the concern.
 src/escrow/src/
 ├── lib.rs                  Canister entry: init / pre_upgrade / post_upgrade + export_candid!
 │
-├── api/                    Public endpoints — thin wrappers that delegate to services.
+├── api/                    Public endpoints: thin wrappers that delegate to services.
 │   ├── mod.rs
 │   ├── deals/              Deal lifecycle endpoints (create, fund, accept, …).
 │   │   ├── mod.rs
@@ -24,7 +24,7 @@ src/escrow/src/
 │   ├── reliability/        Reliability-score read endpoint.
 │   └── admin/              Controller-gated config, arbitrator registry + treasury endpoints, plus the public `get_fees` snapshot.
 │
-├── services/               Core business logic. Pure of `ic_cdk::api` for testability.
+├── services/               Core business logic. A caller, when there is one, is an argument.
 │   ├── mod.rs
 │   ├── admin.rs            Treasury subaccount wrappers (balance / withdraw / escrow fee collection) for controller-only admin endpoints.
 │   ├── arbitrators.rs      Curated arbitrator registry (register, status changes, eligibility).
@@ -38,7 +38,7 @@ src/escrow/src/
 ├── types/                  Internal + public Candid types. Distinguished by visibility.
 │   ├── mod.rs
 │   ├── arbitrator.rs       Arbitrator profile + status (curated registry).
-│   ├── asset.rs            `Asset` enum — settlement-currency abstraction (today: `Icrc(Principal)` only).
+│   ├── asset.rs            `Asset` enum, the settlement-currency abstraction (today: `Icrc(Principal)` only).
 │   ├── deal.rs             Internal `Deal`, `DealStatus`, `Consent`, `DealMetadata`, `DealFees` (incl. `creation_fee`), `Signature`.
 │   ├── dispute.rs          `Dispute`, `DisputeConfig`, `DisputePhase`, `DisputeOutcome`, `Vote`, `PanelMember`, `Evidence`.
 │   ├── icrc7.rs            ICRC-7 / ICRC-16 `Value`, ownership helpers, metadata builders.
@@ -69,10 +69,18 @@ services/    (orchestration, business logic)
   to a `services::*` function, return the typed `*Result`.
 - **`services/*` functions** orchestrate: validate, compute, mutate
   storage via `memory.rs`, schedule ledger calls via `ledger.rs`.
-- **No service module ever calls another service module.** Cross-cutting
-  helpers live in `validation.rs`, `ledger.rs`, `memory.rs`,
-  `subaccounts.rs`, or `guards.rs`. If two services need the same
-  thing, extract it into one of those — never service-to-service.
+- **Services call each other in one direction only**, the one below. A
+  helper two services need goes in `validation.rs`, `ledger.rs`,
+  `memory.rs` or `subaccounts.rs`, not in one of the two.
+
+```
+housekeeping → expiry, disputes
+expiry       → deals, disputes
+deals        → disputes, reliability
+```
+
+`deals::reclaim` calls back into `expiry` for a bound deal. It is the
+only call against the arrows: do not add another.
 
 ## Naming conventions
 
@@ -90,16 +98,16 @@ rest are on you.
 
 ### Symbols
 
-| Thing                | Style             | Example                                 |
-| -------------------- | ----------------- | --------------------------------------- |
-| Public function      | `snake_case`      | `validate_can_accept`, `with_deal`      |
-| Type / enum / struct | `PascalCase`      | `Deal`, `DealStatus`, `EscrowError`     |
-| Enum variant         | `PascalCase`      | `Funded`, `RecipientMismatch`           |
-| Module               | `snake_case`      | `deals`, `subaccounts`                  |
-| Constant             | `SCREAMING_SNAKE` | `MAX_ACTIVE_DEALS`, `DEFAULT_EXPIRY_NS` |
-| Test function        | `test_<thing>`    | `test_accept_funded_deal_settles`       |
+| Thing                | Style             | Example                               |
+| -------------------- | ----------------- | ------------------------------------- |
+| Public function      | `snake_case`      | `validate_can_accept`, `with_deal`    |
+| Type / enum / struct | `PascalCase`      | `Deal`, `DealStatus`, `EscrowError`   |
+| Enum variant         | `PascalCase`      | `Funded`, `RecipientMismatch`         |
+| Module               | `snake_case`      | `deals`, `subaccounts`                |
+| Constant             | `SCREAMING_SNAKE` | `MAX_EXPIRED_BATCH`, `SWEEP_INTERVAL` |
+| Test function        | a sentence        | `finalize_twice_moves_no_more_funds`  |
 
-### Time variables — `_ns`
+### Time variables: `_ns`
 
 Time at the canister boundary is **always** nanoseconds:
 
@@ -107,13 +115,13 @@ Time at the canister boundary is **always** nanoseconds:
   `expires_at_ns`, `funded_at_ns`, `settled_at_ns`, …
 - **`_ms`** is reserved for FE-side conversions (in `../pandame/`); the
   canister never sees ms.
-- The IC native time source is `ic_cdk::api::time()` — already ns.
+- The IC native time source is `ic_cdk::api::time()`, already ns.
 
 ### `Option<T>` and `[] | [T]` Candid mapping
 
 Every Rust `Option<T>` becomes a `[] | [T]` in the generated Candid.
 On the FE side, `@dfinity/utils`'s `fromNullable` / `toNullable` is the
-canonical wrapper — always use those, never `value[0]`.
+canonical wrapper: always use those, never `value[0]`.
 
 ## Errors
 
@@ -127,7 +135,7 @@ Adding a new variant:
    explaining when it's emitted.
 2. Run `npm run did` so `escrow.did` reflects the new variant.
 3. Document the trigger condition + which call site emits it.
-4. **Do not remove or rename existing variants** — that's a Candid
+4. **Do not remove or rename existing variants**: that is a Candid
    breaking change.
 
 See [`patterns.md#errors`](./patterns.md#errors) for the full taxonomy.
@@ -140,7 +148,7 @@ See [`patterns.md#errors`](./patterns.md#errors) for the full taxonomy.
 tally + `Aborted` + a fixed auto-YES expiry rule landed in PR #41
 without a preceding RFC, and PR #113 replaced that rule with the
 per-deal `expiry_policy`; PR #41 also restructured the create / consent flow into
-the **commit-at-first-action** model — `fund_deal` was removed and
+the **commit-at-first-action** model: `fund_deal` was removed and
 money now moves on each party's first interaction with the deal):
 
 ```
@@ -187,7 +195,7 @@ flips to `Disputed`.
 
 `Settled`, `Refunded`, `Cancelled`, `Rejected`, `Aborted`,
 `ArbitratedSettled`, `ArbitratedRefunded` are terminal. `Disputed` is
-non-terminal — funds remain in the escrow subaccount until the dispute
+non-terminal: funds remain in the escrow subaccount until the dispute
 resolves.
 
 **Adding a new state or edge requires an [RFC](../governance.md#rfc-workflow).**
@@ -200,7 +208,7 @@ RFC-first.)
 
 1. **Is it a new public endpoint?** → `api/<area>/api.rs` (existing
    area) or, if it doesn't fit any existing area, surface a question
-   (rare — almost everything is a deal endpoint).
+   (rare: almost everything is a deal endpoint).
 2. **Is it a new business-logic function?** → `services/<area>.rs`
    (existing area).
 3. **Is it a new validator / state-machine check?** → `validation.rs`
@@ -213,8 +221,8 @@ RFC-first.)
    `api/<area>/{params,results,errors}.rs` (public) or
    `types/<area>.rs` (re-exported by api).
 7. **Is it a new internal type?** → `types/<area>.rs`.
-8. **Is it a new integration test?** → `tests/<flow>.rs` under
-   `src/escrow/tests/` — see [`patterns.md#integration-tests`](./patterns.md#integration-tests).
+8. **Is it a new integration test?** → `src/escrow/tests/it/<flow>.rs`,
+   declared in `main.rs`. See [`testing.md`](../testing.md).
 9. **Is it generated?** → don't create it by hand. Run the generator
    (`npm run did` for `escrow.did`).
 10. **None of the above?** → ask. Don't invent a folder.

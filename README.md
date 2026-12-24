@@ -7,7 +7,7 @@ An escrow engine for the [Internet Computer](https://internetcomputer.org/): a s
 **Why the Internet Computer.** The canister holds the funds itself, each deal in its own subaccount, and moves them with ICRC-1 / ICRC-2 calls: no bridge, no off-chain server, no keeper bot. On-chain timers handle expiry, the management canister's `raw_rand` draws the arbitrator panels, and any token whose ledger implements ICRC-1 and ICRC-2 works (deposits use `icrc2_transfer_from`), including chain-key tokens such as ckBTC, ckETH and ckUSDC.
 
 > [!WARNING]
-> Pre-1.0 and not audited. The staging canister is reinstalled on every deploy. Do not use it with funds you cannot afford to lose. See [What is not there yet](#what-is-not-there-yet).
+> Pre-1.0 and not audited. The staging canister can be reinstalled at any time, which wipes its deals. Do not use it with funds you cannot afford to lose. See [What is not there yet](#what-is-not-there-yet).
 
 ## How a deal works
 
@@ -16,7 +16,7 @@ An escrow engine for the [Internet Computer](https://internetcomputer.org/): a s
 3. **Sign.** Each party signs `Yes` (the deal went through) or `No` (it did not).
 4. **Outcome.** Both `Yes`: the recipient is paid. Both `No`: the payer is refunded. One of each: a dispute opens.
 5. **Dispute.** A panel drawn at random from a curated pool of arbitrators reviews the evidence and votes; the majority decides. Arbitrators can only release the funds to the recipient or refund the payer, never send them anywhere else.
-6. **Timeout.** When a funded deal expires, a timer resolves it with the rule of step 4, counting a party that never signed as `Yes`: a silent deal settles to the recipient, two `No` refund the payer, a `Yes` and a `No` open a dispute. So a payer who did not get what was promised must sign `No` before the deadline.
+6. **Timeout.** When a funded deal expires, a timer resolves it with the rule of step 4. What a party that never signed counts as is chosen by the creator and shown to the other party before it accepts: `Yes` by default, so a silent deal settles to the recipient and a payer who did not get what was promised must sign `No` before the deadline; or `No`, so silence refunds the payer; or a dispute.
 
 ```mermaid
 stateDiagram-v2
@@ -76,16 +76,6 @@ The flows are also drawn, with sequence and state diagrams, in [`docs/flows/`](d
 
 Standards implemented: ICRC-1 and ICRC-2 (token transfers and approvals, through the token's ledger), ICRC-7 (deals as NFTs) and ICRC-10 (supported-standards discovery).
 
-## Project guidelines and AI agent docs
+## Working on this repository
 
-This project follows strict development patterns. AI agents (Claude Code, Cursor, Copilot, Codex, …) and humans should start at the canonical entry point:
-
-- **[AGENTS.md](./AGENTS.md)**: universal entry for every AI agent.
-- **[CLAUDE.md](./CLAUDE.md)**: Claude-specific runtime layer (defers to AGENTS.md).
-- **[docs/ai/](./docs/ai/)**: long-form documentation:
-  - [`docs/ai/governance.md`](./docs/ai/governance.md): truth hierarchy, boundaries, capabilities, RFC workflow, meta-update rule.
-  - [`docs/ai/pr-and-ci.md`](./docs/ai/pr-and-ci.md): PR conventions, CI gates, local quality gates.
-  - [`docs/ai/backend/`](./docs/ai/backend/): Rust + IC + ICRC + state-machine + Candid conventions, structure, patterns.
-- **[docs/rfcs/](./docs/rfcs/)**: substantive design RFCs.
-- **[.agents/workflows/](./.agents/workflows/)**: operational runbooks (deploy, …).
-- **[.claude/rules/](./.claude/rules/)**: Claude-only quick-reference cards that defer to `docs/ai/`.
+Start from [`AGENTS.md`](./AGENTS.md), whether you are a person or an agent. It has the commands, the rules and a table of what to read before each kind of change; the pages behind it are in [`docs/ai/`](./docs/ai/README.md).

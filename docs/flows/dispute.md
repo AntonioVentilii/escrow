@@ -28,7 +28,7 @@ sequenceDiagram
 
     D->>E: open_dispute(deal_id)
     E->>E: select N arbitrators (eligible × score-weighted, raw_rand)
-    Note over E: Disputed — Evidence phase
+    Note over E: Disputed: Evidence phase
     Note over E: opener's signature stamped to No if Empty
 
     %% --- Evidence window (default 3 days) ---
@@ -44,7 +44,7 @@ sequenceDiagram
     Panel->>E: cast_vote(ConcludedCorrectly | IncorrectlyConcluded | Abstain)
     Note over E: Voting (latest-wins per arbitrator)
 
-    %% --- Finalize: anyone (non-anon) after voting deadline; sweep does it automatically ---
+    %% --- Finalize: a party or a panel member after the voting deadline; sweep does it automatically ---
     Note over E: voting_deadline_ns reached
     E->>E: tally_votes (quorum = floor(N/2)+1 non-abstain)
 
@@ -89,7 +89,7 @@ sequenceDiagram
     Note over E: ArbitratedSettled (Withdrawn)
 ```
 
-`withdraw_dispute({ proposal: None })` retracts a prior proposal. Mismatched proposals stay recorded silently — either side can amend until both align.
+`withdraw_dispute({ proposal: None })` retracts a prior proposal. Mismatched proposals stay recorded silently, either side can amend until both align.
 
 Once the proposals match, the agreement is final. If its payouts fail (the ledger is down), a new `withdraw_dispute` from either party, `finalize_dispute` or the housekeeping sweep finishes them, also after the evidence window.
 
@@ -116,7 +116,7 @@ stateDiagram-v2
 
 ## Notes
 
-- **Tip flows can't be disputed** — no bound counterparty. Returns `DisputeRequiresBoundRecipient`.
+- **Tip flows can't be disputed**, no bound counterparty. Returns `DisputeRequiresBoundRecipient`.
 - **Per-deal panel size** can be locked at `create_deal` time via `panel_size: Some(n)`, bounded by `[DisputeConfig.min_panel_size, DisputeConfig.max_panel_size]`. The locked value survives subsequent `update_config` changes.
 - **Waiting for arbitrators**: when a deal reaches expiry with a mixed tally and too few eligible arbitrators (active, the two parties excluded) to fill its panel, the deal stays `Funded` with its funds and `awaiting_arbitrators_since_ns` records the first attempt. The expiry sweep tries again on every round with the deal's panel size (its locked `panel_size`, or the canister default at that attempt when it has none), and opens the dispute as soon as enough arbitrators are registered, which clears the field. A party opening a dispute before expiry gets `InsufficientArbitrators` and can retry.
 - **Arbitrators must vote**: a round without a majority (too few votes, or a tie) decides nothing and moves no funds. Each arbitrator who did not vote or abstained is replaced by one drawn at random from the eligible pool, leaving out everyone who has already sat on this panel; the votes cast stay, and the panel votes again for one more voting window. The replaced arbitrators are listed in `replaced_arbitrators`. When nobody is left to draw, the silent ones keep their seat for the new round; the dispute stays open until a majority decides it.

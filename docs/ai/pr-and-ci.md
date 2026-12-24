@@ -1,19 +1,17 @@
 # PR & CI
 
-Everything an agent needs to open a green PR.
+Everything needed to open a green pull request. A pull request has one purpose and starts from `main`;
+work splits into parallel pull requests rather than a stack (rules 2 and 3 of the
+[code standard](code-standard.md)).
 
 ## 1. PR title
 
-The repo follows [Conventional Commits](https://www.conventionalcommits.org/).
-Recent merged history (from `git log` on `main`) — use as templates:
+[Conventional Commits](https://www.conventionalcommits.org/): `verb(scope): description`. The scope is
+optional but wanted, and the title becomes a line of the changelog. From the history:
 
-- `chore: bump version to 0.0.3`
-- `chore(ci): bump setup-node and add release helper (#25)`
-- `fix(clippy): restore allow_attributes = deny (main still has allow) (#24)`
-- `chore: bump version to 0.0.2`
-- `ci(release): add Release workflow (#23)`
-
-Pattern: `verb(scope)?: description` — scope optional but encouraged.
+- `fix(disputes): record the ledger fee each panel transfer actually paid`
+- `perf(storage): index deals and disputes so calls and sweeps stop scanning every deal`
+- `ci(checks): cache cargo in the lint job`
 
 ### Verbs
 
@@ -34,8 +32,8 @@ Pattern: `verb(scope)?: description` — scope optional but encouraged.
 Single word or comma-separated list of affected areas. Use the existing
 vocabulary so it shows up grouped in changelogs:
 
-- `deals`, `icrc7`, `admin`, `reliability`, `validation`, `ledger`,
-  `subaccounts`, `housekeeping`, `cargo-deps`, `cargo-deps-dev`,
+- `deals`, `disputes`, `fees`, `icrc7`, `admin`, `reliability`, `storage`,
+  `validation`, `ledger`, `housekeeping`, `scripts`, `checks`, `release`, `cargo-deps`, `cargo-deps-dev`,
   `github-actions`, `clippy`, `rfc`, `ai` (for `docs/ai/**` updates).
 
 If you introduce a new scope, keep it short and lowercase, no spaces.
@@ -52,11 +50,10 @@ feat(deals)!: rename DealView field `metadata` to `details`
 …and add a `BREAKING CHANGE:` block in the body explaining what
 callers (currently: PandaMe) need to do.
 
-The Candid interface is contractual — adding variants / fields is
-backward-compatible, removing or renaming is not. Anything in the
-"breaking" category requires the user to opt in explicitly.
+A breaking change needs the owner first
+([`governance.md`](governance.md#what-needs-the-owner-first)).
 
-## 2. PR body — template
+## 2. PR body: template
 
 Honor [`.github/pull_request_template.md`](../../.github/pull_request_template.md):
 
@@ -78,24 +75,20 @@ Rules:
 
 - **All three sections are required.** Don't leave them empty. Even tiny PRs benefit from one bullet per section.
 - **Use the exact section headings** (`# Motivation`, `# Changes`, `# Tests`).
-- **Do not hard-wrap lines.** Write one line per paragraph or list item and let the GitHub renderer wrap. Hard-wrapping at ~80 columns (a default many models fall back to) breaks rendering inside lists, blockquotes, and tables, and makes later edits in the GitHub UI ugly. This applies to the PR body only — source files still follow `rustfmt.toml`.
-- **Atomicity statement** if the PR touches more than one logical thing — add a one-liner explaining why they belong together. If you can't, split.
-- **Mention RFC numbers** in `# Motivation` whenever the PR implements a piece of an accepted RFC (e.g. "Implements step 2 of RFC-001 — dispute resolution.").
+- **Do not hard-wrap lines.** Write one line per paragraph or list item and let the GitHub renderer wrap. Hard-wrapping at ~80 columns (a default many models fall back to) breaks rendering inside lists, blockquotes, and tables, and makes later edits in the GitHub UI ugly. This applies to the PR body only: source files still follow `rustfmt.toml`.
+- **Mention RFC numbers** in `# Motivation` whenever the PR implements a piece of an accepted RFC (e.g. "Implements step 2 of RFC-001, dispute resolution.").
 - **Mention `docs/ai/` updates** under `# Changes` whenever the [meta-update rule](./governance.md#meta-update-rule) fired.
 - **For Candid-breaking changes**, include a `BREAKING CHANGE:` block in `# Changes` listing the field / variant that changed and what callers must do.
 - **For changes that need a coordinated frontend update**, call out the matching PandaMe PR in `# Motivation` so a reviewer can sequence the deploy.
 
-## 3. Atomicity
+## 3. One purpose
 
-One logical change per PR. If you catch yourself writing
-"and also" / "while I was here" / "I noticed that" in the body, split.
+Rule 2 decides: a title that needs an "and" is two pull requests. Two cases that come up here:
 
-| Anti-pattern                              | Do this instead                                                                           |
-| ----------------------------------------- | ----------------------------------------------------------------------------------------- |
-| "Add Disputed status and arbitrator pool" | PR 1: `feat(deals): add Disputed status + transition`. PR 2: `feat: arbitrator registry`. |
-| "Fix bug Y and update unrelated docs"     | Two PRs.                                                                                  |
-| "Refactor 5 services into shared `Foo`"   | PR 1: introduce `Foo` + migrate 1 caller. PR 2..N: migrate the others.                    |
-| "New endpoint + run `npm run did`"        | One PR — the regenerated `escrow.did` belongs together with the source.                   |
+| Change                                  | How to split it                                                             |
+| --------------------------------------- | --------------------------------------------------------------------------- |
+| A new endpoint and its `escrow.did`     | One pull request: the generated file belongs with its source.               |
+| A shared helper and the callers to move | One, when they are all the same duplicate. The helper alone proves nothing. |
 
 ## 4. Local quality gates
 
@@ -137,10 +130,10 @@ queue it can't commit, so it fails and you run `npm run format` locally. The app
 | -------------------- | --------------------- | ----------------------------------------------------------- |
 | `checks.yml`         | `format`              | `npm run format`; commits the changes on a pull request.    |
 | `checks.yml`         | `lint`                | `npm run lint` (prettier `--check` + clippy + did/sh/yaml). |
-| `checks.yml`         | `checks-pass`         | Aggregator — must be green to merge.                        |
+| `checks.yml`         | `checks-pass`         | Aggregator, required to merge.                              |
 | `tests.yml`          | `unit`                | `npm run test:unit`.                                        |
 | `tests.yml`          | `integration`         | `npm run test:integration` (`pocket-ic`).                   |
-| `tests.yml`          | `tests-pass`          | Aggregator — must be green to merge.                        |
+| `tests.yml`          | `tests-pass`          | Aggregator, required to merge.                              |
 | `release-please.yml` | release-please        | On every push to `main`: keeps the release PR up to date.   |
 | `release.yml`        | wasm, candid, release | When a GitHub Release is published: attaches wasm + candid. |
 
@@ -149,12 +142,28 @@ because they cover the whole repo. The `tests` workflow runs too,
 but a doc-only change can't break it (no Rust source touched), so it
 passes trivially.
 
+The `lint` job also builds the canister and compares its interface with `escrow.did` (`scripts/did.sh --check`): a change to an endpoint or a Candid type, doc comments included, fails until `npm run did` is committed.
+
 Two rules keep the jobs from hanging on setup:
 
 - Every job sets `timeout-minutes`, so a stuck step fails instead of running until GitHub cancels it.
-- Jobs that only build and test (including the release wasm build) call `./.github/actions/prepare` with `lint-tools: 'false'`: they skip shfmt, cargo-binstall, cargo-sort, zizmor and yq. The release wasm build installs only cargo-binstall and ic-wasm, through `scripts/setup`. Steps that run `cargo-binstall` get `GITHUB_TOKEN`, because without it the tool hits GitHub's anonymous API limit and retries with no upper bound.
+- Jobs that only build and test (including the release wasm build) call `./.github/actions/prepare` with `lint-tools: 'false'`: they skip shfmt, cargo-binstall, cargo-sort, zizmor, candid-extractor and yq. The release wasm build installs only cargo-binstall and ic-wasm, through `scripts/setup`. Steps that run `cargo-binstall` get `GITHUB_TOKEN`, because without it the tool hits GitHub's anonymous API limit and retries with no upper bound.
 
 The `lint` job restores `~/.cargo/registry`, `~/.cargo/git` and `target` (key: `Cargo.lock`, every `Cargo.toml` and `rust-toolchain.toml`, since a manifest can change dependency features without touching the lock) so clippy does not rebuild every dependency, and only a push to `main` saves them (`actions/cache/restore` and `actions/cache/save`, as in icdc-core): no pull request, queue or tag run can write a cache that a later run restores. Never use plain `actions/cache` here: it saves on every run, and zizmor's cache-poisoning audit fails on a workflow that also runs on tags.
+
+### What lint refuses
+
+Besides formatting, clippy, shellcheck and zizmor, `npm run lint` holds a few limits at the level the code had when they were added. They only tighten: a pull request that brings a number down lowers its limit too, and none is ever raised.
+
+| Check                          | Limit                                                                                                            |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `clippy.toml`                  | Lines, arguments and complexity of a function. Complexity is checked on the canister, not on the tests.          |
+| `scripts/lint.rust.sh`         | No `unwrap()`, `panic!`, `unreachable!`, `todo!` or `unimplemented!` in the canister.                            |
+| `scripts/lint.size.sh`         | 500 lines per Rust file, except the listed files, which may only shrink.                                         |
+| `scripts/lint.duplication.sh`  | The share of duplicated Rust lines (`.jscpd.json`).                                                              |
+| `scripts/lint.dead.sh`         | No public item that only its own unit tests use.                                                                 |
+| `scripts/lint.suppressions.sh` | The number of silenced lints, and no skipped test.                                                               |
+| `scripts/lint.dashes.sh`       | No em dash, and no en dash between spaces (rule 14), except the files counted in `scripts/lint.dashes.baseline`. |
 
 ### Releases
 
@@ -190,10 +199,10 @@ release branch on every run, so a formatted copy would not survive.
   merge queue, or a workflow file): run `npm run format` locally and push
   the formatting changes. Don't bypass with `cargo fmt -- --check` overrides.
 - **`lint` failed** → run `npm run lint` locally. Common catches:
-  - `clippy::*` warnings — fix the code, don't `#[allow(...)]` the lint.
-  - Stale `escrow.did` — run `npm run did` and commit the regenerated
-    file alongside the source change.
-  - Shell script style — `scripts/lint.sh` runs on `scripts/**/*.sh`.
+  - `clippy::*` warnings: fix the code. `#[allow(...)]` is refused by a lint; when a
+    suppression really is needed, use `#[expect(...)]` with a reason.
+  - A `Result` type in `escrow.did`: give the endpoint a named result enum.
+  - Shell scripts: `shellcheck` runs on every script git tracks.
 - **`unit` / `integration` failed** → reproduce locally with
   `npm run test` / `npm run test:integration`. Don't `#[ignore]` to
   go green; either fix the code or fix the test.
@@ -206,7 +215,7 @@ release branch on every run, so a formatted copy would not survive.
   `git commit --amend` after pushing. Don't rebase a PR onto `main` to
   "tidy history".
 - **What counts as "the user explicitly asks":** the user names the
-  operation directly — any unambiguous phrasing works. Examples that
+  operation directly; any unambiguous phrasing works. Examples that
   count: "force-push", "force push", "push --force", "push -f",
   "amend", "amend the commit", "git commit --amend", "rebase",
   "git rebase", "rewrite history", "rewrite the history". Selecting
@@ -233,11 +242,11 @@ release branch on every run, so a formatted copy would not survive.
 ## 8. CODEOWNERS auto-routing
 
 [`.github/CODEOWNERS`](../../.github/CODEOWNERS) routes reviews. Agents
-do not assign reviewers — the file does it.
+do not assign reviewers: the file does it.
 
 ## 9. Cross-repo coordination (PandaMe)
 
-[`../pandame/`](../../pandame/) is the SvelteKit frontend. It pulls
+[`../pandame/`](https://github.com/RetroPandaClub/pandame) is the SvelteKit frontend. It pulls
 this canister's `escrow.did` via its own `npm run did` script.
 Coordinate when:
 
@@ -249,7 +258,7 @@ Coordinate when:
    then immediately open the matching `../pandame/` PR.
 3. **Adding a new error variant**. PandaMe's `escrow.canister.ts`
    `unwrap()` helper just renders whatever shape it gets, so this
-   never breaks the build — but consumers may want to handle the new
+   never breaks the build, but consumers may want to handle the new
    variant explicitly.
 
 If your escrow PR requires a PandaMe PR, name it in

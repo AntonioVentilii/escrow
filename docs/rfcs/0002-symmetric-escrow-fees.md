@@ -1,17 +1,17 @@
-# RFC-002 — Symmetric escrow fees + dispute reserve
+# RFC-002: Symmetric escrow fees + dispute reserve
 
-| Field   | Value                                                                                                                                       |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Author  | @antonioventilii                                                                                                                            |
-| Created | 2026-05-14                                                                                                                                  |
-| Status  | Implemented                                                                                                                                 |
-| Targets | escrow `v0.1.x` (next minor — adds Candid types + a `Config` field; backward-compatible deserialisation for existing `v0.0.5` stable state) |
-| Related | [RFC-001](./0001-dispute-resolution.md) (dispute resolution + arbitrators)                                                                  |
+| Field   | Value                                                                                                                                      |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Author  | @antonioventilii                                                                                                                           |
+| Created | 2026-05-14                                                                                                                                 |
+| Status  | Implemented                                                                                                                                |
+| Targets | escrow `v0.1.x` (next minor: adds Candid types + a `Config` field; backward-compatible deserialisation for existing `v0.0.5` stable state) |
+| Related | [RFC-001](./0001-dispute-resolution.md) (dispute resolution + arbitrators)                                                                 |
 
 > **What is this RFC?** A design proposal that has to be agreed before
 > any implementation lands. Each "Open question" in the document is a
 > decision the implementation depends on. Once accepted, the
-> implementation is split across multiple atomic PRs — see
+> implementation is split across multiple atomic PRs, see
 > [Implementation plan](#implementation-plan).
 
 ---
@@ -21,7 +21,7 @@
 1. [Problem statement](#problem-statement)
 2. [Goals & non-goals](#goals--non-goals)
 3. [Proposed types](#proposed-types)
-4. [Proposed flow — bound deals](#proposed-flow--bound-deals)
+4. [Proposed flow: bound deals](#proposed-flow-bound-deals)
 5. [Proposed Candid surface](#proposed-candid-surface)
 6. [Decision log](#decision-log)
 7. [Implementation plan](#implementation-plan)
@@ -48,13 +48,13 @@ The current canister has three fee-related defects that compound:
 2. **Asymmetric dispute cost**. Today the arbitration fee comes out
    of `deal.amount` only when `open_dispute` fires; whoever opens the
    dispute and the deal's nominal recipient are exposed to a haircut
-   they didn't agree to upfront. There is no symmetry — the payer's
+   they didn't agree to upfront. There is no symmetry: the payer's
    `deal.amount` carries the entire dispute economics. The receiver
    only sees the cost if the dispute resolves in their favour and
    their payout is reduced.
 
 3. **No operator revenue**. The escrow canister currently keeps `0`
-   on every terminal state. There is no "service fee" knob — every
+   on every terminal state. There is no "service fee" knob: every
    ledger fee burned is also a real cost the operator absorbs in
    cycles + ledger fees they implicitly pay (canister-owned
    subaccount). For a production deployment we need a configurable
@@ -67,7 +67,7 @@ snapshot captured at `create_deal` time**, locking in:
 - The per-party dispute reserve (`DC/2`) both parties pre-commit and which is fully
   refunded on happy paths, or fans out to the arbitrator panel on disputes.
 - The reduced-fee percentage on out-of-band withdrawals (`withdraw_fee_pct` snapshot).
-- The ledger fee at create time (snapshot for audit only — arithmetic always re-queries
+- The ledger fee at create time (snapshot for audit only: arithmetic always re-queries
   the live `icrc1_fee`).
 
 The snapshot pattern is identical to the precedent set by `Deal.panel_size`
@@ -100,16 +100,16 @@ retroactively alter in-flight deals.
 ### Out of scope
 
 - Per-token escrow-fee overrides (everything denominated in the deal's
-  token; `Config.escrow_fee` is a single value used for any token —
+  token; `Config.escrow_fee` is a single value used for any token:
   callers operating with non-ICP tokens may need to adjust).
 - Frontend coordination (the PandaMe repo will be updated in a
   follow-up PR per the cross-repo coordination rule in
   [`docs/ai/pr-and-ci.md`](../ai/pr-and-ci.md)).
-- A platform-wide treasury / sweeper — `EF` accumulates in each
+- A platform-wide treasury / sweeper: `EF` accumulates in each
   deal's escrow subaccount (one `EF` worth per terminal deal) and
   is left there for controllers to sweep manually. A dedicated
   treasury mechanism is a separate concern.
-- Per-outcome fee rates (settled vs rejected vs expired) — per
+- Per-outcome fee rates (settled vs rejected vs expired): per
   [Q2](#q2-penalty-vs-escrow-fee), v1 uses a single `EF` for every
   terminal state. Differentiated rates can be added later by
   expanding `Config.escrow_fee` from `u128` to a struct.
@@ -124,7 +124,7 @@ pub struct DealFees {
     /// Escrow service fee in the deal's token. Charged on EVERY
     /// terminal state (`Settled`, `Refunded`, `Cancelled`, `Rejected`,
     /// `ArbitratedSettled`, `ArbitratedRefunded`). Snapshot of
-    /// `Config.escrow_fee` at `create_deal` time. Locked — subsequent
+    /// `Config.escrow_fee` at `create_deal` time. Locked: subsequent
     /// `update_config` does not retroactively alter this.
     pub escrow_fee: u128,
 
@@ -145,7 +145,7 @@ pub struct DealFees {
     /// Snapshot of `DisputeConfig.withdraw_fee_pct` at create time.
     pub withdraw_fee_pct: u32,
 
-    /// Ledger `icrc1_fee` value at create time. RECORD ONLY — never
+    /// Ledger `icrc1_fee` value at create time. RECORD ONLY, never
     /// used for arithmetic. Every actual transfer re-queries the
     /// live fee via `ledger::fee`. Snapshotted so the audit trail
     /// can answer "what was the user shown at create time?" even
@@ -201,22 +201,22 @@ AmountBelowMinimum { min: u128 },
 DisputeReserveRequired,
 ```
 
-## Proposed flow — bound deals
+## Proposed flow: bound deals
 
 The flow below covers shape #3 from
 [`src/escrow/README.md#deal-lifecycle`](../../src/escrow/README.md#deal-lifecycle)
-(bound deal — both parties known) for both sub-cases. The numbers
+(bound deal, both parties known) for both sub-cases. The numbers
 referenced in the tables are in the symbols defined in
 [Q3](#q3-minimum-viable-amount).
 
-### Case 3a — Payer-creator
+### Case 3a: Payer-creator
 
-1. **Create** — payer calls `create_deal({ payer = self, recipient = R, amount = A })`.
+1. **Create**: payer calls `create_deal({ payer = self, recipient = R, amount = A })`.
    Canister snapshots `DealFees`, allocates a subaccount, status =
    `Created`, `payer_consent = Accepted`, `recipient_consent = Pending`.
    No ledger calls. No funds move.
 
-2. **Consent** — receiver `R` calls `consent_deal(deal_id)`. Canister
+2. **Consent**: receiver `R` calls `consent_deal(deal_id)`. Canister
    does `icrc2_transfer_from(R → escrow_sub, DC/2)`. Receiver must
    have approved `DC/2 + ledger_fee` beforehand. On success:
    `recipient_consent = Accepted`, status stays `Created`. On failure
@@ -225,22 +225,22 @@ referenced in the tables are in the symbols defined in
    - Alternative: receiver calls `reject_deal(deal_id)` → status =
      `Rejected` (terminal), nothing moved, no fees.
 
-3. **Fund** — payer calls `fund_deal(deal_id)`. Canister does
+3. **Fund**: payer calls `fund_deal(deal_id)`. Canister does
    `icrc2_transfer_from(payer → escrow_sub, A + DC/2 + ledger_fee)`
    so the subaccount ends with `A + DC + ledger_fee` (enough to
    cover the outgoing transfer on accept). Payer must have approved
    `A + DC/2 + 2 × ledger_fee` beforehand. Status → `Funded`.
 
-4. **Accept** — receiver `R` calls `accept_deal(deal_id)`. Canister
+4. **Accept**: receiver `R` calls `accept_deal(deal_id)`. Canister
    fans out 3 transfers from `escrow_sub`:
-   - To recipient `R`: `A − EF` (single transfer combining settlement + DC/2 refund? — see [Q5](#q5-accept-transfer-fan-out))
+   - To recipient `R`: `A − EF` (single transfer combining settlement + DC/2 refund? See [Q5](#q5-accept-transfer-fan-out))
    - To payer: `DC/2 − ledger_fee`
    - Refund of receiver's DC/2: bundled into the recipient transfer per Q5
      Status → `Settled`. Canister retains `EF` in its main account.
 
-### Case 3b — Receiver-creator
+### Case 3b: Receiver-creator
 
-1. **Create** — receiver calls `create_deal({ payer = P, recipient = self, amount = A })`.
+1. **Create**: receiver calls `create_deal({ payer = P, recipient = self, amount = A })`.
    Same snapshot + subaccount, status = `Created`,
    `recipient_consent = Accepted`, `payer_consent = Pending`. **Plus**
    the canister does `icrc2_transfer_from(receiver → escrow_sub, DC/2)`
@@ -248,26 +248,26 @@ referenced in the tables are in the symbols defined in
    beforehand. If the transfer fails the deal is not created
    (atomic with the create).
 
-2. **Consent** — payer `P` calls `consent_deal(deal_id)`. No money
-   movement on this step in 3b — the payer's reserve is deposited
+2. **Consent**: payer `P` calls `consent_deal(deal_id)`. No money
+   movement on this step in 3b: the payer's reserve is deposited
    together with the deal amount in step 3. Sets `payer_consent =
 Accepted`. (Step is optional; `fund_deal` auto-sets the consent.)
 
-3. **Fund** — payer calls `fund_deal(deal_id)`. Same as 3a step 3 —
+3. **Fund**: payer calls `fund_deal(deal_id)`. Same as 3a step 3:
    `icrc2_transfer_from(payer → escrow_sub, A + DC/2 + ledger_fee)`.
 
-4. **Accept** — same as 3a step 4.
+4. **Accept**: same as 3a step 4.
 
 ### Terminal states + fee accounting
 
-| Terminal state                       | Recipient receives                                   | Payer receives                          | Receiver reserve refund                       | Escrow operator keeps                            |
-| ------------------------------------ | ---------------------------------------------------- | --------------------------------------- | --------------------------------------------- | ------------------------------------------------ |
-| `Settled`                            | `A − EF − ledger_fee` (combined with reserve refund) | `DC/2 − ledger_fee`                     | included in recipient transfer                | `EF`                                             |
-| `Refunded` (expiry / `reclaim_deal`) | —                                                    | `A + DC/2 − EF − ledger_fee` (combined) | `DC/2 − ledger_fee`                           | `EF`                                             |
-| `Cancelled` (before fund)            | —                                                    | — (nothing in escrow if no consent yet) | `DC/2 − ledger_fee` if receiver had consented | `0` (operator absorbs the outgoing `ledger_fee`) |
-| `Rejected`                           | —                                                    | (payer hadn't funded yet)               | `DC/2 − ledger_fee` if receiver had consented | `0` (operator absorbs the outgoing `ledger_fee`) |
-| `ArbitratedSettled`                  | `A + U/2 − (k + 1) × ledger_fee`                     | `U/2 − ledger_fee`                      | included in recipient transfer                | nothing; the panel gets `DC − U`                 |
-| `ArbitratedRefunded`                 | `U/2 − ledger_fee`                                   | `A + U/2 − (k + 1) × ledger_fee`        | included in recipient transfer                | nothing; the panel gets `DC − U`                 |
+| Terminal state                       | Recipient receives                                   | Payer receives                             | Receiver reserve refund                       | Escrow operator keeps                            |
+| ------------------------------------ | ---------------------------------------------------- | ------------------------------------------ | --------------------------------------------- | ------------------------------------------------ |
+| `Settled`                            | `A − EF − ledger_fee` (combined with reserve refund) | `DC/2 − ledger_fee`                        | included in recipient transfer                | `EF`                                             |
+| `Refunded` (expiry / `reclaim_deal`) | none                                                 | `A + DC/2 − EF − ledger_fee` (combined)    | `DC/2 − ledger_fee`                           | `EF`                                             |
+| `Cancelled` (before fund)            | none                                                 | none (nothing in escrow if no consent yet) | `DC/2 − ledger_fee` if receiver had consented | `0` (operator absorbs the outgoing `ledger_fee`) |
+| `Rejected`                           | none                                                 | (payer hadn't funded yet)                  | `DC/2 − ledger_fee` if receiver had consented | `0` (operator absorbs the outgoing `ledger_fee`) |
+| `ArbitratedSettled`                  | `A + U/2 − (k + 1) × ledger_fee`                     | `U/2 − ledger_fee`                         | included in recipient transfer                | nothing; the panel gets `DC − U`                 |
+| `ArbitratedRefunded`                 | `U/2 − ledger_fee`                                   | `A + U/2 − (k + 1) × ledger_fee`           | included in recipient transfer                | nothing; the panel gets `DC − U`                 |
 
 > **Arbitrated rows:** the panel is paid out of the two reserves, never
 > out of `A`. `k` is the number of arbitrators paid and `U` is the part
@@ -282,7 +282,7 @@ Accepted`. (Step is optional; `fund_deal` auto-sets the consent.)
 > **Note:** `Cancelled` and `Rejected` are pre-funding terminations
 > and are callable by either party (`validate_can_cancel` /
 > `validate_can_reject` accept both payer and recipient). The
-> operator therefore does NOT charge `EF` on these paths — doing
+> operator therefore does NOT charge `EF` on these paths: doing
 > so would unfairly penalise the non-rejecting side when the other
 > party initiates termination after a `DC/2` deposit (RFC-002 §
 > Q5). The operator's revenue model fires only on post-funding
@@ -295,7 +295,7 @@ Accepted`. (Step is optional; `fund_deal` auto-sets the consent.)
 
 ## Proposed Candid surface
 
-All changes are **additive** — existing fields stay in place with
+All changes are **additive**: existing fields stay in place with
 the same types. No client breakage.
 
 ```diff
@@ -330,11 +330,11 @@ the same types. No client breakage.
 
 `consent_deal` becomes an `async` update method that performs an
 ICRC-2 `transfer_from` against the caller. The Candid signature
-doesn't change — only the runtime behaviour.
+doesn't change, only the runtime behaviour.
 
 ## Decision log
 
-### Q1 — When does the receiver deposit `DC/2`?
+### Q1: When does the receiver deposit `DC/2`?
 
 **Options considered:** at consent / at accept / new "engage" step.
 
@@ -342,7 +342,7 @@ doesn't change — only the runtime behaviour.
 an `async` update method that performs `icrc2_transfer_from(receiver
 → escrow_sub, DC/2)`. Rationale:
 
-- Consent stops being free — it becomes the receiver's
+- Consent stops being free: it becomes the receiver's
   capital commitment.
 - The dispute window (between `Funded` and `Settled`) always has
   the full `DC` available, since both halves are committed before
@@ -350,10 +350,10 @@ an `async` update method that performs `icrc2_transfer_from(receiver
 - Avoids inventing a new `Engaged` lifecycle state.
 
 In case 3b (receiver-creator), the receiver's reserve is deposited
-inside `create_deal` itself — same approval-then-transfer-from
+inside `create_deal` itself: same approval-then-transfer-from
 pattern, atomic with creation.
 
-### Q2 — Penalty vs escrow fee
+### Q2: Penalty vs escrow fee
 
 **Options considered:** separate `PF` and `EF` / unified.
 
@@ -361,7 +361,7 @@ pattern, atomic with creation.
 The "penalty fee" framing is dropped entirely; an early rejection
 costs the same as a successful settlement. Rationale:
 
-- Cleaner economic model — one knob to tune, easier to explain
+- Cleaner economic model: one knob to tune, easier to explain
   to users ("you used the escrow, you pay").
 - Removes the perverse incentive to keep the deal "open" purely
   to avoid penalty.
@@ -379,7 +379,7 @@ their dispute reserves (see the arbitrated rows of that table). The
 "every terminal state" wording in the problem statement and the
 proposed types above is the original proposal, kept for history.
 
-### Q3 — Minimum viable amount
+### Q3: Minimum viable amount
 
 **Decision:** `validate_create` rejects deals where `amount` is
 not strictly greater than the larger of the happy-path floor
@@ -410,7 +410,7 @@ Mirrors the existing `AmountTooSmallForArbitration` check in
 time, where it can also reject sub-`EF` deals before any
 ledger interaction happens.
 
-### Q4 — Expiry handling
+### Q4: Expiry handling
 
 **Options considered:** rejection-like / auto-refund-with-fee /
 auto-settle.
@@ -426,14 +426,14 @@ halves to their respective owners. Rationale:
 - "Auto-settle on expiry" can be added later as an opt-in per-deal
   flag if a use-case demands it.
 
-### Q5 — Accept transfer fan-out
+### Q5: Accept transfer fan-out
 
 How many ICRC-1 transfers does `execute_accept` issue?
 
 **Options:**
 
-- A: 3 transfers — recipient (`A − EF − ledger_fee`), payer-reserve-refund (`DC/2 − ledger_fee`), receiver-reserve-refund (`DC/2 − ledger_fee`). 3 ledger fees burned.
-- B: 2 transfers — recipient receives `A − EF − ledger_fee + DC/2` combined, payer-reserve refunded separately. 2 ledger fees burned.
+- A: 3 transfers: recipient (`A − EF − ledger_fee`), payer-reserve-refund (`DC/2 − ledger_fee`), receiver-reserve-refund (`DC/2 − ledger_fee`). 3 ledger fees burned.
+- B: 2 transfers: recipient receives `A − EF − ledger_fee + DC/2` combined, payer-reserve refunded separately. 2 ledger fees burned.
 
 **Decision: B (combined).** Receiver receives one transfer of `A − EF + DC/2 − ledger_fee`
 (their settlement + their own reserve refund, minus one ledger fee
@@ -443,7 +443,7 @@ path. Bookkeeping-wise the receiver "absorbs" two notional fees
 (`EF` and the LF on the combined transfer), but only one real LF is
 charged to the ledger.
 
-### Q6 — Snapshot drift between create and runtime
+### Q6: Snapshot drift between create and runtime
 
 If `Config.escrow_fee` changes after `create_deal` but before
 terminal state, which value applies?
@@ -464,12 +464,12 @@ out of `EF`.
 This RFC accepts that the implementation lands across multiple PRs
 referencing RFC-002 in their commit body. Recommended split:
 
-| #               | Title                                                                   | Scope                                                                                                                                                                                                                                                                                                                                                      |
-| --------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **1 (this PR)** | `feat(fees): RFC-002 foundation — escrow fee + DealFees snapshot`       | RFC document; `DealFees` + `Config.escrow_fee` types; `validate_create` min-amount check; snapshot on create; settle/refund/expiry fee accounting (the bug fix); legacy fallback for pre-snapshot deals; updated unit tests; Candid regen; docs. **Does not** change `consent_deal` to async or introduce the two-sided reserve flow — those gate on PR-2. |
-| 2               | `feat(fees): two-sided dispute reserve via consent_deal (RFC-002)`      | `consent_deal` becomes async + ICRC-2 flow. `fund_deal` pulls `A + DC/2 + LF`. `accept_deal` fans out per Q5. Receiver-creator deposits DC/2 inside `create_deal`. New error variants. Integration tests with a real ledger.                                                                                                                               |
-| 3               | `feat(disputes): consume deal.fees.dispute_reserve_per_party (RFC-002)` | Dispute open/finalize/withdraw read `DC` from snapshot. Removes the runtime `compute_arbitration_fee` call at open time.                                                                                                                                                                                                                                   |
-| 4               | `feat(pandame): UI for symmetric escrow fees (RFC-002)`                 | In `../pandame/` — `createAndFundDeal` approves `A + DC/2 + 2*LF`. `consentDeal` does approve + canister call. `DealView.fees` rendered in deal cards.                                                                                                                                                                                                     |
+| #               | Title                                                                   | Scope                                                                                                                                                                                                                                                                                                                                                     |
+| --------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1 (this PR)** | `feat(fees): RFC-002 foundation: escrow fee + DealFees snapshot`        | RFC document; `DealFees` + `Config.escrow_fee` types; `validate_create` min-amount check; snapshot on create; settle/refund/expiry fee accounting (the bug fix); legacy fallback for pre-snapshot deals; updated unit tests; Candid regen; docs. **Does not** change `consent_deal` to async or introduce the two-sided reserve flow: those gate on PR-2. |
+| 2               | `feat(fees): two-sided dispute reserve via consent_deal (RFC-002)`      | `consent_deal` becomes async + ICRC-2 flow. `fund_deal` pulls `A + DC/2 + LF`. `accept_deal` fans out per Q5. Receiver-creator deposits DC/2 inside `create_deal`. New error variants. Integration tests with a real ledger.                                                                                                                              |
+| 3               | `feat(disputes): consume deal.fees.dispute_reserve_per_party (RFC-002)` | Dispute open/finalize/withdraw read `DC` from snapshot. Removes the runtime `compute_arbitration_fee` call at open time.                                                                                                                                                                                                                                  |
+| 4               | `feat(pandame): UI for symmetric escrow fees (RFC-002)`                 | In `../pandame/`: `createAndFundDeal` approves `A + DC/2 + 2*LF`. `consentDeal` does approve + canister call. `DealView.fees` rendered in deal cards.                                                                                                                                                                                                     |
 
 ## Migration
 
@@ -480,7 +480,7 @@ RFC drops backward-compat for legacy snapshots entirely:
 
 - `Deal.fees: DealFees` is required (not `Option`-wrapped). Any
   pre-snapshot stable state that lacks the field fails to
-  deserialise on `post_upgrade` — by design.
+  deserialise on `post_upgrade`: by design.
 - `Config.escrow_fee: u128` is required, with a `Default` impl
   that supplies `DEFAULT_ESCROW_FEE` on fresh deployments.
 
@@ -505,6 +505,6 @@ reinstall. The rule now lives in
   may need a follow-up).
 - A treasury / sweeper canister to collect `EF` into an external account.
 - Per-outcome fee rates (e.g. higher `EF` on rejection); deferred per Q2.
-- Frontend changes (`../pandame/`) — separate PR per the cross-repo
+- Frontend changes (`../pandame/`): separate PR per the cross-repo
   coordination rule in [`docs/ai/pr-and-ci.md`](../ai/pr-and-ci.md).
 - Auto-settle on expiry (per-deal opt-in flag); deferred per Q4.

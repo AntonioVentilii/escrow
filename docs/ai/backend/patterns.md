@@ -1,61 +1,46 @@
-# Backend Patterns
+# Backend patterns
 
-Idiomatic patterns for the Rust escrow canister as it lives in this
-repo. If a pattern here disagrees with code in `src/`, the code wins
-(truth hierarchy in [`../governance.md`](../governance.md)). Update
-this page in the same PR — that's the
-[meta-update rule](../governance.md#meta-update-rule).
+The patterns the canister uses. If one disagrees with the code, the code wins: fix this page in the same
+pull request ([meta-update rule](../governance.md#meta-update-rule)).
 
 ## The 4-layer call shape
 
 Every public update flow looks like this:
 
 ```rust
-// 1. api/deals/api.rs — public Candid signature.
-#[ic_cdk::update(guard = "caller_is_not_anonymous")]
-async fn accept_deal(args: AcceptDealArgs) -> AcceptDealResult {
-    services::deals::accept_deal(msg_caller(), args).await.into()
+// 1. api/deals/api.rs: the public Candid signature.
+#[update(guard = "caller_is_not_anonymous")]
+pub async fn reject_deal(RejectDealArgs { deal_id }: RejectDealArgs) -> RejectDealResult {
+    services::deals::reject(msg_caller(), deal_id, time())
+        .await
+        .into()
 }
 
-// 2. services/deals.rs — business logic, returns Result<T, EscrowError>.
-pub async fn accept_deal(
-    caller: Principal,
-    args: AcceptDealArgs,
-) -> Result<DealView, EscrowError> {
-    let deal = memory::get_deal(args.deal_id).ok_or(EscrowError::NotFound)?;
-    validation::validate_can_accept(&deal, caller, &args.claim_code)?;
-
-    // …mutate via memory::with_deal, then issue the ledger call.
+// 2. services/deals.rs: the flow. Validate, lock, move money, store.
+pub async fn reject(caller: Principal, deal_id: DealId, now: u64) -> Result<DealView, EscrowError> {
+    let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
+    let is_payer = validation::validate_can_reject(&deal, caller)?;
+    let _lock = lock_deal(deal_id)?;
+    execute_terminate_with_reject(deal_id, caller, now, is_payer).await
 }
 
-// 3. validation.rs — gates the state-machine transition.
-pub fn validate_can_accept(
-    deal: &Deal,
-    caller: Principal,
-    claim_code: &Option<String>,
-) -> Result<bool, EscrowError> {
-    match deal.status {
-        DealStatus::Settled => return Ok(true), // idempotent
-        DealStatus::Funded => {}
-        _ => return Err(EscrowError::InvalidState { … }),
-    }
-    // …recipient binding + claim-code checks…
-}
+// 3. validation.rs: may this caller do this to this deal now?
+pub fn validate_can_reject(deal: &Deal, caller: Principal) -> Result<bool, EscrowError> { /* … */ }
 
-// 4. ledger.rs — single helper per ICRC call shape.
-pub async fn transfer(/* … */) -> Result<u128, EscrowError> { … }
+// 4. ledger.rs: the only module that calls a ledger.
+pub async fn send_deal_transfer(/* … */) -> Result<u128, EscrowError> { /* … */ }
 ```
 
 **Strict rules:**
 
 - `api/*` functions are thin: parse + guard + delegate + return.
-- Services never call `ic_cdk::api::msg_caller()` directly — receive
+- Services never call `ic_cdk::api::msg_caller()`: they receive
   the principal from the api wrapper. This is what makes services
   unit-testable.
-- Validators are **pure** (no I/O, no `ic_cdk::api::*`). They take
-  borrowed input and return `Result<bool, EscrowError>`.
-- Storage mutations only via `memory::with_deal`. Never reach
-  into the thread-local `STATE` from anywhere else.
+- Validators do no I/O and read no `ic_cdk::api::*`. They take
+  borrowed input and return a `Result` with `EscrowError`.
+- A deal, dispute or arbitrator changes only through its accessor in
+  `memory.rs`.
 
 ## Errors
 
@@ -67,7 +52,7 @@ it into a named enum defined with `candid_result!` (`api/mod.rs`).
 
 1. Add it to the enum in `api/deals/errors.rs` with a doc comment that
    explains exactly when it's emitted.
-2. Map external errors at the boundary — never let `String` from
+2. Map external errors at the boundary: never let `String` from
    `ic_cdk::call::Call` leak past the api layer:
 
    ```rust
@@ -84,11 +69,11 @@ it into a named enum defined with `candid_result!` (`api/mod.rs`).
   code. Use `Result` + `?`.
 - ❌ Returning a `String` error type from anything reachable by an
   `ic_cdk::*` annotated function. Always use `EscrowError`.
-- ❌ Removing or renaming an existing variant — it's a Candid breaking
+- ❌ Removing or renaming an existing variant: it is a Candid breaking
   change. Add a new variant and migrate call sites if you need a
   rename.
 
-## Storage — the `with_deal` accessor pattern
+## Storage: the `with_deal` accessor pattern
 
 `memory.rs` is the single legal owner of the deal map (a
 `StableBTreeMap<DealId, Deal>` in stable memory, see
@@ -182,7 +167,7 @@ change a stored type (`Deal`, `Dispute`, `ArbitratorProfile`,
   instance holds nothing worth keeping, that is acceptable when asked
   for; otherwise use `Option<T>`.
 
-## Idempotency — a hard contract
+## Idempotency: a hard contract
 
 All funding / settlement / refund flows must be replay-safe. The expiry
 sweep (`services::housekeeping`) relies on this: it scans every 5
@@ -269,8 +254,8 @@ finish in the same round and the ledger cannot be stopped in between.
 ## Settlement asset abstraction (`types/asset.rs`)
 
 Every deal records its settlement currency as an `Asset` enum, **not**
-a bare `Principal`. Today the enum carries a single variant —
-`Asset::Icrc(Principal)` — but the shape is what makes future
+a bare `Principal`. Today the enum carries a single variant,
+`Asset::Icrc(Principal)`, but the shape is what makes future
 settlement domains (EVM ERC-20, native EVM, Solana SPL, …) a Candid
 **variant addition** instead of a breaking field rename on every
 public type.
@@ -280,7 +265,7 @@ The contract:
 - **Public Candid surface** (`Deal`, `CreateDealArgs`, `DealView`, `ClaimableDealView`) carries
   `asset: Asset`. Never reintroduce a `token_ledger: Principal` field at this layer.
 - **Service code** that needs the underlying ICRC ledger principal goes through
-  `asset.as_icrc()?`. This returns `Result<Principal, EscrowError::UnsupportedAsset>` — today
+  `asset.as_icrc()?`. This returns `Result<Principal, EscrowError::UnsupportedAsset>`, today
   always `Ok` (only one variant exists) but the explicit `?` is what makes adding a new variant
   later land as a typed rejection at every existing call site instead of a silent
   mis-dispatch.
@@ -315,35 +300,9 @@ variant exists, forcing a deliberate revisit.
 
 ## ICRC ledger calls
 
-`ledger.rs` is the single owner of `ic_cdk::call::Call`. The pattern:
-
-```rust
-pub async fn transfer_from(
-    ledger: Principal,
-    from: Account,
-    to: Account,
-    amount: u128,
-    key: TransferKey,
-) -> Result<u128, EscrowError> {
-    let args = TransferFromArgs {
-        memo: Some(key.memo),
-        created_at_time: Some(key.created_at_time),
-        /* … */
-    };
-
-    let response = Call::unbounded_wait(ledger, "icrc2_transfer_from")
-        .with_args(&(args,))
-        .await
-        .map_err(|e| EscrowError::LedgerError(format!("{e:?}")))?;
-
-    let (inner_result,): (Result<Nat, TransferFromError>,) = response
-        .candid_tuple()
-        .map_err(|e| EscrowError::LedgerError(format!("{e:?}")))?;
-
-    // `Ok` and `Duplicate { duplicate_of }` are both the block index.
-    transfer_from_block_index(inner_result)
-}
-```
+`ledger.rs` is the single owner of `ic_cdk::call::Call`.
+Each attempt of a transfer is read as an `Attempt` (landed, duplicate, not landed, too old, unknown), and
+only an attempt that proves something changes what the deal records.
 
 **Strict rules:**
 
@@ -410,13 +369,13 @@ time())` and no record: the deposits of `create_deal` (never retried
 
 `guards.rs` provides:
 
-- `caller_is_not_anonymous` — applied to **every** public update
+- `caller_is_not_anonymous`: applied to **every** public update
   endpoint via `#[ic_cdk::update(guard = "…")]`. Public read queries
   may also use it; ICRC-7 NFT queries don't (they're public).
-- `caller_is_controller` — admin endpoints.
+- `caller_is_controller`: admin endpoints.
 
 Authorisation **beyond** non-anonymous (e.g. payer-only, recipient-
-only, payer-or-recipient) is **not** a guard — it's a check inside the
+only, payer-or-recipient) is **not** a guard. It is a check inside the
 relevant `validate_can_*` function in `validation.rs`. Reason: those
 checks need access to the deal record, which the guard signature
 doesn't allow.
@@ -429,11 +388,11 @@ the default and the maximum. An offset past the end gives an empty page, however
 ## Subaccounts
 
 Each deal gets a deterministic 32-byte subaccount derived from its
-`DealId` — see `subaccounts.rs`. Always use the helper; don't
+`DealId`, see `subaccounts.rs`. Always use the helper; don't
 hand-roll a derivation.
 
 ```rust
-let subaccount = subaccounts::derive_for_deal(deal_id);
+let subaccount = subaccounts::derive_deal_subaccount(deal_id);
 ```
 
 The escrow's funded subaccount is `Account { owner: <canister id>,
@@ -442,17 +401,9 @@ subaccount on settlement / refund (using `from_subaccount`).
 
 ## Random data (`raw_rand`)
 
-The IC management canister's `raw_rand` is used to generate the 128-bit
-claim code at deal creation. The wrapper is `ledger::raw_rand` (yes,
-it lives in `ledger.rs` because it's an inter-canister `Call`).
-
-```rust
-let (random_bytes,) = ledger::raw_rand().await?;
-let claim_code = hex::encode(&random_bytes[0..16]);
-```
-
-Never call `Call::unbounded_wait(Principal::management_canister(), …)`
-inline — go through the helper.
+`ledger::raw_rand` wraps the management canister's `raw_rand` (32 bytes) and is the only way to get
+randomness. It lives in `ledger.rs` because it is an inter-canister call. The claim code is the first 16
+bytes in hexadecimal, and an arbitrator panel is drawn from the whole reply.
 
 ## State machine
 
@@ -466,8 +417,8 @@ The current map (in `validation.rs`):
 | `validate_can_cancel`       | `Created` / `Cancelled`           | `Cancelled` (refunds creator's create-time deposit minus 1 LF); see below for `Cancelled`                                      |
 | `validate_can_consent`      | `Created` / `Funded`              | `Created` → `Funded` (counterparty deposits THEIR obligation; auto-flip when both consents `Accepted`); `Funded` is idempotent |
 | `validate_can_reject`       | `Created`                         | `Rejected` (refunds creator's create-time deposit minus 1 LF)                                                                  |
-| `validate_can_sign`         | `Funded` + bound + within expiry  | (records signature; tally then dispatches to `Settled` / `Aborted` / `Disputed` — see below)                                   |
-| `validate_can_open_dispute` | `Funded` + bound                  | `Disputed` (returns `Ok(true)` if already `Disputed`) — RFC-001 + PR #41                                                       |
+| `validate_can_sign`         | `Funded` + bound + within expiry  | (records signature; tally then dispatches to `Settled` / `Aborted` / `Disputed`, see below)                                    |
+| `validate_can_open_dispute` | `Funded` + bound                  | `Disputed` (returns `Ok(true)` if already `Disputed`), RFC-001                                                                 |
 
 `validate_can_cancel` returns `Ok(true)` on a `Cancelled` deal, and
 `cancel_deal` then runs `return_cancelled_deposit`: when `create_deal`
@@ -484,11 +435,11 @@ landed, counts the depositor's consent as `Accepted`, so it is returned
 with the rest.
 
 `validate_can_fund` was removed in PR #41 alongside the `fund_deal`
-endpoint — funding now happens inside `create_deal` (creator's
+endpoint: funding now happens inside `create_deal` (creator's
 deposit) and `consent_deal` (counterparty's deposit) under the
 **commit-at-first-action** model.
 
-`validate_can_open_dispute` takes an `allow_expired: bool` flag — `false` for direct callers
+`validate_can_open_dispute` takes an `allow_expired: bool` flag: `false` for direct callers
 (`open_dispute`), `true` for the system-only `disputes::open_post_expiry` path used by the
 expiry sweep when the tally after the deal's expiry policy produces a `Mixed` outcome on an already-expired deal.
 
@@ -542,51 +493,16 @@ caller's own vote, so services that end a flow (`finalize_inner`, `start_new_rou
 The accepted RFC dictates the transition table; the implementation PR
 adds it.
 
-## Integration tests
-
-Live under `src/escrow/tests/`. Driven by `pocket-ic`. Required to be
-green on every PR.
-
-The shape:
-
-```rust
-#[tokio::test]
-async fn test_accept_funded_deal_settles() {
-    let pic = setup_pic().await;
-    let escrow = install_escrow(&pic).await;
-    let ledger = install_test_ledger(&pic).await;
-
-    let payer = test_principal("payer");
-    let recipient = test_principal("recipient");
-
-    // … create + fund + accept …
-
-    let deal = call_get_deal(&pic, escrow, payer, deal_id).await;
-    assert_eq!(deal.status, DealStatus::Settled);
-}
-```
-
-**For every state-changing flow you add, write at least:**
-
-1. The happy-path test.
-2. The idempotency test (call twice, assert no-op).
-3. The negative tests (wrong caller, wrong state, expired, etc.) for
-   each `EscrowError` variant the flow can emit.
-
-Helpers (`setup_pic`, `install_escrow`, etc.) live in the test crate —
-extend them rather than duplicating setup boilerplate.
-
 ## Anti-patterns (do not do these)
 
 - `unwrap()` / `expect()` outside test code.
-- `panic!` for unreachable cases — model them in `EscrowError`
+- `panic!` for unreachable cases: model them in `EscrowError`
   (`InvalidState { expected, actual }` is the catch-all).
 - Mutating `Deal.status` outside a `validate_can_*` check.
-- Reaching into `STATE` directly from a service / api function.
-- Service-to-service calls — extract shared logic into `validation.rs`
-  or `ledger.rs` instead.
-- Inline `Call::unbounded_wait` in a service — go through `ledger.rs`.
-- Hand-editing `escrow.did` — regenerate via `npm run did`.
+- A service call against the direction in
+  [`structure.md`](./structure.md#the-four-layer-rule).
+- Inline `Call::unbounded_wait` in a service: go through `ledger.rs`.
+- Hand-editing `escrow.did`: regenerate via `npm run did`.
 - Issue or PR numbers in the doc comments of Candid types and
   endpoints: `npm run did` copies them into `escrow.did`, which
   PandaMe imports as generated code. Say what the field means; the
@@ -595,14 +511,14 @@ extend them rather than duplicating setup boilerplate.
   user prompt asking for the breaking change.
 - Adding a new `EscrowError` variant without a corresponding
   `npm run did` regen + a doc comment + a test that triggers it.
-- Catching an error and silently swallowing it — propagate via `?` or
+- Catching an error and silently swallowing it: propagate via `?` or
   map to a typed variant.
 - A timer / `set_timer_interval` that doesn't have a re-entrancy
   guard. The existing one in `services/housekeeping.rs` uses a
   thread-local `SWEEP_RUNNING: Cell<bool>` flag plus an RAII
-  `SweepGuard` that resets the flag on drop — follow that pattern.
+  `SweepGuard` that resets the flag on drop: follow that pattern.
   (Note: the per-deal lock `PROCESSING: BTreeSet<DealId>` in
-  `memory.rs` is a different mechanism — it serialises concurrent
+  `memory.rs` is a different mechanism: it serialises concurrent
   async flows on the **same deal** via `memory::lock_deal`, used by
   the deal services, not by the sweep. Hold the returned `DealLock`
   guard (`let _lock = lock_deal(id)?;`) for as long as the lock is

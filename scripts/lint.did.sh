@@ -4,7 +4,7 @@ set -euo pipefail
 print_help() {
   cat <<-EOF
 
-	Checks that the candid file adheres to our policies.
+	Checks that the candid file adheres to our policies and is the one the code gives.
 
 	EOF
 }
@@ -46,3 +46,4 @@ check() {
 }
 
 check
+./scripts/did.sh --check
