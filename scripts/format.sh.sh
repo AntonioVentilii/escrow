@@ -26,8 +26,8 @@ list_files() {
 case "${1:-}" in
 --help) print_help ;;
 --list) list_files ;;
---check) list_files | xargs shfmt -i 2 -d ;;
-"") list_files | xargs shfmt -i 2 -l -w ;;
+--check) list_files | tr '\n' '\0' | xargs -0 shfmt -i 2 -d ;;
+"") list_files | tr '\n' '\0' | xargs -0 shfmt -i 2 -l -w ;;
 *)
   print_help
   exit 1
