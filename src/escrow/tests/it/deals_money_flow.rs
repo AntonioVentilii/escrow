@@ -585,6 +585,47 @@ fn abort_stopped_after_the_first_transfer_finishes_from_the_expiry_sweep() {
     }
 }
 
+#[test]
+fn a_refund_is_dated_when_its_last_transfer_lands() {
+    let (pic, escrow, ledger) = setup_with_ledger_on_another_subnet();
+    let amount: u128 = 1_000_000_000;
+    let deal = setup_funded_3a_deal(&pic, &escrow, &ledger, amount, far_future(&pic));
+    sign(&escrow, payer(), deal.id, &Signature::No);
+
+    let payer_pre = ledger.balance_of_owner(payer());
+    let message = pic
+        .submit_call(
+            escrow.canister_id(),
+            recipient(),
+            "sign_no",
+            encode_one(FundDealArgs { deal_id: deal.id }).expect("encode"),
+        )
+        .expect("submit sign_no");
+    for _ in 0..200 {
+        if ledger.balance_of_owner(payer()) > payer_pre {
+            break;
+        }
+        pic.tick();
+    }
+    assert!(
+        ledger.balance_of_owner(payer()) > payer_pre,
+        "the payer's refund never landed"
+    );
+    assert_eq!(
+        use_get_deal(&escrow, payer(), deal.id).status,
+        DealStatus::Funded,
+        "the recipient's reserve is still on its way"
+    );
+
+    pic.advance_time(Duration::from_mins(2));
+    let after_the_first_transfer = pic.get_time().as_nanos_since_unix_epoch();
+    pic.await_call(message).expect("escrow reply");
+
+    let aborted = use_get_deal(&escrow, payer(), deal.id);
+    assert_eq!(aborted.status, DealStatus::Aborted);
+    assert!(aborted.refunded_at_ns >= Some(after_the_first_transfer));
+}
+
 // ---------------------------------------------------------------------------
 // 3b happy path: receiver-creator deposits DC/2 + creation_fee at create →
 // payer consent (deposits amount + DC/2 + auto-flips to Funded) →
