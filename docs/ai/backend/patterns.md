@@ -19,13 +19,13 @@ pub async fn reject_deal(RejectDealArgs { deal_id }: RejectDealArgs) -> RejectDe
 // 2. services/deals/termination.rs: the flow. Validate, lock, move money, store.
 pub async fn reject(caller: Principal, deal_id: DealId, now: u64) -> Result<DealView, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
-    let is_payer = validation::validate_can_reject(&deal, caller)?;
+    let party = validation::validate_can_reject(&deal, caller)?;
     let _lock = lock_deal(deal_id)?;
-    execute_terminate_with_reject(deal_id, caller, now, is_payer).await
+    execute_terminate_with_reject(deal_id, caller, now, party).await
 }
 
 // 3. validation.rs: may this caller do this to this deal now?
-pub fn validate_can_reject(deal: &Deal, caller: Principal) -> Result<bool, EscrowError> { /* … */ }
+pub fn validate_can_reject(deal: &Deal, caller: Principal) -> Result<Party, EscrowError> { /* … */ }
 
 // 4. ledger.rs: the only module that calls a ledger.
 pub async fn send_deal_transfer(/* … */) -> Result<u128, EscrowError> { /* … */ }
@@ -204,10 +204,11 @@ lands, and a retry skips what is already recorded:
 
 - Deal settlement and refund (`execute_accept` / `execute_refund`)
   store the first transfer in `Deal.pending_payout` before the second
-  one runs. While it is set the deal can only finish that payout:
-  `finish_pending_payout` runs first in `accept_deal`, `reclaim_deal`
-  and the expiry sweep, and `validate_no_pending_payout` refuses
-  signing and opening a dispute.
+  one runs. From the moment the first transfer is sent until the last
+  one lands (`validation::payout_under_way`) the deal can only finish
+  that payout: `finish_pending_payout` runs first in `accept_deal`,
+  `reclaim_deal`, a repeated signature and the expiry sweep, and
+  `validate_no_pending_payout` refuses another signature and a dispute.
 - A cancel or reject of a `Created` deal (`execute_terminate`) returns
   the payer's deposit, then the recipient's, and stores the payer's
   return in `Deal.pending_payout` the same way, with `Cancelled` or
@@ -471,15 +472,15 @@ The dispute-side state then advances inside `services/disputes/`
 without further `validate_can_*` entries (phase / deadline gates live
 in the service itself):
 
-| Service function         | Dispute phase before   | Dispute phase after  | Deal status after          |
-| ------------------------ | ---------------------- | -------------------- | -------------------------- |
-| `submit_evidence`        | `Evidence`             | `Evidence`           | `Disputed` (unchanged)     |
-| `cast_vote`              | `Evidence` / `Voting`  | `Voting`             | `Disputed` (unchanged)     |
-| `finalize` (majority CC) | `Voting` past deadline | `Resolved`           | `ArbitratedSettled`        |
-| `finalize` (majority IC) | `Voting` past deadline | `Resolved`           | `ArbitratedRefunded`       |
-| `finalize` (no majority) | `Voting` past deadline | `Voting` (new round) | `Disputed` (unchanged, Q9) |
-| `withdraw` (matching CC) | `Evidence`             | `Resolved`           | `ArbitratedSettled` (Q12)  |
-| `withdraw` (matching IC) | `Evidence`             | `Resolved`           | `ArbitratedRefunded` (Q12) |
+| Service function         | Dispute phase before                                | Dispute phase after  | Deal status after          |
+| ------------------------ | --------------------------------------------------- | -------------------- | -------------------------- |
+| `submit_evidence`        | `Evidence`                                          | `Evidence`           | `Disputed` (unchanged)     |
+| `cast_vote`              | `Evidence` / `Voting`                               | `Voting`             | `Disputed` (unchanged)     |
+| `finalize` (majority CC) | `Voting` past deadline                              | `Resolved`           | `ArbitratedSettled`        |
+| `finalize` (majority IC) | `Voting` past deadline                              | `Resolved`           | `ArbitratedRefunded`       |
+| `finalize` (no majority) | `Evidence` (nobody voted) / `Voting`, past deadline | `Voting` (new round) | `Disputed` (unchanged, Q9) |
+| `withdraw` (matching CC) | `Evidence`                                          | `Resolved`           | `ArbitratedSettled` (Q12)  |
+| `withdraw` (matching IC) | `Evidence`                                          | `Resolved`           | `ArbitratedRefunded` (Q12) |
 
 `submit_evidence` also caps each principal at `validation::MAX_EVIDENCE_PER_SUBMITTER`
 pieces per dispute (`validate_evidence_count`, `TooMuchEvidence`), so the dispute

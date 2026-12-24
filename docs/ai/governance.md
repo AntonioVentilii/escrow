@@ -54,10 +54,10 @@ For anything longer than a small change, say in a few lines what you are about t
 
 A new lifecycle state, endpoint family, role, fee model or on-chain mechanism starts as an RFC.
 
-1. Write it as `docs/rfcs/<NNNN>-<slug>.md`, with the next number and a "Status: Draft" header.
+1. Write it as `docs/rfcs/<NNNN>-<slug>.md`, with the next number and a "Status: Proposed" header.
 2. Open a draft pull request titled `docs(rfc): <slug> (RFC-<NNNN>)`. Its "Open questions" become decisions
    in the same pull request.
-3. It is accepted when the owner merges it, without the draft header. Add it to the
+3. It is accepted when the owner merges it, with the status `Accepted`. Add it to the
    [index](../rfcs/README.md#index).
 4. The code follows in pull requests of their own that name the RFC.
 

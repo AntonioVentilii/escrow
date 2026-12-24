@@ -34,7 +34,7 @@ vocabulary so it shows up grouped in changelogs:
 
 - `deals`, `disputes`, `fees`, `icrc7`, `admin`, `reliability`, `storage`,
   `validation`, `ledger`, `housekeeping`, `scripts`, `checks`, `release`, `cargo-deps`, `cargo-deps-dev`,
-  `github-actions`, `clippy`, `rfc`, `ai` (for `docs/ai/**` updates).
+  `npm-deps`, `npm-deps-dev`, `rust`, `github-actions`, `clippy`, `rfc`, `ai` (for `docs/ai/**` updates).
 
 If you introduce a new scope, keep it short and lowercase, no spaces.
 
@@ -96,7 +96,7 @@ From the repo root, before opening the PR:
 
 ```bash
 # Rust + workspace
-npm run format               # cargo fmt + scripts/format.sh
+npm run format               # prettier + scripts/format.sh
 npm run lint                 # prettier --check + scripts/lint.sh (clippy + did + sh + yaml)
 npm run quality              # = format && lint, in one shot
 

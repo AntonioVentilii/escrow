@@ -17,7 +17,7 @@ After funding, every bound deal goes through the same two-signature tally. Each 
 
 ```mermaid
 flowchart TD
-    F[Funded] --> P{tally<br/>(payer_sig, recipient_sig)}
+    F[Funded] --> P{"tally<br/>(payer_sig, recipient_sig)"}
     P -->|Yes + Yes| S[Settled: release to recipient]
     P -->|No + No| A[Aborted: refund payer]
     P -->|mixed Yes / No| D[Disputed: auto-open arbitration]
@@ -33,7 +33,7 @@ Tips bypass the tally entirely: there's no bound counterparty to sign for. `sign
 | Term           | Meaning                                                                                                                                                                                                                                                                                                                                   |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `EF`           | Escrow service fee. Operator's share, retained in the deal subaccount when a funded deal ends without arbitration (`Settled`, `Refunded`, `Aborted`). Not charged before funding, nor on an arbitrated outcome, where the panel is paid from the reserves.                                                                                |
-| `DC/2`         | Per-party dispute reserve. Each party deposits this; refunded on happy paths, consumed by the panel on dispute.                                                                                                                                                                                                                           |
+| `DC/2`         | Per-party dispute reserve: half of the dispute cost, rounded up. Each party deposits this; refunded on happy paths, consumed by the panel on dispute.                                                                                                                                                                                     |
 | `creation_fee` | Anti-spam deterrent paid by the creator at create time on bound deals. Routed to the canister treasury and never refunded. Tip flows skip it.                                                                                                                                                                                             |
 | `LF`           | Live ICRC-1 ledger fee, queried at runtime (not snapshotted).                                                                                                                                                                                                                                                                             |
 | Treasury       | A canister-owned subaccount (`escrow-treasury` domain prefix) where every bound deal's `creation_fee` accumulates, along with the `escrow_fee` of concluded deals once a controller collects it with `admin_collect_escrow_fees`. Drainable only via `admin_treasury_withdraw`.                                                           |

@@ -90,9 +90,9 @@ The score does not weigh deals by amount: the canister has no common price acros
 >
 > | Mitigation                                                                                                                    | Effect                                                                   |
 > | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-> | Short expiry windows                                                                                                          | Reduces the attack window                                                |
+> | A short expiry, chosen by whoever creates the tip                                                                             | Reduces the attack window                                                |
 > | Recipient binding when possible                                                                                               | Eliminates bearer-token risk entirely                                    |
-> | Amount caps on open deals                                                                                                     | Limits exposure per tip                                                  |
+> | A small amount: the canister sets a minimum, no maximum                                                                       | Limits exposure per tip                                                  |
 > | [VetKeys](https://internetcomputer.org/docs/building-apps/network-features/encryption/vetkeys) (threshold encryption, future) | Would allow encrypting claim codes so node providers see only ciphertext |
 >
 > **Bottom line:** for anonymous tips to strangers, the claim code is a bearer token with an inherent node-level risk bounded by short expiry and small amounts. For deals between known parties, principal-based authentication eliminates this risk entirely.
@@ -221,10 +221,11 @@ All controller-only.
 | `ArbitratedRefunded` | Dispute resolved with an `IncorrectlyConcluded` outcome (panel majority IC, or out-of-band withdrawal agreement). Funds refunded to payer. Terminal.                                                                                                             |
 
 `Aborted`, `Refunded`, and `ArbitratedRefunded` all return funds to
-the payer and share the same fee math, but the audit trail records
-WHY the deal didn't settle: mutual `No` signatures, expiry on a tip
-with no claimer, or a dispute that resolved against the recipient
-respectively.
+the payer, and the status records WHY the deal didn't settle: mutual
+`No` signatures, expiry on a tip with no claimer, or a dispute that
+resolved against the recipient respectively. The first two share the
+same fee math; an arbitrated refund pays the panel out of the reserves
+and no `escrow_fee` (see [Fee accounting](#fee-accounting)).
 
 ### Consent
 
@@ -265,7 +266,7 @@ EXPIRY (tip):            refund payer → Refunded (also via manual reclaim_deal
 
 `Settled`, `Refunded`, `Aborted`, `Cancelled`, `Rejected`, `ArbitratedSettled`, and `ArbitratedRefunded` are terminal states. `Disputed` is non-terminal: funds stay in escrow until the dispute resolves.
 
-> **Two-signature tally:** For bound deals, settlement is driven by per-party signatures (`Yes` / `No`) recorded via `sign_yes` / `sign_no` (or via `accept_deal` for the recipient, which routes through `sign_yes`). The tally fires on each call: both `Yes` → `Settled`; both `No` → `Aborted`; mixed → auto-`Disputed`; one party still `Empty` → deal stays `Funded`.
+> **Two-signature tally:** For bound deals, settlement is driven by per-party signatures (`Yes` / `No`) recorded via `sign_yes` / `sign_no` (or via `accept_deal` for the recipient, which routes through `sign_yes`). The tally fires on each call: both `Yes` → `Settled`; both `No` → `Aborted`; mixed → auto-`Disputed`; one party still `Empty` → deal stays `Funded`. Once the payout is under way the outcome stands, also when the reply of the ledger was lost: the same signature again finishes the payout, a different one and `open_dispute` are refused.
 
 > **Expiry policy:** A repeating timer (every 5 minutes) sweeps expired funded deals via `process_expired_deals`. For tips it refunds the payer (legacy behaviour: a tip has no signatures, and silence on a tip means no taker). For bound deals it applies the deal's `expiry_policy`, chosen at `create_deal`, to any `Empty` signature: the default, `ReleaseToRecipient`, counts it as `Yes`; `RefundToPayer` counts it as `No`; `OpenDispute` sends any silence to a panel. A signature a party already gave always stands. Then it runs the same tally + dispatch as `sign_*`, so silence means "release to recipient" only under the default policy. The `reclaim_deal` endpoint on bound deals routes through the same dispatcher, so a payer calling `reclaim_deal` after expiry on an unsigned bound deal gets what the policy says: under the default that is a settlement to the recipient, not a refund to themselves. Both paths are idempotent. The sweep skips deals in `Disputed` state. Each call handles at most `MAX_EXPIRED_BATCH` deals (in `services/expiry.rs`) and starts after the last deal of the previous call, so deals whose payout keeps failing do not hold back the others.
 
@@ -314,7 +315,7 @@ On the post-funding terminal states reached without arbitration (`Settled`, `Ref
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `escrow_fee`                | Service fee charged when a funded deal ends without arbitration. `Config.escrow_fee_multiplier` (default 2) times the ledger's transfer fee at create time, so it follows each token's units.                                                                                                                                                                              |
 | `creation_fee`              | Anti-spam fee paid by the creator at `create_deal` time on bound deals (recipient is `Some`). Routed to the canister-owned treasury subaccount. `Config.creation_fee_multiplier` (default 2) times the ledger's transfer fee at create time. Tip flows snapshot `0`. **Never refunded** on any terminal: the cost of having created a deal that consumed system resources. |
-| `dispute_reserve_per_party` | Each party's half of the full dispute cost. Snapshot of `compute_arbitration_fee(amount, DisputeConfig) / 2`. Used by the two-sided reserve flow.                                                                                                                                                                                                                          |
+| `dispute_reserve_per_party` | Each party's half of the full dispute cost. Half of `compute_arbitration_fee(amount, DisputeConfig)` at create time, rounded up. Used by the two-sided reserve flow.                                                                                                                                                                                                       |
 | `withdraw_fee_pct`          | Reduced arbitrator fee on out-of-band withdrawal resolution. Snapshot of `DisputeConfig.withdraw_fee_pct`.                                                                                                                                                                                                                                                                 |
 | `ledger_fee_at_create`      | Record-only. The ledger's fee at the time of create, read with the token's metadata, never used for arithmetic.                                                                                                                                                                                                                                                            |
 
