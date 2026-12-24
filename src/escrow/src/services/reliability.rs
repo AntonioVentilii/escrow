@@ -69,7 +69,7 @@ pub fn validate(caller: Principal) -> Result<(), EscrowError> {
         }
         Some(_) => validation::MAX_ACTIVE_DEALS_PER_PRINCIPAL,
     };
-    validation::validate_caller_deal_limit(caller, max_open_deals)
+    validation::validate_open_deal_count(memory::count_active_deals_for(caller), max_open_deals)
 }
 
 #[cfg(test)]
