@@ -15,7 +15,7 @@ use crate::{
 /// Submits or retracts a party's out-of-band withdrawal proposal.
 ///
 /// Caller must be `payer` or `recipient` of the parent deal. Allowed
-/// during the `Evidence` phase only — once voting opens, arbitrators
+/// during the `Evidence` phase only: once voting opens, arbitrators
 /// have begun receiving signal and out-of-band withdrawal would waste
 /// that work.
 ///
@@ -30,7 +30,7 @@ use crate::{
 /// `ArbitratedSettled` / `ArbitratedRefunded` per the agreed outcome,
 /// and arbitrators receive a reduced fee
 /// (`DisputeConfig::withdraw_fee_pct` of `arbitration_fee`, default
-/// 25%). The reduced-fee fan-out is replay-safe — it reuses the
+/// 25%). The reduced-fee fan-out is replay-safe: it reuses the
 /// per-`PanelMember.paid_at_ns` mechanism from finalize.
 ///
 /// Disagreement is silent (both proposals stay recorded; no
@@ -50,15 +50,8 @@ pub async fn withdraw(
     let dispute = load_dispute(dispute_id).ok_or(EscrowError::DisputeNotFound)?;
     let deal = get_deal(dispute.deal_id).ok_or(EscrowError::NotFound)?;
 
-    // Caller must be payer or recipient (not a panel member).
     let party = deal.party(caller).ok_or(EscrowError::NotAuthorised)?;
 
-    // Phase + deadline gate. The stored `phase` is lazily advanced
-    // (it only flips to `Voting` on the first `cast_vote`), so a
-    // dispute with no votes can sit in `Evidence` indefinitely past
-    // both deadlines. We must reject withdrawals based on the *real*
-    // time-based phase, not just the stored phase, otherwise withdrawal
-    // would race with `finalize` after the voting deadline has passed.
     if matches!(dispute.phase, DisputePhase::Resolved) {
         return Err(EscrowError::wrong_phase(
             "Evidence (within deadline)",
@@ -85,6 +78,8 @@ pub async fn withdraw(
             format!("{:?}", dispute.phase),
         ));
     }
+    // The stored phase moves on only at the first vote, so the deadline
+    // decides: a withdrawal must not race the voting or the finalize.
     if now_ns >= dispute.evidence_deadline_ns {
         return Err(EscrowError::wrong_phase(
             "Evidence (within deadline)",
@@ -92,7 +87,6 @@ pub async fn withdraw(
         ));
     }
 
-    // Update the proposal record. Idempotent (same value twice = no-op).
     let snapshot = with_dispute(dispute_id, move |d| {
         match party {
             Party::Payer => d.payer_withdraw_proposal = proposal,
@@ -102,7 +96,6 @@ pub async fn withdraw(
     })
     .ok_or(EscrowError::DisputeNotFound)?;
 
-    // Resolution check: do both proposals match?
     let agreed = match (
         snapshot.payer_withdraw_proposal.clone(),
         snapshot.recipient_withdraw_proposal.clone(),
@@ -112,22 +105,12 @@ pub async fn withdraw(
     };
 
     if let Some(agreed_outcome) = agreed {
-        // Mark the resolution intent SYNC, before any await. Sets
-        // `outcome = Some(Withdrawn { agreed })` on the dispute so
-        // concurrent `submit_evidence` / `cast_vote` calls (both
-        // gated on `outcome.is_none()`) reject — without this, those
-        // sync calls could interleave between awaits inside
-        // `withdraw_finalize_locked` and pollute the resolved dispute
-        // with new evidence or votes.
-        //
-        // Retries of a failed payout take the early return above, so
-        // this records the first agreement; `get_or_insert` keeps it
-        // that way defensively.
-        let outcome_for_storage = DisputeOutcome::Withdrawn {
-            agreed: agreed_outcome.clone(),
-        };
-        let snapshot = with_dispute(dispute_id, move |d| {
-            d.outcome.get_or_insert(outcome_for_storage);
+        // Recorded before any `await`: evidence and votes are refused as soon
+        // as an outcome is set, so none can slip in while the payouts run.
+        let snapshot = with_dispute(dispute_id, |d| {
+            d.outcome = Some(DisputeOutcome::Withdrawn {
+                agreed: agreed_outcome.clone(),
+            });
             d.clone()
         })
         .ok_or(EscrowError::DisputeNotFound)?;

@@ -9,7 +9,7 @@ use crate::services::{disputes, expiry};
 const SWEEP_INTERVAL: Duration = Duration::from_mins(5);
 
 /// How often the dispute auto-finalize sweep runs.
-/// Same cadence as the expiry sweep — both operate on time-driven
+/// Same cadence as the expiry sweep, both operate on time-driven
 /// deadlines that don't need sub-minute granularity.
 const DISPUTE_SWEEP_INTERVAL: Duration = Duration::from_mins(5);
 
@@ -17,11 +17,11 @@ const DISPUTE_SWEEP_INTERVAL: Duration = Duration::from_mins(5);
 const DISPUTE_SWEEP_BATCH_LIMIT: u32 = 20;
 
 thread_local! {
-    /// Prevents overlapping async sweeps — at most one in-flight at a time.
+    /// Prevents overlapping async sweeps, at most one in-flight at a time.
     static SWEEP_RUNNING: Cell<bool> = const { Cell::new(false) };
     /// Same re-entrancy guard, but for the dispute auto-finalize sweep.
     /// Independent from `SWEEP_RUNNING` so the two sweeps can interleave
-    /// (they touch disjoint state — expiry only looks at `Funded` deals;
+    /// (they touch disjoint state: expiry only looks at `Funded` deals;
     /// dispute sweep only at `Disputed`).
     static DISPUTE_SWEEP_RUNNING: Cell<bool> = const { Cell::new(false) };
 }
@@ -51,7 +51,7 @@ pub fn start_expiry_sweep() {
 /// [`DISPUTE_SWEEP_BATCH_LIMIT`]. The re-entrancy guard
 /// [`DISPUTE_SWEEP_RUNNING`] ensures at most one dispute sweep is
 /// in-flight at a time. Per-dispute errors inside `auto_finalize_due`
-/// are swallowed — they get retried on the next cycle.
+/// are swallowed: they get retried on the next cycle.
 pub fn start_dispute_sweep() {
     set_timer_interval(DISPUTE_SWEEP_INTERVAL, || async {
         if !try_start_dispute_sweep() {
@@ -181,7 +181,7 @@ mod tests {
     fn dispute_sweep_allows_sequential_sweeps() {
         // Mirror of `allows_sequential_sweeps` for the expiry guard.
         // After each guard is dropped the flag resets, so a subsequent
-        // start succeeds — production-equivalent loop.
+        // start succeeds: production-equivalent loop.
         reset();
         for _ in 0..5 {
             assert!(try_start_dispute_sweep());
@@ -212,7 +212,7 @@ mod tests {
 
     #[test]
     fn dispute_sweep_independent_from_expiry_sweep() {
-        // The two sweeps use disjoint flags — taking one should not block
+        // The two sweeps use disjoint flags: taking one should not block
         // the other.
         reset();
         assert!(try_start_sweep());

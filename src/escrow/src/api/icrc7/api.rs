@@ -190,7 +190,7 @@ pub fn icrc7_tokens_of(account: Account, prev: Option<Nat>, take: Option<Nat>) -
 }
 
 // ---------------------------------------------------------------------------
-// ICRC-7 transfer (always rejected — escrow manages ownership)
+// ICRC-7 transfer (always rejected: escrow manages ownership)
 // ---------------------------------------------------------------------------
 
 /// Rejects all transfer attempts with a `GenericError`.

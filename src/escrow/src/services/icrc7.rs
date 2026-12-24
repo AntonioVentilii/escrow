@@ -209,7 +209,7 @@ pub fn tokens_of(account: Account, prev: Option<Nat>, take: Option<Nat>) -> Vec<
 }
 
 // ---------------------------------------------------------------------------
-// Transfer (always rejected — ownership managed through escrow operations)
+// Transfer (always rejected: ownership managed through escrow operations)
 // ---------------------------------------------------------------------------
 
 /// Rejects every transfer request with a `GenericError`.

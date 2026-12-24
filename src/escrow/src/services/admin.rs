@@ -5,8 +5,8 @@
 //!
 //! The treasury subaccount itself is constant
 //! ([`crate::subaccounts::treasury_subaccount`]); the canister
-//! never auto-drains it. Only the controller — via
-//! `admin_treasury_withdraw` — can move funds out.
+//! never auto-drains it. Only the controller (via
+//! `admin_treasury_withdraw`) can move funds out.
 
 use std::collections::BTreeMap;
 

@@ -256,7 +256,7 @@ pub fn next_dispute_batch(limit: u32, due: impl Fn(&Dispute) -> bool) -> Vec<Dis
 /// Atomically allocates a unique `DealId`, builds the deal via `build`, and
 /// inserts it into the store.
 ///
-/// This is the **only** public way to create a deal — guaranteeing that every
+/// This is the **only** public way to create a deal: guaranteeing that every
 /// stored deal has a unique, canister-assigned ID.  The `build` closure
 /// receives the freshly allocated ID so it can derive subaccounts and populate
 /// the struct.  After `build` returns, the deal's `id` field is forcibly set
@@ -381,7 +381,7 @@ fn allocate_id(next: &RefCell<StableCell<u64, StableMemory>>) -> u64 {
 /// Atomically allocates a unique `DisputeId`, builds the dispute via `build`,
 /// and inserts it into the store.
 ///
-/// The **only** public way to create a dispute — guarantees every stored
+/// The **only** public way to create a dispute: guarantees every stored
 /// dispute has a canister-assigned ID. The `build` closure receives the
 /// freshly allocated ID; after `build` returns, the dispute's `id` field
 /// is forcibly set to the allocated value before insertion (matches the

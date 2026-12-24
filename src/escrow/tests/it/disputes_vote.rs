@@ -3,7 +3,7 @@
 //! Covers the canister-boundary error paths reachable without a real
 //! ICRC-1/2 ledger. The happy-path test (registered arbitrator on a
 //! real `Disputed` deal panel casts a vote) requires a `Funded` deal
-//! to feed `open_dispute`, which in turn needs a ledger — that
+//! to feed `open_dispute`, which in turn needs a ledger: that
 //! end-to-end flow lands in step 7.
 
 use candid::Principal;

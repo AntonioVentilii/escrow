@@ -5,7 +5,7 @@
 //! ledger. Full happy-path testing (both parties propose matching
 //! outcomes → reduced-fee fan-out → deal moves to `ArbitratedSettled`
 //! / `ArbitratedRefunded`) requires an actual ledger canister installed
-//! in pocket-ic plus a `Funded` deal — that infrastructure is out of
+//! in pocket-ic plus a `Funded` deal: that infrastructure is out of
 //! scope for this PR.
 
 use candid::Principal;
@@ -52,7 +52,7 @@ fn withdraw_dispute_returns_dispute_not_found() {
 #[test]
 fn withdraw_dispute_rejects_abstain_proposal() {
     let (_pic, escrow) = escrow_alone();
-    // Abstain is a vote concept, not an out-of-band agreement —
+    // Abstain is a vote concept, not an out-of-band agreement:
     // rejected at the canister boundary before the dispute lookup.
     let result = try_withdraw(
         &escrow,

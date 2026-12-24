@@ -5,15 +5,15 @@
 //!
 //! - The `caller_is_not_anonymous` guard on `open_dispute`.
 //! - `open_dispute` returns `NotFound` for unknown `deal_id`s.
-//! - `create_deal`'s `panel_size` validator rejects out-of-range / even values — this branch fires
+//! - `create_deal`'s `panel_size` validator rejects out-of-range / even values: this branch fires
 //!   before the create-time `ledger::fee` call so it's safe to exercise against the fake
 //!   `Principal([99])` ledger.
 //! - Read-side queries (`get_dispute`, `get_public_dispute`, `list_my_disputes`) return sensible
 //!   defaults / errors with no disputes in storage.
 //!
-//! Everything beyond that — happy-path `create_deal` (needs a real
+//! Everything beyond that (happy-path `create_deal` (needs a real
 //! `icrc1_fee`), `Funded → Disputed`, panel selection, `dispute_id`
-//! wired back to the deal — requires a real ICRC-1/2 ledger canister
+//! wired back to the deal) requires a real ICRC-1/2 ledger canister
 //! and lives in the dispute-finalize end-to-end suite. State-machine
 //! error paths (`InvalidState`, `DisputeRequiresBoundRecipient`,
 //! `NotAuthorised`, `DisputeAlreadyExists`, `Expired`) are unit-tested
@@ -184,7 +184,7 @@ fn open_dispute_returns_not_found_for_unknown_deal() {
 #[test]
 fn open_dispute_rejects_anonymous_caller() {
     // The `caller_is_not_anonymous` guard fires before any deal lookup,
-    // so we can probe it with a fabricated deal_id — no `create_deal`
+    // so we can probe it with a fabricated deal_id, no `create_deal`
     // (and therefore no real ledger) required.
     let (_pic, escrow) = escrow_alone();
     let result: Result<OpenDisputeResult, String> = escrow.update(

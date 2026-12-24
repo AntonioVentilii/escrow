@@ -34,7 +34,7 @@ use super::pic_canister::{PicCanister, PicCanisterTrait};
 // ---------------------------------------------------------------------------
 
 /// Pinned release tag of the dfinity/ic ICRC ledger suite to install
-/// in pocket-ic. Updating this is intentional — bump the constant
+/// in pocket-ic. Updating this is intentional: bump the constant
 /// and `LEDGER_WASM_SHA256` together, verify integration tests still
 /// pass, and treat it as a routine dependency bump.
 const LEDGER_RELEASE_TAG: &str = "ledger-suite-icrc-2025-10-27";
@@ -66,12 +66,12 @@ fn cache_dir() -> PathBuf {
 
 /// Returns the path to a usable decompressed ICRC-1 ledger wasm.
 /// Downloads + verifies + decompresses on first call; reuses the
-/// cached file on subsequent calls. Idempotent across test threads
-/// — initialised exactly once per test process via a `LazyLock`.
+/// cached file on subsequent calls. Idempotent across test threads:
+/// initialised exactly once per test process via a `LazyLock`.
 ///
 /// # Panics
 ///
-/// Tests fail hard rather than degrade — any failure to obtain a
+/// Tests fail hard rather than degrade: any failure to obtain a
 /// valid ledger wasm panics with a descriptive message. The integration
 /// suite cannot meaningfully run without a real ledger and silently
 /// skipping would let regressions slip through CI.
@@ -246,7 +246,7 @@ struct UpgradeArgs {
 #[derive(CandidType, Clone, Debug)]
 enum LedgerArg {
     // Box the large `InitArgs` (~400 B) so the variants stay
-    // roughly balanced in size — pedantic clippy flags otherwise.
+    // roughly balanced in size: pedantic clippy flags otherwise.
     Init(Box<InitArgs>),
     Upgrade(Option<UpgradeArgs>),
 }
@@ -362,7 +362,7 @@ pub struct IcrcLedger {
 }
 
 impl IcrcLedger {
-    /// The ledger's `Principal` — the canister id Rust integration
+    /// The ledger's `Principal`: the canister id Rust integration
     /// tests wrap into `Asset::Icrc(ledger.principal())` when
     /// building a `CreateDealArgs`. At the Candid boundary the
     /// equivalent value is `asset = variant { Icrc = <ledger principal> }`.
@@ -443,7 +443,7 @@ impl IcrcLedger {
     }
 
     /// Reads `icrc1_balance_of(account)` and returns the value as
-    /// `u128` (panics on overflow — not expected for test amounts).
+    /// `u128` (panics on overflow, not expected for test amounts).
     pub fn balance_of(&self, account: Account) -> u128 {
         let nat: Nat = self
             .query_call(self.minter, "icrc1_balance_of", (account,))
@@ -671,7 +671,7 @@ impl IcrcLedgerBuilder {
 
     /// Pre-funds `owner`'s default subaccount with `amount` tokens
     /// at canister-install time. The ICRC-1 ledger applies these
-    /// balances atomically during init — no `mint` calls needed.
+    /// balances atomically during init, no `mint` calls needed.
     pub fn with_initial_balance(mut self, owner: Principal, amount: u128) -> Self {
         self.initial_balances.push((owner, amount));
         self

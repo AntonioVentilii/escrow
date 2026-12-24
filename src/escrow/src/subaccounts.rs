@@ -13,7 +13,7 @@ const TREASURY_DOMAIN: &[u8] = b"escrow-treasury";
 /// time. Owned by the canister principal; only drainable via the
 /// controller-only `admin_treasury_withdraw` endpoint.
 ///
-/// Layout: `[treasury_domain (15 bytes) | zeros (17 bytes)]` — shares the deal-subaccount
+/// Layout: `[treasury_domain (15 bytes) | zeros (17 bytes)]`: shares the deal-subaccount
 /// construction style (domain prefix + zero padding) so it's visually distinguishable from any
 /// derived deal subaccount in ledger explorers.
 #[must_use]
@@ -66,7 +66,7 @@ mod tests {
         let t = treasury_subaccount();
         assert_eq!(t.len(), 32);
         assert_eq!(&t[..TREASURY_DOMAIN.len()], TREASURY_DOMAIN);
-        // Treasury must not collide with any deal subaccount —
+        // Treasury must not collide with any deal subaccount:
         // the prefixes differ (`escrow-treasury` vs `escrow-deal`),
         // which is enough to guarantee distinctness even before the
         // deal_id-encoded suffix matters.

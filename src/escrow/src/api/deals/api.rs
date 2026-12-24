@@ -105,7 +105,7 @@ pub async fn cancel_deal(CancelDealArgs { deal_id }: CancelDealArgs) -> CancelDe
 /// - 3b consenting payer: pulls `amount + DC/2` (approve at least `amount + DC/2 + ledger_fee`).
 ///
 /// Once both consents are recorded, the deal auto-flips from
-/// `Created` to `Funded` in the same call — there is no separate
+/// `Created` to `Funded` in the same call: there is no separate
 /// funding step.
 #[update(guard = "caller_is_not_anonymous")]
 pub async fn consent_deal(ConsentDealArgs { deal_id }: ConsentDealArgs) -> ConsentDealResult {
@@ -134,15 +134,15 @@ pub async fn reject_deal(RejectDealArgs { deal_id }: RejectDealArgs) -> RejectDe
 /// - other party still `Empty` → no-op; deal stays `Funded` with the new signature recorded.
 ///
 /// Caller must be the bound payer or recipient. Tip flows
-/// (`recipient = None`) reject with `DisputeRequiresBoundRecipient`
-/// — use `accept_deal` (with the claim code) to claim a tip.
+/// (`recipient = None`) reject with `DisputeRequiresBoundRecipient`:
+/// use `accept_deal` (with the claim code) to claim a tip.
 /// While the deal is still `Funded`, re-signing overwrites the
 /// previous vote (latest-wins). At expiry the housekeeping sweep
 /// fills in any unsigned party as the deal's `expiry_policy` says
 /// (`Yes` under the default `ReleaseToRecipient`); calling `sign_yes`
 /// after expiry returns `Expired` to make the transition explicit.
 ///
-/// Paired with [`sign_no`] — split into two endpoints (instead of
+/// Paired with [`sign_no`]: split into two endpoints (instead of
 /// a single `sign_deal(vote)`) to match the canister's
 /// `verb + deal_id` convention used by every other deal-action
 /// endpoint, and to make "sign with empty vote" unrepresentable

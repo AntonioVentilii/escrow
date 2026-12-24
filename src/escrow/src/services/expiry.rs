@@ -14,7 +14,7 @@ pub const MAX_EXPIRED_BATCH: u32 = 50;
 ///
 /// What happens to each deal is decided by [`deals::resolve_expired`].
 ///
-/// Safe to call repeatedly — idempotent and lock-guarded. Returns
+/// Safe to call repeatedly: idempotent and lock-guarded. Returns
 /// the list of deal IDs that were successfully dispatched.
 pub async fn process_expired(limit: u32) -> Result<Vec<DealId>, EscrowError> {
     let now = time();

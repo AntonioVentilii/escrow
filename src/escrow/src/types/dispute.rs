@@ -20,14 +20,14 @@ pub enum DisputePhase {
     Resolved,
 }
 
-/// A single arbitrator's vote on a dispute, or — at the canister boundary —
+/// A single arbitrator's vote on a dispute, or (at the canister boundary)
 /// the outcome a party proposes via `withdraw_dispute`. The validator
 /// at the boundary rejects `Abstain` for out-of-band proposals.
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Vote {
-    /// "Concluded Correctly" — release funds to recipient.
+    /// "Concluded Correctly": release funds to recipient.
     ConcludedCorrectly,
-    /// "Incorrectly Concluded" — refund payer.
+    /// "Incorrectly Concluded": refund payer.
     IncorrectlyConcluded,
     /// Arbitrator abstained. Counts toward `disputes_assigned` but never
     /// toward `disputes_voted` / `disputes_with_majority` for the
@@ -51,7 +51,7 @@ pub struct Evidence {
     /// Off-canister artefact URL (max 2 KiB at the boundary).
     pub artefact_url: Option<String>,
     /// SHA-256 of the off-canister artefact. Always exactly 32 bytes when
-    /// `Some` — the validator rejects other lengths.
+    /// `Some`: the validator rejects other lengths.
     pub artefact_sha256: Option<Vec<u8>>,
 }
 
@@ -117,9 +117,9 @@ pub enum DisputeOpening {
 /// | `Withdrawn { agreed: IncorrectlyConcluded }`     | `ArbitratedRefunded`       |
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum DisputeOutcome {
-    /// Majority CC — funds released to recipient.
+    /// Majority CC: funds released to recipient.
     Settled { cc: u32, ic: u32, abstain: u32 },
-    /// Majority IC — funds refunded to payer.
+    /// Majority IC: funds refunded to payer.
     Refunded { cc: u32, ic: u32, abstain: u32 },
     /// A voting round ended without a majority. Never the outcome of a
     /// resolved dispute: the tally returns it to start a new round, in
@@ -209,7 +209,7 @@ pub struct DisputeConfig {
     pub panel_size: u32,
     /// Lower bound on the panel sizes a deal creator may request via
     /// `CreateDealArgs.panel_size`. Must be odd and `>= 3` (odd-only
-    /// is required by the tally rules — no tie possible without an
+    /// is required by the tally rules, no tie possible without an
     /// abstention; the `>= 3` floor is the smallest meaningful jury).
     pub min_panel_size: u32,
     /// Upper bound on the panel sizes a deal creator may request.

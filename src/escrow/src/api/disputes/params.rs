@@ -39,8 +39,8 @@ pub struct SubmitEvidenceArgs {
 ///
 /// Caller must be on the dispute's panel and currently `Active`.
 /// Allowed only during the open voting window
-/// (`evidence_deadline_ns <= now_ns < voting_deadline_ns`). Latest-wins
-/// — calling repeatedly during the window updates the recorded vote.
+/// (`evidence_deadline_ns <= now_ns < voting_deadline_ns`). Latest-wins:
+/// calling repeatedly during the window updates the recorded vote.
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub struct CastVoteArgs {
     pub dispute_id: DisputeId,
@@ -60,7 +60,7 @@ pub struct FinalizeDisputeArgs {
     pub dispute_id: DisputeId,
 }
 
-/// Arguments for `withdraw_dispute` — out-of-band settlement during
+/// Arguments for `withdraw_dispute`: out-of-band settlement during
 /// the Evidence phase.
 ///
 /// Caller must be `payer` or `recipient` of the parent deal. Allowed

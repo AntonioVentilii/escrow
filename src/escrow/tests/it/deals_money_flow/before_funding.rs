@@ -322,7 +322,7 @@ fn assert_no_deal_stored(escrow: &PicCanister) {
 #[test]
 fn reject_after_receiver_consent_refunds_minus_ledger_fee() {
     // 3a payer-creator deposits at create. Recipient then consents
-    // (deposits DC/2) — both consents Accepted and the auto-flip
+    // (deposits DC/2), both consents Accepted and the auto-flip
     // takes the deal to Funded. Once Funded, `reject_deal` is no
     // longer applicable (validator rejects with InvalidState); use
     // `sign_no` to abort post-funding instead. So this test now

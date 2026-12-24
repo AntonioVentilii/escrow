@@ -84,14 +84,14 @@ pub struct DealView {
     /// Surfaced in the public view so a counterparty can see the
     /// committed dispute terms before consenting.
     pub panel_size: Option<u32>,
-    /// Per-deal fee snapshot taken at `create_deal` time —
+    /// Per-deal fee snapshot taken at `create_deal` time:
     /// `escrow_fee`, per-party dispute reserve, withdraw-fee
     /// percentage, and create-time ledger fee. Frontends should
     /// render these for transparent quoting (the recipient's
     /// expected payout is `amount - fees.escrow_fee - live ledger
     /// fee`).
     pub fees: DealFees,
-    /// Payer's settlement signature on a `Funded` bound deal —
+    /// Payer's settlement signature on a `Funded` bound deal:
     /// `Empty` until the payer calls `sign_yes` / `sign_no`. Tip
     /// flows (recipient unbound) always carry `Empty`. See
     /// [`Signature`] for tally semantics.
@@ -157,7 +157,7 @@ impl From<&Deal> for DealView {
     }
 }
 
-/// Reduced view for public claim pages — does not expose payer, claim code,
+/// Reduced view for public claim pages: does not expose payer, claim code,
 /// or internal fields.
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub struct ClaimableDealView {

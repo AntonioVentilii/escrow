@@ -2,7 +2,7 @@
 //!
 //! Today the canister only knows how to settle in **ICRC-1 / ICRC-2**
 //! tokens on the Internet Computer, so [`Asset`] currently carries a
-//! single variant — [`Asset::Icrc`] — that wraps the ledger
+//! single variant ([`Asset::Icrc`]) that wraps the ledger
 //! [`Principal`]. The enum exists to future-proof the public Candid
 //! surface: adding a new on-chain settlement domain (EVM ERC-20s,
 //! native EVM gas tokens, Solana SPL tokens, …) is a backward-
@@ -31,7 +31,7 @@ use crate::api::deals::errors::EscrowError;
 /// A settlement asset accepted by the escrow canister.
 ///
 /// Always interrogate via the typed accessors (e.g. [`Asset::as_icrc`])
-/// rather than pattern-matching directly — this keeps service code
+/// rather than pattern-matching directly: this keeps service code
 /// resilient to future variant additions.
 #[derive(
     CandidType, Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash,
@@ -53,8 +53,8 @@ impl Asset {
     /// [`EscrowError::UnsupportedAsset`] when the asset is anything
     /// else.
     ///
-    /// Today this is infallible — [`Asset::Icrc`] is the only
-    /// variant — but the explicit `Result` shape is the contract:
+    /// Today this is infallible ([`Asset::Icrc`] is the only
+    /// variant) but the explicit `Result` shape is the contract:
     /// when a future variant lands (EVM ERC-20, native EVM,
     /// Solana SPL, …), service code that expected an ICRC ledger
     /// will surface a typed error instead of silently mis-dispatching.

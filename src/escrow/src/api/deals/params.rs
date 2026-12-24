@@ -19,7 +19,7 @@ pub struct CreateDealArgs {
     pub amount: u128,
     /// Settlement asset for this deal. Today the canister only
     /// handles ICRC-1 / ICRC-2 ledgers, so clients pass the asset
-    /// as the `Icrc` variant — at the Candid boundary that's
+    /// as the `Icrc` variant, at the Candid boundary that's
     /// `asset = variant { Icrc = <ledger principal> }` (and
     /// `Asset::Icrc(<ledger principal>)` from Rust). The variant
     /// exists so future settlement domains (EVM, Solana, …) can
@@ -39,7 +39,7 @@ pub struct CreateDealArgs {
     pub note: Option<String>,
     /// Optional per-deal arbitrator panel size. If `Some(n)`, any
     /// dispute opened on this deal will use `n` arbitrators regardless
-    /// of subsequent `DisputeConfig.panel_size` changes — the deal
+    /// of subsequent `DisputeConfig.panel_size` changes: the deal
     /// terms are a contract at create time. `None` falls back to
     /// `DisputeConfig.panel_size` at `open_dispute` time.
     ///

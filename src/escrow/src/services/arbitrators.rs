@@ -14,7 +14,7 @@ use crate::{
     validation,
 };
 
-/// Admin-side registration. Idempotent — re-registering an existing
+/// Admin-side registration. Idempotent: re-registering an existing
 /// principal returns the existing profile (reactivating if it was
 /// `Suspended` or `Deregistered`); score counters and
 /// `registered_at_ns` are preserved across reactivation.
@@ -86,7 +86,7 @@ pub fn admin_set_status(
 /// existing profile unchanged.
 ///
 /// To re-enter the pool the caller must be re-registered by an admin
-/// via `admin_register` — the curated model does not allow
+/// via `admin_register`: the curated model does not allow
 /// self-resurrection.
 pub fn deregister(caller: Principal) -> Result<ArbitratorProfile, EscrowError> {
     let existing = memory::get_arbitrator(caller).ok_or(EscrowError::NotFound)?;
@@ -329,7 +329,7 @@ mod tests {
 
     #[test]
     fn list_caps_limit_at_100() {
-        // Skip principal byte 4 — it collides with `Principal::anonymous()`
+        // Skip principal byte 4: it collides with `Principal::anonymous()`
         // which the registration validator rejects.
         for i in 5..160_u8 {
             admin_register(admin(), principal(i), canister(), 100).unwrap();
@@ -342,7 +342,7 @@ mod tests {
     fn list_oversized_offset_returns_empty_page() {
         // wasm32 has 32-bit usize, so any `offset > u32::MAX` overflows
         // the `usize::try_from(u64)` conversion. The previous shape
-        // (`unwrap_or(0)`) silently reset to page 0 — wrong: the caller
+        // (`unwrap_or(0)`) silently reset to page 0: wrong: the caller
         // asked for "skip 18 quintillion entries" and should get an
         // empty page. We saturate to `usize::MAX` so `Iterator::skip`
         // exhausts the (much shorter) backing iterator and yields zero

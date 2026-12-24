@@ -79,7 +79,7 @@ impl DisputeView {
 
 /// Reduced public view for status pages.
 ///
-/// No party principals, no panel principals, no evidence URLs — just
+/// No party principals, no panel principals, no evidence URLs, just
 /// the minimum any authenticated caller needs to render a dispute's
 /// progress. Exposing the `deal_id` is intentional (it's already public
 /// via the ICRC-7 token mapping); exposing the cc/ic/abstain counts
@@ -99,7 +99,7 @@ pub struct PublicDisputeView {
     /// (per phase-gated info disclosure). `None` while the dispute is
     /// still in `Evidence` / `Voting`.
     pub tally: Option<DisputeTally>,
-    /// Outcome — set when phase is `Resolved`.
+    /// Outcome: set when phase is `Resolved`.
     pub outcome: Option<DisputeOutcome>,
 }
 
@@ -122,7 +122,7 @@ impl From<&Dispute> for PublicDisputeView {
         // sets `dispute.outcome = Some(Withdrawn { … })` BEFORE
         // flipping `phase` to `Resolved` (the early-set is what
         // serialises against concurrent `submit_evidence` /
-        // `cast_vote` — see `services::disputes::withdraw`); during
+        // `cast_vote`, see `services::disputes::withdraw`); during
         // that async window the public view must NOT leak the
         // outcome, otherwise external observers learn the resolution
         // before the canister has finished applying it. Gating both

@@ -12,7 +12,7 @@ use crate::{
 /// Computes the arbitration fee from `amount`:
 /// `max(MIN_FEE, amount * FEE_BPS / 10_000)`.
 ///
-/// Saturating arithmetic — overflow on huge amounts is clamped to
+/// Saturating arithmetic: overflow on huge amounts is clamped to
 /// `u128::MAX` rather than panicking.
 ///
 /// Used at `create_deal` time inside

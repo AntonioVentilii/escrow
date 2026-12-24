@@ -27,8 +27,8 @@ fn accept_deal_3a_settles_with_two_sided_reserve_math() {
 
     // Pre-approve everything the payer-creator owes at create
     // time: `amount + DC/2 + creation_fee + 2*LF` (two
-    // `transfer_from`s — one to the deal subaccount, one to the
-    // treasury — each burning 1 LF).
+    // `transfer_from`s (one to the deal subaccount, one to the
+    // treasury) each burning 1 LF).
     ledger.approve(
         payer(),
         escrow.canister_id(),
@@ -43,7 +43,7 @@ fn accept_deal_3a_settles_with_two_sided_reserve_math() {
     let subaccount = deal.escrow_subaccount.clone();
 
     // Payer wallet debited `amount + DC/2 + creation_fee + 2*LF`
-    // at create — two transfer_froms (one to deal subaccount, one
+    // at create: two transfer_froms (one to deal subaccount, one
     // to treasury), each burning 1 LF.
     assert_eq!(
         payer_balance_pre_create - ledger.balance_of_owner(payer()),
@@ -304,7 +304,7 @@ fn sign_mixed_auto_opens_dispute() {
     // would land in `Disputed` if the eligible-arbitrator pool is
     // non-empty; with no arbitrators registered in this test
     // setup, the auto-open returns `InsufficientArbitrators` and
-    // the deal stays `Funded` with both signatures recorded —
+    // the deal stays `Funded` with both signatures recorded:
     // the caller can retry by signing again or registering
     // arbitrators and calling `open_dispute` explicitly.
     let result: SignDealResult = escrow

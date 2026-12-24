@@ -27,8 +27,7 @@ pub fn get(caller: Principal, dispute_id: DisputeId) -> Result<DisputeView, Escr
 }
 
 /// Returns the reduced public dispute view. Any non-anonymous caller
-/// may query — there is no participant authorization on this endpoint
-/// (it deliberately omits party / panel principals + evidence URLs).
+/// may query, so it leaves out the parties, the panel and the evidence.
 pub fn get_public(dispute_id: DisputeId) -> Result<PublicDisputeView, EscrowError> {
     let dispute = load_dispute(dispute_id).ok_or(EscrowError::DisputeNotFound)?;
     Ok(PublicDisputeView::from(&dispute))
@@ -200,7 +199,7 @@ mod tests {
         let stranger = principal(200);
         let view = get_public(dispute.id).unwrap();
         assert_eq!(view.id, dispute.id);
-        // Caller is irrelevant for public — no auth check.
+        // Caller is irrelevant for public, no auth check.
         let _ = stranger;
         // Tally is None pre-resolution.
         assert!(view.tally.is_none());
