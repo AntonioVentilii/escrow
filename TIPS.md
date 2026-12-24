@@ -14,7 +14,7 @@ The tip flow is a simple **YES/YES escrow flow** under the canister's commit-at-
 Every deal gets a **cryptographically random 128-bit claim code** (generated via `raw_rand`). For open (unbound-recipient) deals, this code must be provided in `accept_deal` to authorize the fund release. The claim code is:
 
 - Returned to the creator in the `DealView` after `create_deal`
-- **Never** exposed via `get_claimable_deal` (the public preview endpoint)
+- **Never** exposed via `get_claimable_deal` (the preview, for any signed-in caller with the code)
 - Encoded in the QR code / share link alongside the `deal_id`
 - Not required when the recipient's principal is already bound to the deal
 
@@ -69,9 +69,11 @@ sequenceDiagram
 
     %% --- CLAIM ---
     R->>F: Open QR / link
+    Note over F,E: No endpoint for deals answers an anonymous caller.<br/>Before the login, a temporary identity made by the frontend can read the preview.
     F->>E: get_claimable_deal(deal_id, claim_code)
     F->>R: Show tip preview, prompt login / signup
 
+    Note over R,E: The claim pays the caller, so it goes out with the identity of the login.
     R->>F: accept_deal(deal_id, claim_code)
     F->>E: accept_deal(deal_id, claim_code)
 
