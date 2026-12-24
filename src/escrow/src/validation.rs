@@ -2,7 +2,6 @@ use candid::Principal;
 
 use crate::{
     api::deals::errors::EscrowError,
-    memory,
     types::{
         deal::{Consent, Deal, DealFees, DealStatus, ExpiryPolicy, Signature},
         dispute::{Dispute, DisputeConfig, PANEL_SIZE_CEILING},
@@ -20,10 +19,11 @@ pub const MAX_ACTIVE_DEALS_PER_PRINCIPAL: u32 = 50;
 /// ~500 years in nanoseconds — the practical u64 ceiling.
 const MAX_EXPIRY_WINDOW_NS: u64 = 500 * 365 * 24 * 60 * 60 * 1_000_000_000;
 
-/// Refuses a new deal when `caller` already has `max` open (non-terminal)
-/// deals that it created. `max` comes from `services::reliability::validate`.
-pub fn validate_caller_deal_limit(caller: Principal, max: u32) -> Result<(), EscrowError> {
-    if memory::count_active_deals_for(caller) >= max {
+/// Refuses a new deal when its creator already has `max` open
+/// (non-terminal) deals. `max` comes from
+/// `services::reliability::validate`.
+pub const fn validate_open_deal_count(open: u32, max: u32) -> Result<(), EscrowError> {
+    if open >= max {
         return Err(EscrowError::TooManyActiveDeals { max });
     }
     Ok(())
@@ -959,14 +959,14 @@ mod tests {
     use candid::Principal;
 
     use super::{
-        pending_tip_claimer, resolve_parties, validate_caller_deal_limit, validate_can_accept,
-        validate_can_cancel, validate_can_consent, validate_can_preview_claim,
-        validate_can_reclaim, validate_can_reject, validate_create, validate_metadata,
+        pending_tip_claimer, resolve_parties, validate_can_accept, validate_can_cancel,
+        validate_can_consent, validate_can_preview_claim, validate_can_reclaim,
+        validate_can_reject, validate_create, validate_metadata, validate_open_deal_count,
         MAX_ACTIVE_DEALS_PER_PRINCIPAL, MAX_EXPIRY_WINDOW_NS,
     };
     use crate::{
         api::deals::errors::EscrowError,
-        memory::{insert_new_deal, with_deal, with_deals},
+        memory::{count_active_deals_for, insert_new_deal, with_deal, with_deals},
         subaccounts::derive_deal_subaccount,
         types::{
             asset::Asset,
@@ -1594,7 +1594,11 @@ mod tests {
     fn deal_limit_allows_under_cap() {
         let creator = test_principal(200);
         store_active_deal(creator);
-        assert!(validate_caller_deal_limit(creator, MAX_ACTIVE_DEALS_PER_PRINCIPAL).is_ok());
+        assert!(validate_open_deal_count(
+            count_active_deals_for(creator),
+            MAX_ACTIVE_DEALS_PER_PRINCIPAL
+        )
+        .is_ok());
     }
 
     #[test]
@@ -1604,7 +1608,7 @@ mod tests {
             store_active_deal(creator);
         }
         assert!(matches!(
-            validate_caller_deal_limit(creator, MAX_ACTIVE_DEALS_PER_PRINCIPAL),
+            validate_open_deal_count(count_active_deals_for(creator), MAX_ACTIVE_DEALS_PER_PRINCIPAL),
             Err(EscrowError::TooManyActiveDeals { max }) if max == MAX_ACTIVE_DEALS_PER_PRINCIPAL
         ));
     }
@@ -1615,7 +1619,11 @@ mod tests {
         for _ in 0..MAX_ACTIVE_DEALS_PER_PRINCIPAL {
             store_active_deal(creator);
         }
-        assert!(validate_caller_deal_limit(creator, MAX_ACTIVE_DEALS_PER_PRINCIPAL).is_err());
+        assert!(validate_open_deal_count(
+            count_active_deals_for(creator),
+            MAX_ACTIVE_DEALS_PER_PRINCIPAL
+        )
+        .is_err());
 
         let first_id = with_deals(|deals| {
             deals
@@ -1625,7 +1633,11 @@ mod tests {
                 .id
         });
         with_deal(first_id, |d| d.status = DealStatus::Cancelled);
-        assert!(validate_caller_deal_limit(creator, MAX_ACTIVE_DEALS_PER_PRINCIPAL).is_ok());
+        assert!(validate_open_deal_count(
+            count_active_deals_for(creator),
+            MAX_ACTIVE_DEALS_PER_PRINCIPAL
+        )
+        .is_ok());
     }
 
     #[test]
@@ -1634,9 +1646,9 @@ mod tests {
         for _ in 0..2 {
             store_active_deal(creator);
         }
-        assert!(validate_caller_deal_limit(creator, 3).is_ok());
+        assert!(validate_open_deal_count(count_active_deals_for(creator), 3).is_ok());
         assert!(matches!(
-            validate_caller_deal_limit(creator, 2),
+            validate_open_deal_count(count_active_deals_for(creator), 2),
             Err(EscrowError::TooManyActiveDeals { max: 2 })
         ));
     }
