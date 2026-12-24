@@ -79,8 +79,7 @@ pub(super) fn select_panel(mut eligible: Vec<(Principal, u32)>, draws: &[u64]) -
 pub(super) async fn random_numbers(count: usize) -> Result<Vec<u64>, EscrowError> {
     let mut numbers = Vec::with_capacity(count);
     while numbers.len() < count {
-        let (random_bytes,) = ledger::raw_rand().await?;
-        numbers.extend(numbers_in(&random_bytes));
+        numbers.extend(numbers_in(&ledger::raw_rand().await?));
     }
     numbers.truncate(count);
     Ok(numbers)

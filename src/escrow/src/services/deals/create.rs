@@ -278,8 +278,7 @@ fn cancel_failed_create(deal_id: DealId, caller: Principal, now: u64, deposit: u
 
 /// The secret that claims a tip: 128 random bits, in hexadecimal.
 async fn generate_claim_code() -> Result<String, EscrowError> {
-    let (random_bytes,): (Vec<u8>,) = ledger::raw_rand().await?;
-
+    let random_bytes = ledger::raw_rand().await?;
     Ok(random_bytes
         .iter()
         .take(16)
