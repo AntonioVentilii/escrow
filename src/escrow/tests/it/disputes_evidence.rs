@@ -1,10 +1,5 @@
-//! Integration tests for `submit_evidence`.
-//!
-//! Like `disputes_open`, these only cover the paths reachable without
-//! a real ICRC-1/2 ledger installed in pocket-ic. The happy-path
-//! "submit evidence on a real Disputed deal" requires a `Funded` deal
-//! → `open_dispute` → `submit_evidence`, which in turn needs an actual
-//! ledger for the funding step. That end-to-end flow lands in step 7.
+//! What `submit_evidence` refuses without a deal or a ledger. The whole flow is in
+//! `disputes_money_flow/proceedings.rs`.
 
 use candid::Principal;
 use escrow::api::{

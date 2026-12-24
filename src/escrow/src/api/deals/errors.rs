@@ -20,7 +20,8 @@ pub enum EscrowError {
     AlreadyFinalised,
     /// A reclaim was attempted before the deal's expiry deadline.
     NotExpired,
-    /// An accept was attempted after the deal's expiry deadline.
+    /// The deal is past its expiry deadline: it can no longer be claimed,
+    /// consented to, signed or disputed by a party.
     Expired,
     /// The supplied amount is invalid (e.g. zero).
     InvalidAmount,
@@ -41,7 +42,7 @@ pub enum EscrowError {
     MissingClaimCode,
     /// Both parties must consent before this operation can proceed.
     ConsentRequired,
-    /// At least one of payer or recipient must be specified.
+    /// The deal has no recipient, and the operation pays one.
     NeitherPartySet,
     /// The payer principal is not set for this deal.
     PayerNotSet,
@@ -62,8 +63,9 @@ pub enum EscrowError {
     /// (open-recipient / tip-flow deal). Tip flows cannot be disputed
     /// because there is no bound counterparty in canister state.
     DisputeRequiresBoundRecipient,
-    /// `open_dispute` was called on a deal that already has an open or
-    /// resolved dispute attached.
+    /// The `Funded` deal already has a dispute attached. `open_dispute` on
+    /// a deal whose dispute is open returns that dispute instead, and on a
+    /// deal whose dispute is resolved it answers `InvalidState`.
     DisputeAlreadyExists,
     /// The requested dispute does not exist.
     DisputeNotFound,
@@ -105,10 +107,11 @@ pub enum EscrowError {
     /// the configured arbitration fee plus the per-arbitrator ICRC-1
     /// ledger fees. Tiny deals are not disputable.
     AmountTooSmallForArbitration { min: u128 },
-    /// `create_deal` was called with an `amount` too small to
-    /// cover the escrow fee + per-arbitrator ledger fees + the
-    /// full dispute reserve, leaving zero or negative remainder
-    /// for the recipient. The `min` field carries the **smallest
+    /// `create_deal` was called with an `amount` too small to leave
+    /// something to pay out once the costs of the deal are taken: the
+    /// escrow fee and one ledger fee or, when it is more, what a dispute
+    /// on a bound deal takes (both reserves and one ledger fee per
+    /// arbitrator plus one). The `min` field carries the **smallest
     /// acceptable amount** (i.e. one more than the rejected floor)
     /// so callers can retry with the reported value directly.
     /// Same convention as `AmountTooSmallForArbitration`.
@@ -119,8 +122,10 @@ pub enum EscrowError {
     /// insufficient allowance). Returned by `consent_deal` for a
     /// bound-receiver deal and by `create_deal` for a bound deal.
     /// After `consent_deal` the deal stays `Created` so the caller
-    /// can retry after approving; after `create_deal` no deal is
-    /// stored, since no money moved.
+    /// can retry after approving. After `create_deal` no deal is stored
+    /// when the ledger refused the deposit; when its answer is not known
+    /// the deal is kept as `Cancelled`, and `cancel_deal` returns the
+    /// deposit if it was taken.
     DisputeReserveRequired,
     /// The creator has not approved the escrow canister to pull
     /// the per-deal `creation_fee`, OR the ledger
@@ -140,8 +145,8 @@ pub enum EscrowError {
     ///   without parsing a free-form message.
     /// - `got` carries the value the caller sent so error logs are self-contained: clients don't
     ///   need to correlate the rejection with the request payload to know which value was wrong,
-    ///   and a downstream `got` value of `4` (even, in-range) is distinguishable from `got = 11`
-    ///   (out-of-range) without re-checking the inputs.
+    ///   and an even value inside the range is distinguishable from one outside it without
+    ///   re-checking the inputs.
     PanelSizeOutOfRange { min: u32, max: u32, got: u32 },
     /// The supplied `Asset` is not handled by the canister.
     /// `create_deal` returns it for an ICRC ledger that is not in

@@ -1,10 +1,5 @@
-//! Integration tests for `cast_vote`.
-//!
-//! Covers the canister-boundary error paths reachable without a real
-//! ICRC-1/2 ledger. The happy-path test (registered arbitrator on a
-//! real `Disputed` deal panel casts a vote) requires a `Funded` deal
-//! to feed `open_dispute`, which in turn needs a ledger: that
-//! end-to-end flow lands in step 7.
+//! What `cast_vote` refuses without a deal or a ledger. The whole flow is in
+//! `disputes_money_flow/proceedings.rs`.
 
 use candid::Principal;
 use escrow::{

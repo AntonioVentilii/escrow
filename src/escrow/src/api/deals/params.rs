@@ -30,8 +30,10 @@ pub struct CreateDealArgs {
     /// Optional payer principal. If `None`, defaults to the caller when the
     /// caller is not the recipient.
     pub payer: Option<Principal>,
-    /// Optional recipient principal. If `None`, the recipient is bound on first
-    /// acceptance (QR / share-link flow).
+    /// Optional recipient principal. If `None` and the caller is the payer,
+    /// the deal is a tip: the recipient is whoever claims it (QR /
+    /// share-link flow). If `None` and `payer` is someone else, the caller
+    /// is the recipient.
     pub recipient: Option<Principal>,
     /// Optional short title displayed on claim pages.
     pub title: Option<String>,

@@ -6,9 +6,15 @@ use crate::types::deal::DealId;
 /// in [`crate::memory`].
 pub type DisputeId = u64;
 
-/// Lifecycle phase of a dispute. The phase advances on a strict timeline
-/// driven by `evidence_deadline_ns` / `voting_deadline_ns` (set at
-/// `open_dispute` time using the windows in [`DisputeConfig`]).
+/// Lifecycle phase of a dispute, as stored.
+///
+/// What is allowed follows the deadlines (`evidence_deadline_ns` and
+/// `voting_deadline_ns`, set at `open_dispute` time from the windows in
+/// [`DisputeConfig`]). The stored phase follows the calls: it becomes
+/// `Voting` with the first vote, or with the second round when nobody
+/// voted in the first, and `Resolved` with the outcome. So in the first
+/// round, past `evidence_deadline_ns`, a dispute is open for voting even if
+/// its phase still says `Evidence`.
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum DisputePhase {
     /// Evidence submission window. Both parties + arbitrators may post
@@ -155,11 +161,12 @@ pub struct Dispute {
     pub panel: Vec<PanelMember>,
     /// Evidence submissions in submission order.
     pub evidence: Vec<Evidence>,
-    /// Arbitration fee in the deal's token, computed at `open_dispute` and
-    /// frozen for the dispute's lifetime. Sourced from the disputed amount
-    /// in the escrow subaccount.
+    /// Arbitration fee in the deal's token: the two dispute reserves the
+    /// parties deposited, so it is fixed when the deal is created.
     pub arbitration_fee: u128,
-    /// Tally + outcome. `None` until the dispute is `Resolved`.
+    /// How the dispute ends. `None` until the panel decides or the parties
+    /// agree on a withdrawal. An agreement is recorded before its payouts,
+    /// so it can be set while the dispute is not `Resolved` yet.
     pub outcome: Option<DisputeOutcome>,
     /// Payer's out-of-band withdrawal proposal. Resolution fires when
     /// both party fields are `Some` and equal.
@@ -178,8 +185,8 @@ pub struct Dispute {
 }
 
 impl Dispute {
-    /// Whether the votes, the tally and the outcome may be shown to
-    /// anyone but their author. Only once the dispute is `Resolved`:
+    /// Whether a vote may be shown to anyone but its author, and the tally
+    /// and the outcome to the public. Only once the dispute is `Resolved`:
     /// the score rewards voting with the majority, so an arbitrator who
     /// could read the votes already cast would be pushed to follow them
     /// (#88).
@@ -224,9 +231,10 @@ pub struct DisputeConfig {
     /// Arbitration fee in basis points of the disputed amount
     /// (default 500 = 5%). Combined with [`Self::arbitration_min_fee`].
     pub arbitration_fee_bps: u32,
-    /// Minimum arbitration fee in the deal's token. The effective fee
-    /// at `open_dispute` is `max(arbitration_min_fee, amount *
-    /// arbitration_fee_bps / 10_000)`.
+    /// Minimum arbitration fee in the deal's token. The fee of a deal is
+    /// `max(arbitration_min_fee, amount * arbitration_fee_bps / 10_000)`,
+    /// fixed at `create_deal`: a later change does not touch deals already
+    /// made.
     pub arbitration_min_fee: u128,
     /// Percentage of the arbitration fee paid to the panel when both
     /// parties resolve out-of-band via `withdraw_dispute` (default
@@ -254,7 +262,7 @@ impl DisputeConfig {
         Self {
             panel_size: 3,
             min_panel_size: 3,
-            // Default 11 (4 odd choices: 3, 5, 7, 9, 11) lets the
+            // Default 11 (5 odd choices: 3, 5, 7, 9, 11) lets the
             // Figma 3 / 7 / 11 picker triplet work without admin
             // intervention. Earlier draft used 9 which rejected the
             // "Slow" Figma option.

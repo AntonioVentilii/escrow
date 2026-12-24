@@ -27,7 +27,8 @@ thread_local! {
     static DISPUTE_SWEEP_RUNNING: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Starts a repeating timer that automatically refunds expired funded deals.
+/// Starts a repeating timer that ends expired funded deals, each as its
+/// expiry policy says.
 ///
 /// Called once from `#[init]` and `#[post_upgrade]`. The timer fires every
 /// [`SWEEP_INTERVAL`]; each cycle processes up to [`expiry::MAX_EXPIRED_BATCH`] deals.

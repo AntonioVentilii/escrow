@@ -38,11 +38,11 @@ pub struct AdminSetArbitratorStatusArgs {
     pub status: ArbitratorStatus,
 }
 
-/// Arguments for `admin_treasury_balance`: the controller-only
-/// query that returns how much of `asset` is currently sitting in
-/// the canister's treasury subaccount (where every deal's
-/// `creation_fee` accumulates). One asset per call so the
-/// controller can iterate ledgers explicitly.
+/// Arguments for `admin_treasury_balance`: the controller-only update that
+/// asks the ledger how much of `asset` is in the canister's treasury
+/// subaccount, where the `creation_fee` of bound deals and the collected
+/// escrow fees accumulate. One asset per call so the controller can
+/// iterate ledgers explicitly.
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub struct AdminTreasuryBalanceArgs {
     /// Settlement asset to query. Today only [`Asset::Icrc`]; the
@@ -63,8 +63,8 @@ pub struct AdminTreasuryWithdrawArgs {
     /// Destination account. Typically a controller's own account
     /// or a downstream treasury / ops wallet.
     pub to: Account,
-    /// Amount to transfer in `asset`'s base units. Must be
-    /// `> ledger_fee` (the ledger burns one fee per transfer).
+    /// Amount to transfer in `asset`'s base units. The ledger takes its
+    /// fee on top, so the treasury must hold `amount` plus one ledger fee.
     pub amount: u128,
     /// The ledger `created_at_time` of the transfer, in nanoseconds
     /// since the epoch. To retry a withdrawal whose outcome is

@@ -221,7 +221,7 @@ fn setup_funded_3a_deal(
     get_deal(escrow, payer(), deal.id)
 }
 
-/// Like [`setup`], with the ledger on a second application subnet. A
+/// Like `utils::setup::escrow_and_ledger`, with the ledger on a second application subnet. A
 /// payout's two transfers are then rounds apart, so a test can stop
 /// the ledger between them; on one subnet both finish in one round.
 fn setup_with_ledger_on_another_subnet() -> (Arc<PocketIc>, PicCanister, IcrcLedger) {

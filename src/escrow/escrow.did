@@ -55,11 +55,11 @@ type AdminSetArbitratorStatusArgs = record {
 	status : ArbitratorStatus;
 	"principal" : principal
 };
-// Arguments for `admin_treasury_balance`: the controller-only
-// query that returns how much of `asset` is currently sitting in
-// the canister's treasury subaccount (where every deal's
-// `creation_fee` accumulates). One asset per call so the
-// controller can iterate ledgers explicitly.
+// Arguments for `admin_treasury_balance`: the controller-only update that
+// asks the ledger how much of `asset` is in the canister's treasury
+// subaccount, where the `creation_fee` of bound deals and the collected
+// escrow fees accumulate. One asset per call so the controller can
+// iterate ledgers explicitly.
 type AdminTreasuryBalanceArgs = record {
 	// Settlement asset to query. Today only [`Asset::Icrc`]; the
 	// query reaches the underlying ledger via
@@ -86,8 +86,8 @@ type AdminTreasuryWithdrawArgs = record {
 	// paying again. Left out, it is the canister's current time, so
 	// such a call is never recognised as a retry.
 	created_at_time_ns : opt nat64;
-	// Amount to transfer in `asset`'s base units. Must be
-	// `> ledger_fee` (the ledger burns one fee per transfer).
+	// Amount to transfer in `asset`'s base units. The ledger takes its
+	// fee on top, so the treasury must hold `amount` plus one ledger fee.
 	amount : nat
 };
 // Public profile of a registered arbitrator.
@@ -146,10 +146,10 @@ type ArbitratorProfile = record {
 // ```
 //
 // `Suspended` and `Deregistered` arbitrators cannot be selected for
-// new disputes, but in-flight assignments are honoured: a non-vote
-// from a non-Active panel member counts as `Vote::Abstain` at
-// finalize time. Both statuses are recoverable: admin can flip the
-// arbitrator back to `Active` via `admin_set_arbitrator_status`, and
+// new disputes. On a dispute they already sit on, a vote they cast
+// stands and is paid, but they can cast no other: a seat without a vote
+// goes to another arbitrator if the round ends without a majority. Both statuses are recoverable:
+// admin can flip the arbitrator back to `Active` via `admin_set_arbitrator_status`, and
 // an `admin_register_arbitrator` call on a `Deregistered` profile
 // reactivates it (idempotent).
 type ArbitratorStatus = variant { Deregistered; Active; Suspended };
@@ -279,8 +279,10 @@ type CreateDealArgs = record {
 	panel_size : opt nat32;
 	// Optional note or message attached to the deal.
 	note : opt text;
-	// Optional recipient principal. If `None`, the recipient is bound on first
-	// acceptance (QR / share-link flow).
+	// Optional recipient principal. If `None` and the caller is the payer,
+	// the deal is a tip: the recipient is whoever claims it (QR /
+	// share-link flow). If `None` and `payer` is someone else, the caller
+	// is the recipient.
 	recipient : opt principal;
 	// Optional payer principal. If `None`, defaults to the caller when the
 	// caller is not the recipient.
@@ -336,20 +338,20 @@ type DealFees = record {
 	// before the deal can be `Funded`. Refunded on happy-path
 	// terminal states (minus one `ledger_fee` per outgoing refund
 	// transfer); consumed by the arbitrator panel on
-	// `Disputed → ArbitratedX`. Snapshot of
-	// `compute_arbitration_fee(amount, DisputeConfig) / 2` at
-	// create time. Set to `0` for tip flows, which cannot be
+	// `Disputed → ArbitratedX`. Half of
+	// `compute_arbitration_fee(amount, DisputeConfig)` at create time,
+	// rounded up. Set to `0` for tip flows, which cannot be
 	// disputed.
 	dispute_reserve_per_party : nat;
-	// Ledger `icrc1_fee` value at create time, in the deal's
-	// token. RECORD ONLY, never used for arithmetic. Every
-	// actual transfer re-queries the live fee via
-	// `ledger::fee`. Snapshotted so the audit trail can answer
-	// "what was the user shown at create time?" even if the
-	// ledger later changes its fee. If it does, each transfer
-	// takes the live fee out of the amount it sends, so the party
-	// receiving it absorbs the difference; `escrow_fee` is
-	// unaffected.
+	// Ledger `icrc1_fee` value at create time, in the deal's token.
+	//
+	// Amounts are never computed from it: every transfer asks the ledger
+	// for its fee, which comes out of what a party receives, so if the fee
+	// changes that party absorbs the difference. In a dispute the
+	// prevailing party bears the fees of the panel's transfers too;
+	// `escrow_fee` is unaffected. It says what the parties were shown,
+	// and whether a cancel or a reject sends the recipient's reserve back:
+	// not when the reserve did not cover this fee.
 	ledger_fee_at_create : nat
 };
 type DealStatus = variant {
@@ -422,9 +424,10 @@ type DealView = record {
 	// Per-deal fee snapshot taken at `create_deal` time:
 	// `escrow_fee`, per-party dispute reserve, withdraw-fee
 	// percentage, and create-time ledger fee. Frontends should
-	// render these for transparent quoting (the recipient's
-	// expected payout is `amount - fees.escrow_fee - live ledger
-	// fee`).
+	// render these for transparent quoting: when both parties sign
+	// `Yes`, the recipient receives `amount - fees.escrow_fee +
+	// fees.dispute_reserve_per_party - live ledger fee`. The
+	// reserve is its own deposit coming back, `0` on a tip.
 	fees : DealFees;
 	// Timestamp when the deal was refunded, if applicable.
 	refunded_at_ns : opt nat64;
@@ -503,9 +506,10 @@ type DisputeConfig = record {
 	// selection (Sybil filter). `None` = bootstrap mode (every active
 	// arbitrator is eligible; default).
 	min_arbitrator_score : opt nat32;
-	// Minimum arbitration fee in the deal's token. The effective fee
-	// at `open_dispute` is `max(arbitration_min_fee, amount *
-	// arbitration_fee_bps / 10_000)`.
+	// Minimum arbitration fee in the deal's token. The fee of a deal is
+	// `max(arbitration_min_fee, amount * arbitration_fee_bps / 10_000)`,
+	// fixed at `create_deal`: a later change does not touch deals already
+	// made.
 	arbitration_min_fee : nat;
 	// Lower bound on the panel sizes a deal creator may request via
 	// `CreateDealArgs.panel_size`. Must be odd and `>= 3` (odd-only
@@ -547,9 +551,15 @@ type DisputeOutcome = variant {
 	// Majority CC: funds released to recipient.
 	Settled : DisputeTally
 };
-// Lifecycle phase of a dispute. The phase advances on a strict timeline
-// driven by `evidence_deadline_ns` / `voting_deadline_ns` (set at
-// `open_dispute` time using the windows in [`DisputeConfig`]).
+// Lifecycle phase of a dispute, as stored.
+//
+// What is allowed follows the deadlines (`evidence_deadline_ns` and
+// `voting_deadline_ns`, set at `open_dispute` time from the windows in
+// [`DisputeConfig`]). The stored phase follows the calls: it becomes
+// `Voting` with the first vote, or with the second round when nobody
+// voted in the first, and `Resolved` with the outcome. So in the first
+// round, past `evidence_deadline_ns`, a dispute is open for voting even if
+// its phase still says `Evidence`.
 type DisputePhase = variant {
 	// Evidence submission window. Both parties + arbitrators may post
 	// evidence; voting is closed.
@@ -593,7 +603,7 @@ type EscrowError = variant {
 	AlreadyFinalised;
 	// Payer and recipient cannot be the same principal.
 	SelfDeal;
-	// At least one of payer or recipient must be specified.
+	// The deal has no recipient, and the operation pays one.
 	NeitherPartySet;
 	// The supplied expiry timestamp is invalid (e.g. in the past).
 	InvalidExpiry;
@@ -603,10 +613,11 @@ type EscrowError = variant {
 	InvalidAmount;
 	// The requested dispute does not exist.
 	DisputeNotFound;
-	// `create_deal` was called with an `amount` too small to
-	// cover the escrow fee + per-arbitrator ledger fees + the
-	// full dispute reserve, leaving zero or negative remainder
-	// for the recipient. The `min` field carries the **smallest
+	// `create_deal` was called with an `amount` too small to leave
+	// something to pay out once the costs of the deal are taken: the
+	// escrow fee and one ledger fee or, when it is more, what a dispute
+	// on a bound deal takes (both reserves and one ledger fee per
+	// arbitrator plus one). The `min` field carries the **smallest
 	// acceptable amount** (i.e. one more than the rejected floor)
 	// so callers can retry with the reported value directly.
 	// Same convention as `AmountTooSmallForArbitration`.
@@ -654,8 +665,10 @@ type EscrowError = variant {
 	// insufficient allowance). Returned by `consent_deal` for a
 	// bound-receiver deal and by `create_deal` for a bound deal.
 	// After `consent_deal` the deal stays `Created` so the caller
-	// can retry after approving; after `create_deal` no deal is
-	// stored, since no money moved.
+	// can retry after approving. After `create_deal` no deal is stored
+	// when the ledger refused the deposit; when its answer is not known
+	// the deal is kept as `Cancelled`, and `cancel_deal` returns the
+	// deposit if it was taken.
 	DisputeReserveRequired;
 	// `submit_evidence` was called by a principal that has already
 	// submitted `max` pieces of evidence on this dispute
@@ -676,8 +689,9 @@ type EscrowError = variant {
 	// (open-recipient / tip-flow deal). Tip flows cannot be disputed
 	// because there is no bound counterparty in canister state.
 	DisputeRequiresBoundRecipient;
-	// `open_dispute` was called on a deal that already has an open or
-	// resolved dispute attached.
+	// The `Funded` deal already has a dispute attached. `open_dispute` on
+	// a deal whose dispute is open returns that dispute instead, and on a
+	// deal whose dispute is resolved it answers `InvalidState`.
 	DisputeAlreadyExists;
 	// The caller is not the deal's bound recipient, or not the claimer whose
 	// payout of this tip is still unanswered.
@@ -702,8 +716,8 @@ type EscrowError = variant {
 	// without parsing a free-form message.
 	// - `got` carries the value the caller sent so error logs are self-contained: clients don't
 	// need to correlate the rejection with the request payload to know which value was wrong,
-	// and a downstream `got` value of `4` (even, in-range) is distinguishable from `got = 11`
-	// (out-of-range) without re-checking the inputs.
+	// and an even value inside the range is distinguishable from one outside it without
+	// re-checking the inputs.
 	PanelSizeOutOfRange : record { got : nat32; max : nat32; min : nat32 };
 	// The eligible arbitrator pool is too small to fill the configured
 	// `panel_size`. Returned by `open_dispute`: the deal stays
@@ -720,7 +734,8 @@ type EscrowError = variant {
 		// The state(s) that would have been valid.
 		expected : text
 	};
-	// An accept was attempted after the deal's expiry deadline.
+	// The deal is past its expiry deadline: it can no longer be claimed,
+	// consented to, signed or disputed by a party.
 	Expired;
 	// The supplied `Asset` is not handled by the canister.
 	// `create_deal` returns it for an ICRC ledger that is not in
@@ -746,8 +761,10 @@ type EscrowFeeCollection = record {
 	checked : nat32;
 	// The deals whose leftover went to the treasury.
 	collected : vec CollectedEscrowFee;
-	// The deals the call could not finish, with the reason. Nothing
-	// was moved for them; a later call tries them again.
+	// The deals the call could not finish, with the reason. A later call
+	// tries them again. When the ledger did not answer, the fee may have
+	// moved all the same: that later call then finds nothing left and
+	// does not list the deal.
 	failed : vec EscrowFeeCollectionError
 };
 // A deal `admin_collect_escrow_fees` could not collect from.
@@ -901,7 +918,9 @@ type ListMyDisputesArgs = record {
 	// Maximum number of disputes to return. Defaults to `50`, capped
 	// at `100`.
 	limit : opt nat64;
-	// Filter by phase. `None` returns disputes in all phases.
+	// Filter by the stored phase. `None` returns disputes in all phases.
+	// A dispute that is open for voting is still `Evidence` until the
+	// first vote (see `DisputePhase`).
 	phase : opt DisputePhase
 };
 // One member of the dispute panel.
@@ -1142,12 +1161,17 @@ type Vote = variant {
 // fields are `Some` and equal.
 type WithdrawDisputeArgs = record { dispute_id : nat64; proposal : opt Vote };
 service : () -> {
-	// Accepts (claims) a funded deal, releasing the escrowed tokens to the caller.
+	// Claims a tip, or signs a bound deal as its recipient.
 	//
-	// If the deal has no bound recipient, the caller must supply the correct
-	// `claim_code`. The caller is bound as the recipient and their consent is
-	// automatically set to `Accepted`. The deal transitions from `Funded` to
-	// `Settled`.
+	// - A tip (no bound recipient) needs its `claim_code`. The tokens are released to the caller, who
+	// becomes the recipient, and the deal goes from `Funded` to `Settled`.
+	// - On a bound deal this is the recipient's [`sign_yes`]: the tokens are released only when the
+	// payer signed `Yes` too, and if the payer signed `No` a dispute is opened, with the errors
+	// [`sign_yes`] can give.
+	//
+	// Called by a party while a payout of the deal is under way, it finishes
+	// that payout. On a settled deal it returns the deal to its parties and
+	// `RecipientMismatch` to anyone else.
 	accept_deal : (AcceptDealArgs) -> (AcceptDealResult);
 	// Adds an ICRC ledger to the ones `create_deal` accepts. Idempotent.
 	//
@@ -1156,12 +1180,14 @@ service : () -> {
 	// Moves the `escrow_fee` that concluded deals leave in their own
 	// subaccounts to the treasury subaccount, on each deal's own ledger.
 	//
-	// Checks up to `limit` concluded deals (capped by
+	// Checks up to `limit` deals that settled, were refunded or were aborted
+	// (capped by
 	// `MAX_FEE_COLLECTION_BATCH` in the admin service); each call starts
 	// after the last deal of the previous one, so repeated calls cover every
 	// concluded deal. A deal holding no more than the ledger fee is skipped,
 	// so calling again moves nothing twice. Deals still open, disputed,
-	// cancelled or rejected are never touched.
+	// arbitrated, cancelled or rejected are never touched: no escrow fee is
+	// charged on them.
 	//
 	// This method is gated to canister controllers.
 	admin_collect_escrow_fees : (AdminCollectEscrowFeesArgs) -> (
@@ -1223,8 +1249,9 @@ service : () -> {
 	//
 	// Either party may cancel. The deal transitions from `Created` to
 	// `Cancelled`, and each deposit goes back to the party that made it,
-	// minus one ledger fee. No `escrow_fee` is charged; the `creation_fee`
-	// stays in the treasury. Calling it again on a cancelled deal returns the
+	// minus one ledger fee. A recipient's reserve that did not cover a ledger
+	// fee when the deal was created stays in the deal's subaccount. No `escrow_fee` is charged; the
+	// `creation_fee` stays in the treasury. Calling it again on a cancelled deal returns the
 	// creator's deposit when `create_deal` cancelled the deal and could not
 	// refund it. Funded deals cannot be cancelled: a tip ends when it is
 	// claimed or expires, a bound deal by the parties' signatures, by a dispute
@@ -1263,15 +1290,23 @@ service : () -> {
 	// `DealView`. This code must be included in QR / share links so that an
 	// unbound recipient can later claim the deal.
 	//
-	// The creator's deposit is pulled via ICRC-2 inside this call. If it
-	// fails no deal is stored and the call returns an error:
-	// `DisputeReserveRequired` for a bound deal, the ledger's own
-	// `TransferFailed` / `LedgerError` for a tip (which has no reserve).
+	// The creator's deposit is pulled via ICRC-2 inside this call, then the
+	// creation fee of a bound deal. An error says which one failed:
+	//
+	// - the deposit: `DisputeReserveRequired` for a bound deal, the ledger's own `TransferFailed` /
+	// `LedgerError` for a tip (which has no reserve). When the ledger refused it, no deal is stored.
+	// When its answer is not known, the deposit may have been taken: the deal is kept as
+	// `Cancelled`, and `cancel_deal` returns what it holds.
+	// - the creation fee: `CreationFeeRequired`. The deposit is sent back and the deal is kept as
+	// `Cancelled`; if that return fails too, `cancel_deal` sends it again.
+	//
+	// `list_my_deals` shows a deal kept this way.
 	create_deal : (CreateDealArgs) -> (AcceptDealResult);
 	// Self-deregisters the caller's arbitrator profile. Opt-out is a
 	// fundamental right that doesn't require admin intervention. The
-	// status flips to `Deregistered`; in-flight assignments are honoured
-	// (a non-vote then counts as `Vote::Abstain` at finalize time).
+	// status flips to `Deregistered`. On a dispute the caller already sits
+	// on, a vote already cast stands and is paid, but no other can be cast:
+	// vote before leaving.
 	//
 	// To re-enter the pool the caller must be re-registered by an admin
 	// via `admin_register_arbitrator`: the curated registration model
@@ -1280,7 +1315,11 @@ service : () -> {
 	// Force-finalises a dispute past its `voting_deadline_ns`. Only a
 	// party of the deal or an arbitrator on the panel may call it (else
 	// `NotAuthorised`); the housekeeping sweep finalizes every due
-	// dispute anyway. Idempotent: replays after a successful
+	// dispute anyway. Without a majority the call succeeds and the
+	// dispute stays open: a new voting round starts, with new arbitrators
+	// in the seats that did not vote while there are any left to draw. Read
+	// `phase` in the reply.
+	// Idempotent: replays after a successful
 	// finalize return the resolved view; an agreed withdrawal whose
 	// payouts failed is finished whatever the deadline; partial replays (some
 	// arbitrator transfers succeeded, others trapped) skip already-paid
@@ -1347,7 +1386,8 @@ service : () -> {
 	icrc7_atomic_batch_transfers : () -> (opt bool) query;
 	// Returns the number of deal NFTs owned by each requested account.
 	//
-	// Accounts with a non-default subaccount always return `0`.
+	// Accounts with a non-default subaccount always return `0`. Accounts past
+	// `icrc7_max_query_batch_size` are left out of the reply.
 	icrc7_balance_of : (vec Account) -> (vec nat) query;
 	// Returns collection-level metadata as an ICRC-16 key-value map.
 	//
@@ -1365,8 +1405,9 @@ service : () -> {
 	//
 	// Currently `None` (no explicit limit).
 	icrc7_max_memo_size : () -> (opt nat) query;
-	// Returns the maximum number of token IDs accepted by `icrc7_token_metadata`
-	// and `icrc7_owner_of` in a single call.
+	// Returns the most entries `icrc7_token_metadata`, `icrc7_owner_of` and
+	// `icrc7_balance_of` answer in a single call. Those after them are left out
+	// of the reply.
 	icrc7_max_query_batch_size : () -> (opt nat) query;
 	// Returns the maximum page size for `icrc7_tokens` / `icrc7_tokens_of`.
 	icrc7_max_take_value : () -> (opt nat) query;
@@ -1491,7 +1532,12 @@ service : () -> {
 	// (`recipient = None`) reject with `DisputeRequiresBoundRecipient`:
 	// use `accept_deal` (with the claim code) to claim a tip.
 	// While the deal is still `Funded`, re-signing overwrites the
-	// previous vote (latest-wins). At expiry the housekeeping sweep
+	// previous vote (latest-wins), until a payout is under way: then the
+	// same signature finishes it and the other one is refused with
+	// `InvalidState`. A signature is stored also when the dispute it leads
+	// to cannot open yet (`InsufficientArbitrators`,
+	// `AmountTooSmallForArbitration`): signing again tries once more. At
+	// expiry the housekeeping sweep
 	// fills in any unsigned party as the deal's `expiry_policy` says
 	// (`Yes` under the default `ReleaseToRecipient`); calling `sign_yes`
 	// after expiry returns `Expired` to make the transition explicit.
@@ -1508,11 +1554,11 @@ service : () -> {
 	submit_evidence : (SubmitEvidenceArgs) -> (CastVoteResult);
 	// Updates the global configuration for the Escrow canister.
 	//
-	// Validates `config.dispute_config` against the invariants documented
-	// on `DisputeConfig` before persisting. Rejects with
-	// `EscrowError::ValidationError` on invalid input
-	// rather than letting bad config poison the dispute machinery at
-	// runtime (e.g. even `panel_size`, zero windows, fee bps > 100%).
+	// Refuses with `EscrowError::ValidationError`, and changes nothing, a
+	// `dispute_config` that breaks the invariants documented on
+	// `DisputeConfig` (e.g. even `panel_size`, zero windows, fee bps > 100%),
+	// a ledger that is listed twice or is anonymous, and more ledgers than
+	// the canister accepts.
 	//
 	// This method is gated to canister controllers.
 	update_config : (Config) -> (UpdateConfigResult);
@@ -1522,7 +1568,8 @@ service : () -> {
 	// same outcome, the dispute resolves with
 	// `DisputeOutcome::Withdrawn { agreed }`, the deal moves to
 	// `ArbitratedSettled` / `ArbitratedRefunded`, and arbitrators receive
-	// a reduced fee (`DisputeConfig::withdraw_fee_pct`). When a payout of
+	// a reduced fee (`withdraw_fee_pct` in the deal's `fees`, fixed when the
+	// deal was created). When a payout of
 	// that agreement fails, calling again finishes it, also after the
 	// Evidence phase.
 	withdraw_dispute : (WithdrawDisputeArgs) -> (CastVoteResult)

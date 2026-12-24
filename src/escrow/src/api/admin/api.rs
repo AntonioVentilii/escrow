@@ -59,11 +59,11 @@ pub fn list_allowed_ledgers() -> Vec<Principal> {
 
 /// Updates the global configuration for the Escrow canister.
 ///
-/// Validates `config.dispute_config` against the invariants documented
-/// on `DisputeConfig` before persisting. Rejects with
-/// `EscrowError::ValidationError` on invalid input
-/// rather than letting bad config poison the dispute machinery at
-/// runtime (e.g. even `panel_size`, zero windows, fee bps > 100%).
+/// Refuses with `EscrowError::ValidationError`, and changes nothing, a
+/// `dispute_config` that breaks the invariants documented on
+/// `DisputeConfig` (e.g. even `panel_size`, zero windows, fee bps > 100%),
+/// a ledger that is listed twice or is anonymous, and more ledgers than
+/// the canister accepts.
 ///
 /// This method is gated to canister controllers.
 #[update(guard = "caller_is_controller")]
@@ -179,12 +179,14 @@ pub async fn admin_treasury_withdraw(
 /// Moves the `escrow_fee` that concluded deals leave in their own
 /// subaccounts to the treasury subaccount, on each deal's own ledger.
 ///
-/// Checks up to `limit` concluded deals (capped by
+/// Checks up to `limit` deals that settled, were refunded or were aborted
+/// (capped by
 /// `MAX_FEE_COLLECTION_BATCH` in the admin service); each call starts
 /// after the last deal of the previous one, so repeated calls cover every
 /// concluded deal. A deal holding no more than the ledger fee is skipped,
 /// so calling again moves nothing twice. Deals still open, disputed,
-/// cancelled or rejected are never touched.
+/// arbitrated, cancelled or rejected are never touched: no escrow fee is
+/// charged on them.
 ///
 /// This method is gated to canister controllers.
 #[update(guard = "caller_is_controller")]

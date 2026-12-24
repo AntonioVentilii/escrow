@@ -432,10 +432,8 @@ pub fn dispute_ids_of(principal: Principal) -> Vec<DisputeId> {
 
 /// Inserts or replaces an arbitrator profile keyed by principal.
 ///
-/// Used by `services::arbitrators::admin_register` (idempotent
-/// re-registration that reactivates Suspended/Deregistered profiles)
-/// and by `services::disputes::apply_score_updates` (called from
-/// `finalize` to bump per-arbitrator score counters).
+/// Used by `services::arbitrators::admin_register`, whose repeated
+/// registration reactivates a suspended or deregistered profile.
 pub fn upsert_arbitrator(profile: ArbitratorProfile) {
     ARBITRATORS.with(|a| a.borrow_mut().insert(profile.principal, profile));
 }
@@ -461,8 +459,7 @@ pub fn with_arbitrator<R>(
     })
 }
 
-/// Runs `f` with a read-only reference to the full arbitrator map. Used by
-/// `services::arbitrators::select_panel` to enumerate eligible arbitrators.
+/// Runs `f` with a read-only reference to the full arbitrator map.
 pub fn with_arbitrators<R>(f: impl FnOnce(&ArbitratorMap) -> R) -> R {
     ARBITRATORS.with(|a| f(&a.borrow()))
 }

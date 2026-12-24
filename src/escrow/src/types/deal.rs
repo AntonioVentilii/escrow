@@ -132,9 +132,9 @@ pub struct DealFees {
     /// before the deal can be `Funded`. Refunded on happy-path
     /// terminal states (minus one `ledger_fee` per outgoing refund
     /// transfer); consumed by the arbitrator panel on
-    /// `Disputed → ArbitratedX`. Snapshot of
-    /// `compute_arbitration_fee(amount, DisputeConfig) / 2` at
-    /// create time. Set to `0` for tip flows, which cannot be
+    /// `Disputed → ArbitratedX`. Half of
+    /// `compute_arbitration_fee(amount, DisputeConfig)` at create time,
+    /// rounded up. Set to `0` for tip flows, which cannot be
     /// disputed.
     pub dispute_reserve_per_party: u128,
 
@@ -143,15 +143,15 @@ pub struct DealFees {
     /// Snapshot of `DisputeConfig.withdraw_fee_pct` at create time.
     pub withdraw_fee_pct: u32,
 
-    /// Ledger `icrc1_fee` value at create time, in the deal's
-    /// token. RECORD ONLY, never used for arithmetic. Every
-    /// actual transfer re-queries the live fee via
-    /// `ledger::fee`. Snapshotted so the audit trail can answer
-    /// "what was the user shown at create time?" even if the
-    /// ledger later changes its fee. If it does, each transfer
-    /// takes the live fee out of the amount it sends, so the party
-    /// receiving it absorbs the difference; `escrow_fee` is
-    /// unaffected.
+    /// Ledger `icrc1_fee` value at create time, in the deal's token.
+    ///
+    /// Amounts are never computed from it: every transfer asks the ledger
+    /// for its fee, which comes out of what a party receives, so if the fee
+    /// changes that party absorbs the difference. In a dispute the
+    /// prevailing party bears the fees of the panel's transfers too;
+    /// `escrow_fee` is unaffected. It says what the parties were shown,
+    /// and whether a cancel or a reject sends the recipient's reserve back:
+    /// not when the reserve did not cover this fee.
     pub ledger_fee_at_create: u128,
 
     /// Anti-spam creation fee in the deal's token. Pulled from the
