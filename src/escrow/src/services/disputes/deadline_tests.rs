@@ -2,6 +2,7 @@
 //! at that instant, with no gap and no overlap.
 
 use core::{
+    fmt::Debug,
     future::Future,
     pin::pin,
     task::{Context, Poll, Waker},
@@ -43,7 +44,7 @@ fn note() -> Option<String> {
     Some("a note".to_owned())
 }
 
-fn is_wrong_phase<T: core::fmt::Debug>(result: &Result<T, EscrowError>) -> bool {
+fn is_wrong_phase<T: Debug>(result: &Result<T, EscrowError>) -> bool {
     matches!(result, Err(EscrowError::InvalidDisputePhase { .. }))
 }
 
