@@ -54,10 +54,11 @@ pub struct CreateDealArgs {
     pub expiry_policy: Option<ExpiryPolicy>,
 }
 
-/// Arguments for funding a created deal via ICRC-2 `transfer_from`.
+/// Arguments for `sign_yes` and `sign_no`. The name is the one of an endpoint
+/// that no longer exists.
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub struct FundDealArgs {
-    /// Identifier of the deal to fund.
+    /// Identifier of the deal to sign.
     pub deal_id: DealId,
 }
 
@@ -72,7 +73,7 @@ pub struct AcceptDealArgs {
     pub claim_code: Option<String>,
 }
 
-/// Arguments for reclaiming funds from an expired, unclaimed deal.
+/// Arguments for ending an expired deal with `reclaim_deal`.
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub struct ReclaimDealArgs {
     /// Identifier of the deal to reclaim.
@@ -111,6 +112,6 @@ pub struct RejectDealArgs {
 pub struct ListMyDealsArgs {
     /// Number of deals to skip (0-based). Defaults to `0`.
     pub offset: Option<u64>,
-    /// Maximum number of deals to return. Defaults to `50`.
+    /// Maximum number of deals to return. Defaults to `50`, capped at `100`.
     pub limit: Option<u64>,
 }

@@ -316,7 +316,7 @@ type DealFees = record {
 	// Anti-spam creation fee in the deal's token. Pulled from the
 	// creator at `create_deal` time and routed to the canister's
 	// controller-controlled treasury subaccount
-	// (`subaccounts::TREASURY_SUBACCOUNT`). Always forfeited —
+	// (`subaccounts::treasury_subaccount`). Always forfeited —
 	// never refunded on any terminal — so a creator who spams
 	// deals at counterparties they know will reject still pays
 	// the per-deal stamp. Snapshot, in tokens, of
@@ -379,7 +379,8 @@ type DealStatus = variant {
 	Aborted;
 	Settled
 };
-// Full deal view returned to authorised participants (payer or recipient).
+// Full deal view, returned to the deal's creator and parties and to the
+// panel of its dispute.
 type DealView = record {
 	// Unique deal identifier.
 	id : nat64;
@@ -584,8 +585,7 @@ type DisputeView = record {
 };
 // Canonical error type returned by all deal endpoints.
 type EscrowError = variant {
-	// The deal has already reached a terminal state (`Settled`, `Refunded`, `Cancelled`, or
-	// `Rejected`).
+	// The deal has already reached a terminal state.
 	AlreadyFinalised;
 	// Payer and recipient cannot be the same principal.
 	SelfDeal;
@@ -675,7 +675,8 @@ type EscrowError = variant {
 	// `open_dispute` was called on a deal that already has an open or
 	// resolved dispute attached.
 	DisputeAlreadyExists;
-	// The caller does not match the deal's bound recipient.
+	// The caller is not the deal's bound recipient, or not the claimer whose
+	// payout of this tip is still unanswered.
 	RecipientMismatch;
 	// The action requires the dispute to be in a different phase
 	// (`Evidence`, `Voting`, or `Resolved`).
@@ -828,9 +829,10 @@ type FeesView = record {
 // successful resolution returns the resolved view; calling when not
 // yet past `voting_deadline_ns` returns `InvalidDisputePhase`.
 type FinalizeDisputeArgs = record { dispute_id : nat64 };
-// Arguments for funding a created deal via ICRC-2 `transfer_from`.
+// Arguments for `sign_yes` and `sign_no`. The name is the one of an endpoint
+// that no longer exists.
 type FundDealArgs = record {
-	// Identifier of the deal to fund.
+	// Identifier of the deal to sign.
 	deal_id : nat64
 };
 type GetClaimableDealResult = variant {
@@ -882,7 +884,7 @@ type ListArbitratorsArgs = record {
 type ListMyDealsArgs = record {
 	// Number of deals to skip (0-based). Defaults to `0`.
 	offset : opt nat64;
-	// Maximum number of deals to return. Defaults to `50`.
+	// Maximum number of deals to return. Defaults to `50`, capped at `100`.
 	limit : opt nat64
 };
 // Pagination + filter arguments for `list_my_disputes`.
@@ -998,7 +1000,7 @@ type ReliabilityView = record {
 	positive : nat32
 };
 // Per-party feedback signature recorded on a `Funded` bound deal.
-// Drives the settlement tally (see `services::deals::tally_signatures`).
+// Drives the settlement tally (see `validation::tally_signatures`).
 //
 // - `Empty`: no decision yet. Default for both parties when the deal becomes `Funded`. At expiry,
 // an `Empty` signature is filled in as the deal's [`ExpiryPolicy`] says (by default `Yes`:
@@ -1213,11 +1215,12 @@ service : () -> {
 	// Cancels a deal that has not yet been funded.
 	//
 	// Either party may cancel. The deal transitions from `Created` to
-	// `Cancelled`. Any reserves already deposited (the receiver's
-	// `DC/2` on a 3a deal where consent already moved money) are
-	// refunded; the operator retains its `escrow_fee` share when a
-	// reserve was on hand. Funded deals cannot be cancelled — use
-	// [`reclaim_deal`] after expiry instead.
+	// `Cancelled`, and each deposit goes back to the party that made it,
+	// minus one ledger fee. No `escrow_fee` is charged; the `creation_fee`
+	// stays in the treasury. Calling it again on a cancelled deal returns the
+	// creator's deposit when `create_deal` cancelled the deal and could not
+	// refund it. Funded deals cannot be cancelled: they end by the parties'
+	// signatures or at expiry.
 	cancel_deal : (CancelDealArgs) -> (AcceptDealResult);
 	// Casts a vote on a dispute. Caller must be on the panel and
 	// currently `Active`. Allowed only during the open voting window
@@ -1287,16 +1290,18 @@ service : () -> {
 	// `InvalidClaimCode`. `claim_code` is a trailing `opt`, so callers that
 	// omit it still decode.
 	get_claimable_deal : (nat64, opt text) -> (GetClaimableDealResult) query;
-	// Returns the full deal view for an authorised participant.
+	// Returns the full deal view.
 	//
-	// Only the payer or the bound recipient may query a deal's full details.
+	// Only the deal's creator, its payer and recipient, and the arbitrators on
+	// the panel of its dispute may query it.
 	get_deal : (nat64) -> (GetDealResult) query;
 	// Returns the full dispute view. Caller must be a party of the parent
 	// deal or an arbitrator on the panel. Until the dispute is `Resolved`
 	// an arbitrator sees only their own vote and a party sees none; every
 	// endpoint that returns a `DisputeView` follows the same rule.
 	get_dispute : (nat64) -> (CastVoteResult) query;
-	// Returns the escrow `Account` (canister principal + deal subaccount) for a deal.
+	// Returns the escrow `Account` (canister principal + deal subaccount) for a
+	// deal. Only the deal's creator, payer and recipient may query it.
 	get_escrow_account : (nat64) -> (GetEscrowAccountResult) query;
 	// Returns the canister's current fee schedule as a public, read-only
 	// view ([`FeesView`]).
@@ -1364,7 +1369,7 @@ service : () -> {
 	// Returns the owner account for each requested token ID.
 	//
 	// Ownership follows deal lifecycle: the payer owns the token in all states
-	// except `Settled`, where the recipient becomes the owner.
+	// except `Settled` and `ArbitratedSettled`, where the recipient does.
 	// Unknown IDs produce `None`.
 	icrc7_owner_of : (vec nat) -> (vec opt Account) query;
 	// Returns the permitted time drift for deduplication. Currently `None`.
@@ -1415,8 +1420,8 @@ service : () -> {
 	// Lists registered arbitrators with optional `status` and `min_score`
 	// filters and pagination.
 	list_arbitrators : (ListArbitratorsArgs) -> (vec ArbitratorProfile) query;
-	// Lists all deals where the caller is either the payer or the recipient,
-	// ordered by creation time with pagination support.
+	// Lists the deals the caller created, pays or receives, newest first, with
+	// pagination.
 	list_my_deals : (ListMyDealsArgs) -> (vec DealView) query;
 	// Lists disputes the caller is involved with (party of the parent
 	// deal or arbitrator on the panel), reverse-chronological by
@@ -1430,26 +1435,25 @@ service : () -> {
 	// Batch-processes expired `Funded` deals, as the expiry sweep does.
 	//
 	// Scans up to `limit` of them, capped by `MAX_EXPIRED_BATCH` in the expiry
-	// service: tips are refunded to the
-	// payer, bound deals go through the default-YES tally described on
-	// [`reclaim_deal`]. Each call starts after the last deal of the previous one,
+	// service: tips are refunded to the payer, bound deals end as described
+	// on [`reclaim_deal`]. Each call starts after the last deal of the previous one,
 	// so deals that keep failing do not hold back the rest. Returns the IDs of
 	// the deals that were processed.
 	process_expired_deals : (nat32) -> (ProcessExpiredDealsResult);
 	// Resolves an expired `Funded` deal on the payer's request.
 	//
 	// Only the payer can call it, and only after `expires_at_ns`. A tip is
-	// refunded to the payer (`Refunded`). A bound deal goes through the same
-	// default-YES tally as the expiry sweep: a missing signature counts as `Yes`,
-	// so a silent deal settles to the recipient, both `No` refunds the payer
-	// (`Aborted`), and a mixed tally opens a dispute.
+	// refunded to the payer (`Refunded`). A bound deal ends as the expiry sweep
+	// would end it: its `expiry_policy` fills in each missing signature (`Yes`
+	// under the default `ReleaseToRecipient`), then both `Yes` settles to the
+	// recipient, both `No` refunds the payer (`Aborted`), and a mixed tally opens
+	// a dispute.
 	reclaim_deal : (CancelDealArgs) -> (GetDealResult);
 	// Rejects a deal's terms. The deal transitions to `Rejected` (terminal).
 	//
 	// The caller must be the payer or recipient. Their consent is set
-	// to `Rejected` and the deal becomes final. Any reserves already
-	// deposited are refunded; the operator retains its `escrow_fee`
-	// share when a reserve was on hand.
+	// to `Rejected` and the deal becomes final. Deposits go back as in
+	// [`cancel_deal`].
 	reject_deal : (CancelDealArgs) -> (GetDealResult);
 	// Records the caller's `No` settlement signature on a `Funded`
 	// bound deal and dispatches the resulting two-party tally:

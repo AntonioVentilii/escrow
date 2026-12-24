@@ -65,10 +65,11 @@ pub async fn accept_deal(
 /// Resolves an expired `Funded` deal on the payer's request.
 ///
 /// Only the payer can call it, and only after `expires_at_ns`. A tip is
-/// refunded to the payer (`Refunded`). A bound deal goes through the same
-/// default-YES tally as the expiry sweep: a missing signature counts as `Yes`,
-/// so a silent deal settles to the recipient, both `No` refunds the payer
-/// (`Aborted`), and a mixed tally opens a dispute.
+/// refunded to the payer (`Refunded`). A bound deal ends as the expiry sweep
+/// would end it: its `expiry_policy` fills in each missing signature (`Yes`
+/// under the default `ReleaseToRecipient`), then both `Yes` settles to the
+/// recipient, both `No` refunds the payer (`Aborted`), and a mixed tally opens
+/// a dispute.
 #[update(guard = "caller_is_not_anonymous")]
 pub async fn reclaim_deal(ReclaimDealArgs { deal_id }: ReclaimDealArgs) -> ReclaimDealResult {
     services::deals::reclaim(msg_caller(), deal_id, time())
@@ -79,11 +80,12 @@ pub async fn reclaim_deal(ReclaimDealArgs { deal_id }: ReclaimDealArgs) -> Recla
 /// Cancels a deal that has not yet been funded.
 ///
 /// Either party may cancel. The deal transitions from `Created` to
-/// `Cancelled`. Any reserves already deposited (the receiver's
-/// `DC/2` on a 3a deal where consent already moved money) are
-/// refunded; the operator retains its `escrow_fee` share when a
-/// reserve was on hand. Funded deals cannot be cancelled — use
-/// [`reclaim_deal`] after expiry instead.
+/// `Cancelled`, and each deposit goes back to the party that made it,
+/// minus one ledger fee. No `escrow_fee` is charged; the `creation_fee`
+/// stays in the treasury. Calling it again on a cancelled deal returns the
+/// creator's deposit when `create_deal` cancelled the deal and could not
+/// refund it. Funded deals cannot be cancelled: they end by the parties'
+/// signatures or at expiry.
 #[update(guard = "caller_is_not_anonymous")]
 pub async fn cancel_deal(CancelDealArgs { deal_id }: CancelDealArgs) -> CancelDealResult {
     services::deals::cancel(msg_caller(), deal_id, time())
@@ -114,9 +116,8 @@ pub async fn consent_deal(ConsentDealArgs { deal_id }: ConsentDealArgs) -> Conse
 /// Rejects a deal's terms. The deal transitions to `Rejected` (terminal).
 ///
 /// The caller must be the payer or recipient. Their consent is set
-/// to `Rejected` and the deal becomes final. Any reserves already
-/// deposited are refunded; the operator retains its `escrow_fee`
-/// share when a reserve was on hand.
+/// to `Rejected` and the deal becomes final. Deposits go back as in
+/// [`cancel_deal`].
 #[update(guard = "caller_is_not_anonymous")]
 pub async fn reject_deal(RejectDealArgs { deal_id }: RejectDealArgs) -> RejectDealResult {
     services::deals::reject(msg_caller(), deal_id, time())
@@ -171,9 +172,8 @@ pub async fn sign_no(FundDealArgs { deal_id }: FundDealArgs) -> SignDealResult {
 /// Batch-processes expired `Funded` deals, as the expiry sweep does.
 ///
 /// Scans up to `limit` of them, capped by `MAX_EXPIRED_BATCH` in the expiry
-/// service: tips are refunded to the
-/// payer, bound deals go through the default-YES tally described on
-/// [`reclaim_deal`]. Each call starts after the last deal of the previous one,
+/// service: tips are refunded to the payer, bound deals end as described
+/// on [`reclaim_deal`]. Each call starts after the last deal of the previous one,
 /// so deals that keep failing do not hold back the rest. Returns the IDs of
 /// the deals that were processed.
 #[update(guard = "caller_is_not_anonymous")]
@@ -185,17 +185,18 @@ pub async fn process_expired_deals(limit: u32) -> ProcessExpiredDealsResult {
 // Query methods
 // ---------------------------------------------------------------------------
 
-/// Returns the full deal view for an authorised participant.
+/// Returns the full deal view.
 ///
-/// Only the payer or the bound recipient may query a deal's full details.
+/// Only the deal's creator, its payer and recipient, and the arbitrators on
+/// the panel of its dispute may query it.
 #[query(guard = "caller_is_not_anonymous")]
 #[must_use]
 pub fn get_deal(deal_id: DealId) -> GetDealResult {
     services::deals::get(msg_caller(), deal_id).into()
 }
 
-/// Lists all deals where the caller is either the payer or the recipient,
-/// ordered by creation time with pagination support.
+/// Lists the deals the caller created, pays or receives, newest first, with
+/// pagination.
 #[query(guard = "caller_is_not_anonymous")]
 #[must_use]
 pub fn list_my_deals(ListMyDealsArgs { offset, limit }: ListMyDealsArgs) -> Vec<DealView> {
@@ -224,7 +225,8 @@ pub fn get_claimable_deal(deal_id: DealId, claim_code: Option<String>) -> GetCla
     .into()
 }
 
-/// Returns the escrow `Account` (canister principal + deal subaccount) for a deal.
+/// Returns the escrow `Account` (canister principal + deal subaccount) for a
+/// deal. Only the deal's creator, payer and recipient may query it.
 #[query(guard = "caller_is_not_anonymous")]
 #[must_use]
 pub fn get_escrow_account(deal_id: DealId) -> GetEscrowAccountResult {

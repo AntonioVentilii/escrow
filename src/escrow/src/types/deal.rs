@@ -65,7 +65,7 @@ pub enum ExpiryPolicy {
 }
 
 /// Per-party feedback signature recorded on a `Funded` bound deal.
-/// Drives the settlement tally (see `services::deals::tally_signatures`).
+/// Drives the settlement tally (see `validation::tally_signatures`).
 ///
 /// - `Empty`: no decision yet. Default for both parties when the deal becomes `Funded`. At expiry,
 ///   an `Empty` signature is filled in as the deal's [`ExpiryPolicy`] says (by default `Yes`:
@@ -157,7 +157,7 @@ pub struct DealFees {
     /// Anti-spam creation fee in the deal's token. Pulled from the
     /// creator at `create_deal` time and routed to the canister's
     /// controller-controlled treasury subaccount
-    /// (`subaccounts::TREASURY_SUBACCOUNT`). Always forfeited —
+    /// (`subaccounts::treasury_subaccount`). Always forfeited —
     /// never refunded on any terminal — so a creator who spams
     /// deals at counterparties they know will reject still pays
     /// the per-deal stamp. Snapshot, in tokens, of
@@ -218,7 +218,7 @@ pub struct Deal {
     /// at `Funded` time and stays `Empty` until the payer calls
     /// `sign_yes` / `sign_no`. Together with `recipient_signature` it
     /// drives the settlement tally — see [`Signature`] and
-    /// `services::deals::tally_signatures`.
+    /// `validation::tally_signatures`.
     pub payer_signature: Signature,
     /// Recipient's settlement signature. Mirrors
     /// [`Self::payer_signature`].

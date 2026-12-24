@@ -42,7 +42,8 @@ candid_result!(GetClaimableDealResult, ClaimableDealView);
 candid_result!(GetEscrowAccountResult, Account);
 candid_result!(ProcessExpiredDealsResult, Vec<DealId>);
 
-/// Full deal view returned to authorised participants (payer or recipient).
+/// Full deal view, returned to the deal's creator and parties and to the
+/// panel of its dispute.
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub struct DealView {
     /// Unique deal identifier.
