@@ -75,7 +75,7 @@ services/    (orchestration, business logic)
 
 ```
 housekeeping → expiry, disputes
-expiry       → deals, disputes
+expiry       → deals
 deals        → disputes, reliability
 ```
 
