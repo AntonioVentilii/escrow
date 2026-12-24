@@ -4,7 +4,7 @@ description: Checkout and install dependencies
 
 inputs:
   lint-tools:
-    description: Install the formatting and lint tools (shfmt, cargo-binstall, cargo-sort, zizmor, yq). Jobs that only build and test can skip them.
+    description: Install the formatting and lint tools (shfmt, cargo-binstall, cargo-sort, zizmor, candid-extractor, yq). Jobs that only build and test can skip them.
     required: false
     default: 'true'
 
@@ -54,6 +54,13 @@ runs:
       env:
         GITHUB_TOKEN: ${{ github.token }}
       run: scripts/setup zizmor
+
+    - name: Install candid-extractor
+      if: inputs.lint-tools == 'true'
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: scripts/setup candid-extractor
 
     - name: Install yq
       if: inputs.lint-tools == 'true'
