@@ -45,8 +45,8 @@ pub async fn send_deal_transfer(/* … */) -> Result<u128, EscrowError> { /* …
 ## Errors
 
 `EscrowError` (in `api/deals/errors.rs`) is the canonical error type.
-All public flows return `Result<T, EscrowError>` (or a `*Result` enum
-that inlines this shape for Candid).
+All public flows return `Result<T, EscrowError>`, and each endpoint turns
+it into a named enum defined with `candid_result!` (`api/mod.rs`).
 
 ### Adding a variant
 
@@ -379,6 +379,11 @@ only, payer-or-recipient) is **not** a guard. It is a check inside the
 relevant `validate_can_*` function in `validation.rs`. Reason: those
 checks need access to the deal record, which the guard signature
 doesn't allow.
+
+## List endpoints
+
+A list endpoint takes an optional `offset` and `limit` and cuts its result with `api::Page`, which holds
+the default and the maximum. An offset past the end gives an empty page, however large it is.
 
 ## Subaccounts
 

@@ -70,7 +70,13 @@ pub async fn accept_deal(
 /// would end it: its `expiry_policy` fills in each missing signature (`Yes`
 /// under the default `ReleaseToRecipient`), then both `Yes` settles to the
 /// recipient, both `No` refunds the payer (`Aborted`), and a mixed tally opens
-/// a dispute.
+/// a dispute. With too few eligible arbitrators the deal stays `Funded` and
+/// the sweep tries again on every round (`awaiting_arbitrators_since_ns`).
+///
+/// A payout that already started comes first, whatever the expiry or the
+/// signatures say: it is finished as recorded, before expiry too, and either
+/// party may ask for it. A tip whose claim was sent but not answered is
+/// therefore paid to its claimer, not refunded.
 #[update(guard = "caller_is_not_anonymous")]
 pub async fn reclaim_deal(ReclaimDealArgs { deal_id }: ReclaimDealArgs) -> ReclaimDealResult {
     services::deals::reclaim(msg_caller(), deal_id, time())
@@ -85,8 +91,9 @@ pub async fn reclaim_deal(ReclaimDealArgs { deal_id }: ReclaimDealArgs) -> Recla
 /// minus one ledger fee. No `escrow_fee` is charged; the `creation_fee`
 /// stays in the treasury. Calling it again on a cancelled deal returns the
 /// creator's deposit when `create_deal` cancelled the deal and could not
-/// refund it. Funded deals cannot be cancelled: they end by the parties'
-/// signatures or at expiry.
+/// refund it. Funded deals cannot be cancelled: a tip ends when it is
+/// claimed or expires, a bound deal by the parties' signatures, by a dispute
+/// or at expiry.
 #[update(guard = "caller_is_not_anonymous")]
 pub async fn cancel_deal(CancelDealArgs { deal_id }: CancelDealArgs) -> CancelDealResult {
     services::deals::cancel(msg_caller(), deal_id, time())
