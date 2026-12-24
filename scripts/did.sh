@@ -9,9 +9,9 @@ DID=src/escrow/escrow.did
 
 cargo build --locked --target wasm32-unknown-unknown --release -p escrow
 
-# Written next to the committed file only once it is complete: a failed build or extraction must leave
-# the interface as it was.
-generated="$(mktemp)"
+# Written beside the committed file and moved over it only once it is complete: a failed build or
+# extraction must leave the interface as it was.
+generated="$(mktemp "$DID.XXXXXX")"
 trap 'rm -f "$generated" "$generated.did"' EXIT
 candid-extractor "$WASM" >"$generated"
 npx prettier --stdin-filepath "$DID" <"$generated" >"$generated.did"
