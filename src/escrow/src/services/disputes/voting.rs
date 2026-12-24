@@ -20,7 +20,7 @@ use crate::{
 /// `NotAssignedArbitrator`) and currently `Active` in the arbitrator
 /// registry (else `ArbitratorNotActive`).
 ///
-/// **Phase rules** — voting opens at `evidence_deadline_ns` and
+/// **Phase rules**: voting opens at `evidence_deadline_ns` and
 /// closes at `voting_deadline_ns`:
 ///
 /// - Phase `Evidence`, deadline not yet reached → `InvalidDisputePhase` (vote arrived before voting
@@ -29,10 +29,10 @@ use crate::{
 ///   the canonical entry path).
 /// - Phase `Voting`, deadline not yet reached → record the vote.
 /// - Phase `Voting`, deadline reached → `InvalidDisputePhase` (vote arrived after voting closes;
-///   finalize takes over in step 7).
+///   `finalize_dispute` takes over).
 /// - Phase `Resolved` → `InvalidDisputePhase`.
 ///
-/// **Idempotency / overwrite** — only the *eventual majority* counter
+/// **Idempotency / overwrite**: only the *eventual majority* counter
 /// is incremented at finalize time, which lets us treat votes as
 /// latest-wins: an arbitrator can change their vote any time during
 /// the open voting window. Recording the same vote twice is a no-op
@@ -45,43 +45,32 @@ pub fn cast_vote(
 ) -> Result<DisputeView, EscrowError> {
     let dispute = load_dispute(dispute_id).ok_or(EscrowError::DisputeNotFound)?;
 
-    // Caller must be on the panel.
     if !dispute.panel.iter().any(|m| m.principal == caller) {
         return Err(EscrowError::NotAssignedArbitrator);
     }
 
-    // Arbitrator must be Active. Suspended / Deregistered arbitrators
-    // can't vote — their non-vote then counts as Abstain at finalize.
     let profile = get_arbitrator(caller).ok_or(EscrowError::ArbitratorNotActive)?;
     if !matches!(profile.status, ArbitratorStatus::Active) {
         return Err(EscrowError::ArbitratorNotActive);
     }
 
-    // Phase / deadline gates.
     if matches!(dispute.phase, DisputePhase::Resolved) {
         return Err(EscrowError::wrong_phase("Voting", "Resolved"));
     }
     if now_ns < dispute.evidence_deadline_ns {
-        // Voting hasn't opened yet.
         return Err(EscrowError::wrong_phase(
             "Voting",
             "Evidence (voting not yet open)",
         ));
     }
     if now_ns >= dispute.voting_deadline_ns {
-        // Voting has closed; finalize takes over (step 7).
         return Err(EscrowError::wrong_phase(
             "Voting (within deadline)",
             "Voting (deadline passed)",
         ));
     }
     if dispute.outcome.is_some() {
-        // A resolution has already been recorded (e.g. `withdraw_dispute`
-        // matched both party proposals during the Evidence phase). The
-        // deadline check above protects most cases since voting opens
-        // at the evidence deadline, but a Withdrawn outcome can be set
-        // mid-Evidence-phase before voting ever opens — guard against
-        // it explicitly here for symmetry with `submit_evidence`.
+        // The parties agreed on a withdrawal in the evidence phase.
         return Err(EscrowError::wrong_phase(
             "Voting (no outcome set)",
             "Resolution in progress",
@@ -89,10 +78,7 @@ pub fn cast_vote(
     }
 
     let updated = with_dispute(dispute_id, move |d| {
-        // Lazy-advance phase.
-        if !matches!(d.phase, DisputePhase::Voting) {
-            d.phase = DisputePhase::Voting;
-        }
+        d.phase = DisputePhase::Voting;
         if let Some(member) = d.panel.iter_mut().find(|m| m.principal == caller) {
             member.vote = Some(vote);
         }
@@ -103,7 +89,7 @@ pub fn cast_vote(
     Ok(DisputeView::for_viewer(&updated, caller))
 }
 
-/// Pure tally function — applies the quorum + tie rules to a panel
+/// Pure tally function: applies the quorum + tie rules to a panel
 /// snapshot and returns the resulting `DisputeOutcome`.
 ///
 /// - Non-voted panel members are counted as `Abstain` at finalize time (deregistered / suspended /
@@ -114,22 +100,14 @@ pub fn cast_vote(
 ///   then starts a new one ([`start_new_round`]).
 #[must_use]
 pub(super) fn tally_votes(panel: &[PanelMember], panel_size: u32) -> DisputeOutcome {
-    let mut cc: u32 = 0;
-    let mut ic: u32 = 0;
-    let mut explicit_abstain: u32 = 0;
-    let mut not_voted: u32 = 0;
-
-    for member in panel {
-        match &member.vote {
-            Some(Vote::ConcludedCorrectly) => cc = cc.saturating_add(1),
-            Some(Vote::IncorrectlyConcluded) => ic = ic.saturating_add(1),
-            Some(Vote::Abstain) => explicit_abstain = explicit_abstain.saturating_add(1),
-            None => not_voted = not_voted.saturating_add(1),
-        }
-    }
-
-    let abstain = explicit_abstain.saturating_add(not_voted);
+    let count = |vote: &Vote| {
+        let votes = panel.iter().filter(|m| m.vote.as_ref() == Some(vote));
+        u32::try_from(votes.count()).unwrap_or(u32::MAX)
+    };
+    let cc = count(&Vote::ConcludedCorrectly);
+    let ic = count(&Vote::IncorrectlyConcluded);
     let non_abstain = cc.saturating_add(ic);
+    let abstain = panel_size.saturating_sub(non_abstain);
     let quorum_required = (panel_size / 2).saturating_add(1);
 
     if non_abstain < quorum_required {
@@ -138,9 +116,8 @@ pub(super) fn tally_votes(panel: &[PanelMember], panel_size: u32) -> DisputeOutc
     match cc.cmp(&ic) {
         Ordering::Greater => DisputeOutcome::Settled { cc, ic, abstain },
         Ordering::Less => DisputeOutcome::Refunded { cc, ic, abstain },
-        // Tie: no majority → NoQuorum fallthrough. NOT a tiebreaker —
-        // an asymmetric tiebreak rule (e.g. "disputer loses on tie")
-        // would chill legitimate disputes.
+        // A rule that broke the tie against one side would put them off a
+        // legitimate dispute.
         Ordering::Equal => DisputeOutcome::NoQuorum { cc, ic, abstain },
     }
 }
@@ -162,7 +139,7 @@ pub(super) fn outcome_majority_vote(outcome: &DisputeOutcome) -> Option<Vote> {
 ///
 /// Both arbitrated outcomes (`Settled` / `Refunded`) and
 /// the out-of-band `Withdrawn` outcome funnel into the
-/// `ArbitratedSettled` / `ArbitratedRefunded` deal-status pair —
+/// `ArbitratedSettled` / `ArbitratedRefunded` deal-status pair:
 /// callers can distinguish the resolution mechanism via `Dispute.outcome`.
 pub(super) fn outcome_to_deal_status(outcome: &DisputeOutcome) -> DealStatus {
     match outcome {

@@ -4,7 +4,7 @@ use crate::types::{arbitrator::ArbitratorStatus, asset::Asset, ledger_types::Acc
 
 /// Arguments for `admin_register_arbitrator`.
 ///
-/// Idempotent — calling for an already-registered principal returns
+/// Idempotent: calling for an already-registered principal returns
 /// the existing profile, with two side effects on every successful
 /// call (regardless of prior status):
 ///
@@ -25,8 +25,8 @@ pub struct AdminRegisterArbitratorArgs {
 ///
 /// All transitions are allowed (Active ↔ Suspended ↔ Deregistered).
 /// A self-transition (e.g. `Active → Active`) is a no-op success.
-/// `Deregistered → Active` reactivates a profile previously removed
-/// — but unlike `admin_register_arbitrator` it does NOT refresh
+/// `Deregistered → Active` reactivates a profile previously removed,
+/// but unlike `admin_register_arbitrator` it does NOT refresh
 /// `registered_by` (the audit trail still points at the original
 /// admin that first added the arbitrator) and does NOT re-run the
 /// `validate_arbitrator_principal` check (the principal was already
@@ -38,7 +38,7 @@ pub struct AdminSetArbitratorStatusArgs {
     pub status: ArbitratorStatus,
 }
 
-/// Arguments for `admin_treasury_balance` — the controller-only
+/// Arguments for `admin_treasury_balance`: the controller-only
 /// query that returns how much of `asset` is currently sitting in
 /// the canister's treasury subaccount (where every deal's
 /// `creation_fee` accumulates). One asset per call so the
@@ -51,7 +51,7 @@ pub struct AdminTreasuryBalanceArgs {
     pub asset: Asset,
 }
 
-/// Arguments for `admin_treasury_withdraw` — the controller-only
+/// Arguments for `admin_treasury_withdraw`: the controller-only
 /// drain endpoint. Pulls `amount` of `asset` from the treasury
 /// subaccount and `icrc1_transfer`s it to `to`. Caller is
 /// responsible for sizing `amount` against the live treasury

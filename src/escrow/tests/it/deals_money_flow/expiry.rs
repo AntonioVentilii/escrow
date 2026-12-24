@@ -32,7 +32,7 @@ fn reclaim_deal_auto_settles_bound_deal_when_both_silent_at_expiry() {
     // routes through the expiry auto-tally dispatcher. With both
     // signatures `Empty`, the default expiry policy counts both as `Yes`,
     // tally is BothYes → settle to recipient. The payer does NOT
-    // get a refund — this is the diagram's "silence = release"
+    // get a refund: this is the diagram's "silence = release"
     // behaviour, opposite to the legacy `reclaim → Refunded`.
     let settled = reclaim(&escrow, payer(), deal.id);
     assert_eq!(settled.status, DealStatus::Settled);
@@ -78,7 +78,7 @@ fn process_expired_deals_auto_settles_bound_deal_when_both_silent_at_expiry() {
     let processed = process_expired(&escrow, payer(), 10);
     assert_eq!(processed, vec![deal.id]);
 
-    // Same money flow as the manual reclaim path — both go through
+    // Same money flow as the manual reclaim path, both go through
     // `services::deals::resolve_expired`.
     assert_eq!(
         ledger.balance_of_owner(recipient()) - recipient_pre,

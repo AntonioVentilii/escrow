@@ -16,7 +16,7 @@ const MAX_NOTE_LEN: u32 = 1000;
 /// reliability service lowers it for principals without a score yet.
 pub const MAX_ACTIVE_DEALS_PER_PRINCIPAL: u32 = 50;
 
-/// ~500 years in nanoseconds — the practical u64 ceiling.
+/// ~500 years in nanoseconds: the practical u64 ceiling.
 const MAX_EXPIRY_WINDOW_NS: u64 = 500 * 365 * 24 * 60 * 60 * 1_000_000_000;
 
 /// Refuses a new deal when its creator already has `max` open
@@ -53,7 +53,7 @@ pub fn validate_create(amount: u128, expires_at_ns: u64, now_ns: u64) -> Result<
 ///   one ledger fee per arbitrator plus one for the prevailing-party transfer; matches the existing
 ///   `open_dispute` headroom check in `services::disputes`).
 ///
-/// `amount > floor` is required — a deal at exactly the floor would
+/// `amount > floor` is required: a deal at exactly the floor would
 /// leave zero remainder for the recipient or the prevailing party.
 #[must_use]
 pub fn compute_min_viable_amount(fees: &DealFees, ledger_fee: u128, panel_size: u32) -> u128 {
@@ -130,7 +130,7 @@ pub const MAX_EVIDENCE_URL_LEN: u32 = 2048;
 /// at most `PANEL_SIZE_CEILING` arbitrators plus the two parties, each
 /// piece at its size limits, a dispute's evidence stays near 1 MB.
 pub const MAX_EVIDENCE_PER_SUBMITTER: u32 = 10;
-/// SHA-256 length in bytes — invariant for evidence artefact hashes.
+/// SHA-256 length in bytes: invariant for evidence artefact hashes.
 pub const SHA256_LEN: usize = 32;
 
 /// Maximum allowed evidence/voting window. `validate_dispute_config`
@@ -144,99 +144,70 @@ const MAX_DISPUTE_WINDOW_NS: u64 = 30 * 24 * 60 * 60 * 1_000_000_000;
 /// the invariants at runtime.
 ///
 /// Invariants enforced:
-/// - `panel_size >= 3` and `panel_size % 2 == 1` (odd-only — the tally rules assume no tie is
+/// - `panel_size >= 3` and `panel_size % 2 == 1` (odd-only: the tally rules assume no tie is
 ///   possible without an abstention).
 /// - `evidence_window_ns > 0` and `voting_window_ns > 0` (zero windows make deadlines pass
 ///   instantly, leaving no time for submissions / votes).
 /// - Both windows `<= MAX_DISPUTE_WINDOW_NS` (~30 days; protects against admin foot-guns).
-/// - `arbitration_fee_bps <= 10_000` (100% — anything higher would take more than the disputed
+/// - `arbitration_fee_bps <= 10_000` (100%: anything higher would take more than the disputed
 ///   amount in fees).
 /// - `withdraw_fee_pct <= 100` (percentage; values above 100 would pay arbitrators more than the
 ///   full arbitration fee).
 pub fn validate_dispute_config(cfg: &DisputeConfig) -> Result<(), EscrowError> {
-    if cfg.panel_size < 3 {
-        return Err(EscrowError::ValidationError(format!(
-            "panel_size must be >= 3, got {}",
-            cfg.panel_size,
-        )));
+    let DisputeConfig {
+        panel_size,
+        min_panel_size: min,
+        max_panel_size: max,
+        evidence_window_ns,
+        voting_window_ns,
+        arbitration_fee_bps,
+        withdraw_fee_pct,
+        ..
+    } = *cfg;
+
+    for (name, size) in [("panel_size", panel_size), ("min_panel_size", min)] {
+        require(size >= 3, || format!("{name} must be >= 3, got {size}"))?;
+        require(!size.is_multiple_of(2), || {
+            format!("{name} must be odd (no tie possible without abstention), got {size}")
+        })?;
     }
-    if cfg.panel_size.is_multiple_of(2) {
-        return Err(EscrowError::ValidationError(format!(
-            "panel_size must be odd (no tie possible without abstention), got {}",
-            cfg.panel_size,
-        )));
+    require(max >= min, || {
+        format!("max_panel_size ({max}) must be >= min_panel_size ({min})")
+    })?;
+    require(!max.is_multiple_of(2), || {
+        format!("max_panel_size must be odd, got {max}")
+    })?;
+    require(max <= PANEL_SIZE_CEILING, || {
+        format!("max_panel_size must be <= {PANEL_SIZE_CEILING}, got {max}")
+    })?;
+    require((min..=max).contains(&panel_size), || {
+        format!(
+            "panel_size ({panel_size}) must be within [min_panel_size ({min}), max_panel_size \
+             ({max})]"
+        )
+    })?;
+    for (name, window_ns) in [
+        ("evidence_window_ns", evidence_window_ns),
+        ("voting_window_ns", voting_window_ns),
+    ] {
+        require((1..=MAX_DISPUTE_WINDOW_NS).contains(&window_ns), || {
+            format!("{name} must be > 0 and <= {MAX_DISPUTE_WINDOW_NS} (~30 days), got {window_ns}")
+        })?;
     }
-    if cfg.min_panel_size < 3 {
-        return Err(EscrowError::ValidationError(format!(
-            "min_panel_size must be >= 3, got {}",
-            cfg.min_panel_size,
-        )));
+    require(arbitration_fee_bps <= 10_000, || {
+        format!("arbitration_fee_bps must be <= 10_000 (100%), got {arbitration_fee_bps}")
+    })?;
+    require(withdraw_fee_pct <= 100, || {
+        format!("withdraw_fee_pct must be <= 100, got {withdraw_fee_pct}")
+    })
+}
+
+fn require(holds: bool, otherwise: impl FnOnce() -> String) -> Result<(), EscrowError> {
+    if holds {
+        Ok(())
+    } else {
+        Err(EscrowError::ValidationError(otherwise()))
     }
-    if cfg.min_panel_size.is_multiple_of(2) {
-        return Err(EscrowError::ValidationError(format!(
-            "min_panel_size must be odd, got {}",
-            cfg.min_panel_size,
-        )));
-    }
-    if cfg.max_panel_size < cfg.min_panel_size {
-        return Err(EscrowError::ValidationError(format!(
-            "max_panel_size ({}) must be >= min_panel_size ({})",
-            cfg.max_panel_size, cfg.min_panel_size,
-        )));
-    }
-    if cfg.max_panel_size.is_multiple_of(2) {
-        return Err(EscrowError::ValidationError(format!(
-            "max_panel_size must be odd, got {}",
-            cfg.max_panel_size,
-        )));
-    }
-    if cfg.max_panel_size > PANEL_SIZE_CEILING {
-        return Err(EscrowError::ValidationError(format!(
-            "max_panel_size must be <= {PANEL_SIZE_CEILING}, got {}",
-            cfg.max_panel_size,
-        )));
-    }
-    if cfg.panel_size < cfg.min_panel_size || cfg.panel_size > cfg.max_panel_size {
-        return Err(EscrowError::ValidationError(format!(
-            "panel_size ({}) must be within [min_panel_size ({}), max_panel_size ({})]",
-            cfg.panel_size, cfg.min_panel_size, cfg.max_panel_size,
-        )));
-    }
-    if cfg.evidence_window_ns == 0 {
-        return Err(EscrowError::ValidationError(
-            "evidence_window_ns must be > 0".to_owned(),
-        ));
-    }
-    if cfg.voting_window_ns == 0 {
-        return Err(EscrowError::ValidationError(
-            "voting_window_ns must be > 0".to_owned(),
-        ));
-    }
-    if cfg.evidence_window_ns > MAX_DISPUTE_WINDOW_NS {
-        return Err(EscrowError::ValidationError(format!(
-            "evidence_window_ns must be <= {MAX_DISPUTE_WINDOW_NS} (~30 days), got {}",
-            cfg.evidence_window_ns,
-        )));
-    }
-    if cfg.voting_window_ns > MAX_DISPUTE_WINDOW_NS {
-        return Err(EscrowError::ValidationError(format!(
-            "voting_window_ns must be <= {MAX_DISPUTE_WINDOW_NS} (~30 days), got {}",
-            cfg.voting_window_ns,
-        )));
-    }
-    if cfg.arbitration_fee_bps > 10_000 {
-        return Err(EscrowError::ValidationError(format!(
-            "arbitration_fee_bps must be <= 10_000 (100%), got {}",
-            cfg.arbitration_fee_bps,
-        )));
-    }
-    if cfg.withdraw_fee_pct > 100 {
-        return Err(EscrowError::ValidationError(format!(
-            "withdraw_fee_pct must be <= 100, got {}",
-            cfg.withdraw_fee_pct,
-        )));
-    }
-    Ok(())
 }
 
 /// Validates a top-level [`Config`]. Delegates to
@@ -280,7 +251,7 @@ pub fn validate_allowed_ledger_count(count: usize) -> Result<(), EscrowError> {
 /// Validates a deal creator's per-deal `panel_size` choice against
 /// the active `DisputeConfig` bounds.
 ///
-/// `None` is always valid — it means "use whatever
+/// `None` is always valid: it means "use whatever
 /// `DisputeConfig.panel_size` is current at `open_dispute` time".
 ///
 /// `Some(n)` requires `n` to be:
@@ -291,7 +262,7 @@ pub fn validate_allowed_ledger_count(count: usize) -> Result<(), EscrowError> {
 /// `EscrowError::PanelSizeOutOfRange { min, max, got }` carrying the
 /// active range AND the offending value so the caller can render the
 /// rejection (and surface logs) without correlating with the request
-/// payload. Both kinds of violation use the same variant — clients
+/// payload. Both kinds of violation use the same variant: clients
 /// can distinguish them by checking whether `got` is in `[min, max]`
 /// (even-in-range) or outside (out-of-range).
 pub fn validate_panel_size_choice(
@@ -314,8 +285,8 @@ pub fn validate_panel_size_choice(
 
 /// Validates that `principal` is a legal target for arbitrator
 /// registration. Rejects:
-/// - The anonymous principal — degenerate; cannot vote anyway.
-/// - The canister's own principal — would create circular self-arbitration risks if the canister
+/// - The anonymous principal: degenerate; cannot vote anyway.
+/// - The canister's own principal: would create circular self-arbitration risks if the canister
 ///   ever became its own caller via timer-driven flows.
 pub fn validate_arbitrator_principal(
     principal: Principal,
@@ -574,7 +545,7 @@ pub fn validate_can_consent(
 
 /// Validates that the caller can reject a deal.
 ///
-/// Rejection is only allowed in the `Created` state — once funds are in
+/// Rejection is only allowed in the `Created` state: once funds are in
 /// escrow, the deal must be settled or refunded, not rejected.
 ///
 /// Returns the side the caller is on.
@@ -663,14 +634,14 @@ pub fn validate_evidence(
 // ---------------------------------------------------------------------------
 
 /// Returns `true` if the deal already has an open dispute (idempotent
-/// success — the caller short-circuits and returns the existing dispute
+/// success: the caller short-circuits and returns the existing dispute
 /// view). Returns `Err` if opening a dispute is not allowed.
 ///
 /// `open_dispute` is allowed when:
 /// - The deal exists in `Funded` state.
-/// - Both `payer` and `recipient` are bound — tip flows (open recipient) are not disputable, since
+/// - Both `payer` and `recipient` are bound: tip flows (open recipient) are not disputable, since
 ///   there's no bound counterparty in canister state.
-/// - The caller is `payer` or `recipient` — either bound party can open a dispute (symmetric).
+/// - The caller is `payer` or `recipient`, either bound party can open a dispute (symmetric).
 /// - The deal has not yet expired, unless the expiry sweep is `opening` it ([`DisputeOpening`]).
 /// - No dispute is already attached to the deal.
 pub fn validate_can_open_dispute(
@@ -683,11 +654,11 @@ pub fn validate_can_open_dispute(
         return Err(EscrowError::DisputeRequiresBoundRecipient);
     }
 
-    // Caller authorization — payer or recipient only.
+    // Caller authorization: payer or recipient only.
     caller_party(deal, caller)?;
 
     match deal.status {
-        // Idempotent success — short-circuit at the service layer.
+        // Idempotent success: short-circuit at the service layer.
         DealStatus::Disputed => return Ok(true),
         DealStatus::Funded => {}
         _ => return Err(EscrowError::wrong_status("Funded", &deal.status)),
@@ -720,10 +691,10 @@ fn caller_party(deal: &Deal, caller: Principal) -> Result<Party, EscrowError> {
 ///
 /// Allowed when:
 /// - The deal exists in `Funded` state. Other statuses (`Created`, `Settled`, `Aborted`,
-///   `Disputed`, …) are rejected with `InvalidState` — settlement signatures are a `Funded`-state
+///   `Disputed`, …) are rejected with `InvalidState`: settlement signatures are a `Funded`-state
 ///   operation.
 /// - Both `payer` and `recipient` are bound. Tip flows (open recipient) reject with
-///   `DisputeRequiresBoundRecipient` — same shape as `validate_can_open_dispute`, since both
+///   `DisputeRequiresBoundRecipient`: same shape as `validate_can_open_dispute`, since both
 ///   features are bound-deal-only.
 /// - The caller is `payer` or `recipient` of the deal.
 /// - The deal has not yet expired. After expiry, the expiry sweep (`services::expiry`, applying the
@@ -838,7 +809,7 @@ pub enum SignatureTally {
     Pending,
 }
 
-/// Pure tally function — given the two signatures, returns what
+/// Pure tally function: given the two signatures, returns what
 /// should happen. Used directly by `services::deals::sign` and via
 /// the [`apply_expiry_policy`] adapter by `services::expiry`.
 #[must_use]
@@ -1041,7 +1012,7 @@ mod tests {
         assert!(validate_create(100, 200, 100).is_ok());
     }
 
-    // (No `validate_can_fund` tests — `fund_deal` was removed in
+    // (No `validate_can_fund` tests: `fund_deal` was removed in
     // the commit-at-first-action restructure; funding now happens
     // inside `create_deal` and `consent_deal`.)
 
@@ -1836,7 +1807,7 @@ mod tests {
     #[test]
     fn panel_size_choice_rejects_above_max() {
         let cfg = DisputeConfig::default();
-        // Default max is 11 — pick 13 to land above it.
+        // Default max is 11: pick 13 to land above it.
         match validate_panel_size_choice(Some(13), &cfg).unwrap_err() {
             EscrowError::PanelSizeOutOfRange { min, max, got } => {
                 assert_eq!(min, 3);
@@ -1849,7 +1820,7 @@ mod tests {
 
     #[test]
     fn panel_size_choice_rejects_even_in_range() {
-        // 4 is within [3, 11] but even — must be rejected. `got = 4`
+        // 4 is within [3, 11] but even: must be rejected. `got = 4`
         // distinguishes this from out-of-range cases where `got` falls
         // outside `[min, max]`.
         let cfg = DisputeConfig::default();
@@ -1969,7 +1940,7 @@ mod tests {
 
     #[test]
     fn open_dispute_rejects_open_payer_deal() {
-        // Payer is None (open-payer / invoice not yet paid) — also
+        // Payer is None (open-payer / invoice not yet paid): also
         // rejected by DisputeRequiresBoundRecipient since both parties
         // must be bound to dispute.
         let recip = test_principal(2);
@@ -2025,8 +1996,8 @@ mod tests {
     #[test]
     fn open_dispute_rejects_deal_with_existing_dispute_attachment() {
         // Funded but already has a dispute attached (e.g. the dispute
-        // resolved into ArbitratedSettled, leaving the audit-trail link
-        // — wait, status would be ArbitratedSettled then, not Funded.
+        // resolved into ArbitratedSettled, leaving the audit-trail link:
+        // wait, status would be ArbitratedSettled then, not Funded.
         // The realistic case: someone re-opens before status flips.
         // Either way, the guard rejects DisputeAlreadyExists.
         let payer = test_principal(1);
@@ -2133,7 +2104,7 @@ mod tests {
 
     #[test]
     fn sign_rejects_tip_flow_deal() {
-        // recipient is None — same DisputeRequiresBoundRecipient
+        // recipient is None: same DisputeRequiresBoundRecipient
         // shape as validate_can_open_dispute, since both features
         // are bound-deal-only.
         let payer = test_principal(1);

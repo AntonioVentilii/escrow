@@ -16,7 +16,7 @@ use crate::{
         deal::{Consent, Deal, DealId, DealStatus, Party},
         ledger_types::{Account, TransferLeg},
     },
-    validation::{self},
+    validation,
 };
 
 pub async fn cancel(caller: Principal, deal_id: DealId, now: u64) -> Result<DealView, EscrowError> {

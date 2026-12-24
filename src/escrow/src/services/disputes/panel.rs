@@ -5,7 +5,7 @@ use candid::Principal;
 use super::opening::load_dispute_config;
 use crate::{
     api::deals::errors::EscrowError,
-    ledger::{self},
+    ledger,
     memory::{with_arbitrator, with_arbitrators, with_dispute},
     types::{
         arbitrator::{ArbitratorProfile, ArbitratorStatus},

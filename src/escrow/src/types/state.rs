@@ -55,7 +55,7 @@ pub const DEFAULT_LEDGERS: [KnownLedger; 5] = [
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub struct Config {
     /// Admin-tunable dispute parameters. Fallback is whole-struct
-    /// (`update_config` replaces the entire `DisputeConfig` — there
+    /// (`update_config` replaces the entire `DisputeConfig`: there
     /// is no per-field "leave unchanged" merge mechanism).
     pub dispute_config: DisputeConfig,
     /// Per-deal escrow service fee, as a multiple of the deal ledger's
@@ -70,7 +70,7 @@ pub struct Config {
     /// ledger's transfer fee. Pulled from the creator at `create_deal`
     /// time on bound deals (recipient is `Some`) and routed to the
     /// canister's treasury subaccount. Tips (`recipient = None`) skip
-    /// it entirely — there's no counterparty to spam-harass. Defaults
+    /// it entirely: there's no counterparty to spam-harass. Defaults
     /// to [`DEFAULT_CREATION_FEE_MULTIPLIER`]. The fee in tokens is
     /// snapshotted into each `Deal.fees.creation_fee` at create time.
     pub creation_fee_multiplier: u32,

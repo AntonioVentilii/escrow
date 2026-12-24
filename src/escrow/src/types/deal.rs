@@ -18,7 +18,7 @@ pub enum DealStatus {
     /// skips deals in this state.
     Disputed,
     /// Dispute panel voted majority CC, OR both parties agreed
-    /// out-of-band on a CC outcome — funds released to recipient.
+    /// out-of-band on a CC outcome: funds released to recipient.
     /// Distinct from `Settled` so callers can tell arbitrated from
     /// unilateral settlement. Terminal.
     ArbitratedSettled,
@@ -26,7 +26,7 @@ pub enum DealStatus {
     /// out-of-band on an IC outcome. Funds refunded to payer. Distinct
     /// from `Refunded`. Terminal.
     ArbitratedRefunded,
-    /// Both parties signed `No` on a `Funded` bound deal — mutual
+    /// Both parties signed `No` on a `Funded` bound deal: mutual
     /// agreement that the off-chain part of the deal did NOT happen.
     /// Funds returned to the payer using the same fee math as
     /// `Refunded` (`escrow_fee` retained, `ledger_fee` burned per
@@ -112,7 +112,7 @@ pub struct TokenSnapshot {
 /// cannot retroactively alter the agreed economics. Same pattern as
 /// `Deal.panel_size`: the deal terms are a contract at create time.
 ///
-/// `Default` is implemented for test ergonomics — production code
+/// `Default` is implemented for test ergonomics: production code
 /// always builds a `DealFees` via `services::deals::compute_deal_fees`.
 #[derive(CandidType, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct DealFees {
@@ -144,7 +144,7 @@ pub struct DealFees {
     pub withdraw_fee_pct: u32,
 
     /// Ledger `icrc1_fee` value at create time, in the deal's
-    /// token. RECORD ONLY — never used for arithmetic. Every
+    /// token. RECORD ONLY, never used for arithmetic. Every
     /// actual transfer re-queries the live fee via
     /// `ledger::fee`. Snapshotted so the audit trail can answer
     /// "what was the user shown at create time?" even if the
@@ -157,8 +157,8 @@ pub struct DealFees {
     /// Anti-spam creation fee in the deal's token. Pulled from the
     /// creator at `create_deal` time and routed to the canister's
     /// controller-controlled treasury subaccount
-    /// (`subaccounts::treasury_subaccount`). Always forfeited —
-    /// never refunded on any terminal — so a creator who spams
+    /// (`subaccounts::treasury_subaccount`). Always forfeited
+    /// (never refunded on any terminal) so a creator who spams
     /// deals at counterparties they know will reject still pays
     /// the per-deal stamp. Snapshot, in tokens, of
     /// `Config.creation_fee_multiplier` times the ledger's transfer fee
@@ -205,7 +205,7 @@ pub struct Deal {
     /// Per-deal panel size override, chosen by the deal creator at
     /// `create_deal` time. `Some(n)` locks `n` arbitrators for any
     /// dispute opened on this deal regardless of subsequent
-    /// `DisputeConfig.panel_size` changes — the deal terms are a
+    /// `DisputeConfig.panel_size` changes: the deal terms are a
     /// contract at create time. `None` means "use whatever
     /// `DisputeConfig.panel_size` is current at `open_dispute` time".
     /// Validated against `DisputeConfig::min_panel_size` /
@@ -217,7 +217,7 @@ pub struct Deal {
     /// Payer's settlement signature. Defaults to [`Signature::Empty`]
     /// at `Funded` time and stays `Empty` until the payer calls
     /// `sign_yes` / `sign_no`. Together with `recipient_signature` it
-    /// drives the settlement tally — see [`Signature`] and
+    /// drives the settlement tally, see [`Signature`] and
     /// `validation::tally_signatures`.
     pub payer_signature: Signature,
     /// Recipient's settlement signature. Mirrors

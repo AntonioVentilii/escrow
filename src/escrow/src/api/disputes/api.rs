@@ -60,7 +60,7 @@ pub fn submit_evidence(
 /// Casts a vote on a dispute. Caller must be on the panel and
 /// currently `Active`. Allowed only during the open voting window
 /// (`evidence_deadline_ns <= now < voting_deadline_ns`). Latest-wins
-/// semantics — calling repeatedly during the window updates the vote.
+/// semantics: calling repeatedly during the window updates the vote.
 #[update(guard = "caller_is_not_anonymous")]
 #[must_use]
 pub fn cast_vote(CastVoteArgs { dispute_id, vote }: CastVoteArgs) -> CastVoteResult {

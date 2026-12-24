@@ -78,8 +78,8 @@ pub const MAX_QUERY_BATCH_SIZE: u64 = 100;
 /// Computes the ICRC-7 owner of a deal token.
 ///
 /// `Settled` and `ArbitratedSettled` deals are owned by the
-/// recipient; all other states — including `Disputed` (funds still
-/// escrowed pending resolution) and the other terminals — are owned by
+/// recipient; all other states (including `Disputed` (funds still
+/// escrowed pending resolution) and the other terminals) are owned by
 /// the payer. Falls back to `created_by` when the relevant principal is
 /// not set.
 #[must_use]
@@ -163,11 +163,11 @@ pub fn deal_to_metadata(deal: &Deal) -> Vec<(String, Value)> {
     // For ICRC assets we additionally surface the bare ledger
     // principal under the legacy `escrow:token_ledger` key so off-
     // chain indexers built against the pre-asset interface keep
-    // working. Future non-ICRC variants will simply omit this key
-    // — they have their own structured representation under
+    // working. Future non-ICRC variants will simply omit this key:
+    // they have their own structured representation under
     // `escrow:asset_kind` / `escrow:asset`. The `if let` is
     // irrefutable today (only `Icrc` exists) but is the natural
-    // shape for variant-specific dispatch — it will start matching
+    // shape for variant-specific dispatch: it will start matching
     // selectively as soon as a second variant lands, at which point
     // this `expect` will start firing and force the dev to revisit.
     #[expect(

@@ -31,7 +31,7 @@ pub struct ReliabilityScore {
 /// concluded one counts as `Deal::reliability_vote` says.
 ///
 /// Returns `score: None` when the principal has fewer than
-/// [`MIN_CONCLUDED_DEALS`] concluded deals — there is not enough history
+/// [`MIN_CONCLUDED_DEALS`] concluded deals: there is not enough history
 /// to produce a meaningful percentage.
 #[must_use]
 pub fn compute(principal: Principal) -> ReliabilityScore {

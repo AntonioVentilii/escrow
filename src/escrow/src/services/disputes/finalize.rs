@@ -20,39 +20,19 @@ use crate::{
 
 /// Finalises a dispute past its `voting_deadline_ns`.
 ///
-/// Anyone (non-anonymous) can call. Idempotent — replays after a
-/// successful finalize return the resolved view; partial replays
-/// (e.g. some arbitrator transfers succeeded, others traped) skip
-/// the already-paid panel members via `paid_at_ns`.
+/// Idempotent: after a successful finalize it returns the resolved view,
+/// and after a partial one it pays only what is still owed.
 ///
 /// Sequence:
 ///
-/// 1. Load + auth-free dispute / deal lookups.
-/// 2. Phase gate: must be past `voting_deadline_ns` (else `InvalidDisputePhase`). `Resolved`
-///    returns the existing view. A withdrawal the parties agreed on whose payouts failed is
-///    finished instead, whatever the deadline: its recorded outcome refuses every vote.
-/// 3. Tally votes (`tally_votes`). Without a majority the round ends here: [`start_new_round`]
-///    replaces the arbitrators who did not vote and opens a new voting window. No funds move and
-///    the dispute stays open, however many rounds it takes.
-/// 4. Per-arbitrator fan-out: for each non-abstain voter that hasn't been paid yet, transfer
-///    `fee_per_arbitrator` from the escrow subaccount; record `paid_at_ns`, `payout_tx` and the
-///    `payout_ledger_fee` the transfer cost. That fee is the one read for the attempt that landed
-///    the transfer ([`send_deal_payout`]): a retry whose resend the ledger answers with `Duplicate`
-///    after a fee change records the fee of the first attempt, not the new one. The prevailing
-///    payout deducts these recorded fees ([`paid_panel_ledger_fees`]), so a retry after the ledger
-///    fee changed still closes.
-/// 5. Reserve and prevailing party transfers: the reserve the panel was not paid is split between
-///    the parties ([`split_unused_reserve`]); the other party's half goes out first and is recorded
-///    on the dispute, then `prevailing_payout` (full amount plus its half, minus ledger fees) goes
-///    to recipient (`Settled`) or payer (`Refunded`). It never asks for more than the subaccount
-///    holds less its own ledger fee ([`PayoutSize::AtMostBalance`]), so a recorded fee that is
-///    wrong cannot leave the dispute unable to close.
-/// 6. Mark deal as `ArbitratedSettled` / `ArbitratedRefunded`.
-/// 7. Mark dispute as `Resolved` with the outcome.
-/// 8. Update arbitrator score counters, only now that every payout succeeded: bump `disputes_voted`
-///    for non-abstain voters; bump `disputes_with_majority` for those whose vote matched the
-///    outcome. Arbitrators replaced in an earlier round only have `disputes_assigned` (bumped when
-///    they were drawn); they don't touch `voted` / `with_majority`.
+/// 1. A `Resolved` dispute is returned as it is. A withdrawal the parties agreed on whose payouts
+///    failed is finished, whatever the deadline: its recorded outcome refuses every vote. Otherwise
+///    the voting deadline must have passed (else `InvalidDisputePhase`).
+/// 2. The votes are tallied. Without a majority a new round starts ([`start_new_round`]), no funds
+///    move and the dispute stays open, however many rounds it takes.
+/// 3. The arbitrators who voted, the unused reserve and the prevailing party are paid, and the deal
+///    and the dispute are closed ([`resolve`]).
+/// 4. The scores of the arbitrators are updated ([`apply_score_updates`]).
 ///
 /// Only a party of the deal or an arbitrator on the panel may call it
 /// (`NotAuthorised` otherwise), the same callers `get_dispute` answers:
@@ -78,7 +58,6 @@ async fn finalize_inner(dispute_id: DisputeId, now_ns: u64) -> Result<Dispute, E
     let dispute = load_dispute(dispute_id).ok_or(EscrowError::DisputeNotFound)?;
     let deal = get_deal(dispute.deal_id).ok_or(EscrowError::NotFound)?;
 
-    // Idempotent: already resolved → just return it.
     if matches!(dispute.phase, DisputePhase::Resolved) {
         return Ok(dispute);
     }
@@ -97,7 +76,6 @@ async fn finalize_inner(dispute_id: DisputeId, now_ns: u64) -> Result<Dispute, E
         ));
     }
 
-    // Per-deal lock — finalize is async + multiple-step ledger calls.
     let _lock = lock_deal(deal.id)?;
     finalize_locked(dispute, deal, now_ns).await
 }
@@ -156,26 +134,15 @@ fn due_for_finalization(limit: u32, now_ns: u64) -> Vec<DisputeId> {
 /// Auto-finalizes up to `limit` disputes whose voting deadline has
 /// passed. Returns the IDs it resolved or moved to a new voting round.
 ///
-/// The sweep scans `due_for_finalization` for eligible disputes and
-/// then calls `finalize_inner(dispute_id, now_ns)` per ID, which
-/// acquires the per-deal lock internally — the sweep itself does
-/// not take a lock; serialisation against concurrent
-/// `finalize_dispute` / `withdraw_dispute` calls is delegated to
-/// the lock acquired inside `finalize_inner`. Errors per-dispute are
-/// swallowed so a single failed dispute (e.g. ledger temporarily
-/// unreachable) doesn't block the sweep — failed disputes are
-/// retried on a later cycle. Each cycle starts after the last dispute
-/// of the previous one, so disputes that keep failing cannot hold back
-/// the others.
+/// A dispute that fails (the ledger does not answer, another call holds the
+/// deal's lock) does not stop the others and is tried again on a later
+/// cycle. Each cycle starts after the last dispute of the previous one, so
+/// disputes that keep failing cannot hold back the rest.
 pub async fn auto_finalize_due(limit: u32, now_ns: u64) -> Vec<DisputeId> {
     let due = due_for_finalization(limit, now_ns);
     let mut processed = Vec::new();
 
     for dispute_id in due {
-        // `finalize_inner` itself acquires the per-deal lock; we call it and
-        // swallow the per-dispute error so a single failed dispute (e.g.
-        // ledger is temporarily unreachable) doesn't block the sweep —
-        // it gets retried on the next cycle.
         if finalize_inner(dispute_id, now_ns).await.is_ok() {
             processed.push(dispute_id);
         }

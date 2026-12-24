@@ -27,7 +27,7 @@ pub fn config() -> Config {
 /// Returns the canister's current fee schedule as a public, read-only
 /// view ([`FeesView`]).
 ///
-/// Unguarded — any caller (including anonymous) may query. Fees are
+/// Unguarded: any caller (including anonymous) may query. Fees are
 /// public economic terms that wallets, claim pages, and explorers need
 /// to quote before a user commits to creating or accepting a deal.
 /// Distinct from [`config`], which is controller-gated because it also
@@ -35,8 +35,8 @@ pub fn config() -> Config {
 /// eligibility thresholds) that aren't relevant to consumers.
 ///
 /// Values reflect the **current** config. A deal created earlier may
-/// have a different fee snapshot in its `Deal.fees` field — see
-/// `services::deals::compute_deal_fees` — because `update_config`
+/// have a different fee snapshot in its `Deal.fees` field (see
+/// `services::deals::compute_deal_fees`) because `update_config`
 /// never retroactively alters in-flight deals.
 ///
 /// The escrow and creation fees are multiples of the deal ledger's own
@@ -102,7 +102,7 @@ pub fn admin_remove_allowed_ledger(
     UpdateConfigResult::Ok
 }
 
-/// Registers `args.principal` as an arbitrator. Curated registration —
+/// Registers `args.principal` as an arbitrator. Curated registration,
 /// only canister controllers can add arbitrators to the pool.
 ///
 /// Idempotent: re-calling for an already-registered principal returns
@@ -129,7 +129,7 @@ pub fn admin_set_arbitrator_status(
     args: AdminSetArbitratorStatusArgs,
 ) -> AdminSetArbitratorStatusResult {
     let AdminSetArbitratorStatusArgs { principal, status } = args;
-    services::arbitrators::admin_set_status(principal, status).into()
+    services::arbitrators::set_status(principal, status).into()
 }
 
 /// Returns the live `icrc1_balance_of` of the canister-owned
@@ -138,7 +138,7 @@ pub fn admin_set_arbitrator_status(
 /// concluded deals once `admin_collect_escrow_fees` moves it; both
 /// stay until a controller drains them via `admin_treasury_withdraw`.
 ///
-/// This method is gated to canister controllers — the treasury
+/// This method is gated to canister controllers: the treasury
 /// balance is operationally sensitive (it reveals total accumulated
 /// anti-spam fees across all deals).
 #[update(guard = "caller_is_controller")]
@@ -154,7 +154,7 @@ pub async fn admin_treasury_balance(
 /// success.
 ///
 /// Caller is responsible for sizing `amount` against the live
-/// treasury balance — under-funded withdrawals surface as
+/// treasury balance: under-funded withdrawals surface as
 /// `EscrowError::TransferFailed` from the ledger. A retry with the
 /// same arguments, `created_at_time_ns` included, within the ledger's
 /// window returns the block of the withdrawal that already landed.

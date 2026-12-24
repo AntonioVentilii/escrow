@@ -16,10 +16,10 @@ use crate::{
 /// the parent deal or an arbitrator on the panel. Length / shape
 /// invariants enforced by `validation::validate_evidence`.
 ///
-/// Idempotent contract: each successful call appends a new `Evidence`
+/// Not idempotent: each successful call appends a new `Evidence`
 /// entry with the current `now_ns` timestamp. Replays are *not*
-/// suppressed (each submission is a distinct event) — callers should
-/// throttle on the FE if they want client-side deduplication.
+/// suppressed (each submission is a distinct event): callers should
+/// avoid sending the same piece twice.
 pub fn submit_evidence(
     caller: Principal,
     dispute_id: DisputeId,
@@ -37,7 +37,6 @@ pub fn submit_evidence(
     let dispute = load_dispute(dispute_id).ok_or(EscrowError::DisputeNotFound)?;
     let deal = get_deal(dispute.deal_id).ok_or(EscrowError::NotFound)?;
 
-    // Same auth as `get_dispute`: party of parent deal OR arbitrator on panel.
     authorize_dispute_view(&dispute, &deal, caller)?;
 
     if !matches!(dispute.phase, DisputePhase::Evidence) {
@@ -47,21 +46,15 @@ pub fn submit_evidence(
         ));
     }
     if dispute.evidence_deadline_ns <= now_ns {
-        // Past the evidence deadline — phase still says `Evidence` (lazy
-        // advance happens at vote / finalize time), but new submissions
-        // are no longer accepted.
+        // The stored phase only moves on at the first vote.
         return Err(EscrowError::wrong_phase(
             "Evidence (within deadline)",
             "Evidence (deadline passed)",
         ));
     }
     if dispute.outcome.is_some() {
-        // A resolution has already been recorded (e.g. `withdraw_dispute`
-        // matched both party proposals and set the outcome before
-        // running its async payouts). Reject new evidence even though
-        // the stored `phase` is still `Evidence` — the canister has
-        // committed to a final outcome and new submissions would
-        // pollute the resolved record.
+        // The parties agreed and the payouts are under way or failed: the
+        // record must not change any more.
         return Err(EscrowError::wrong_phase(
             "Evidence (no outcome set)",
             "Resolution in progress",

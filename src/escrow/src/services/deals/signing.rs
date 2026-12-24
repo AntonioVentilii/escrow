@@ -26,8 +26,9 @@ pub async fn accept(
 ) -> Result<DealView, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
     // Only the parties may push a half-paid deal to the end, since the
-    // answer is the full `DealView`. A tip's claimer whose payout is still unanswered retries it
-    // here, after expiry too: the claim was made in time.
+    // answer is the full `DealView`. A tip's claimer whose payout is still
+    // unanswered retries it here, after expiry too: the claim was made in
+    // time.
     if deal.party(caller).is_some() || validation::pending_tip_claimer(&deal) == Some(caller) {
         if let Some(finished) = finish_pending_payout(deal_id, caller).await {
             return finished;
@@ -39,20 +40,10 @@ pub async fn accept(
         return Ok(DealView::from(&deal));
     }
 
-    // Bound deals route through the two-signature tally: accepting
-    // is conceptually the recipient saying "Yes, release to me".
-    // The deal only actually settles when the payer has also signed
-    // `Yes` (or, at expiry, the deal's expiry policy counts the
-    // payer's silence as `Yes`, as the default does); otherwise the
-    // signature is recorded and the deal stays `Funded`.
-    // `validate_can_accept` already enforced `caller == bound
-    // recipient` for bound deals, so the role is fixed.
-    //
-    // Tip flows (recipient unbound) keep the legacy unilateral
-    // claim + settle: the funds release immediately and the caller
-    // becomes the recipient once the payout landed (`execute_accept`),
-    // so a tip whose payout failed is still a tip on the next claim.
-    // Tips have no payer-side signature concept so no tally applies.
+    // On a two-party deal, accepting is the recipient signing `Yes`: it
+    // settles only once the payer signed `Yes` too, or at expiry if the
+    // policy counts the payer's silence as `Yes`. A tip has no second
+    // signature to wait for.
     if deal.recipient.is_some() && deal.payer.is_some() {
         return record_signature_and_dispatch(
             deal_id,
@@ -68,30 +59,11 @@ pub async fn accept(
     execute_accept(deal_id, &deal, caller).await
 }
 
-/// Records the caller's settlement signature on a `Funded` bound
-/// deal and dispatches the resulting tally:
+/// Records the caller's settlement signature on a `Funded` two-party deal
+/// and ends the deal if the tally says so ([`dispatch_tally`]).
 ///
-/// - both `Yes` → settle (release to recipient via [`execute_accept`]).
-/// - both `No` → abort (refund to payer via [`execute_refund`] with `target_status = Aborted`).
-/// - mixed (`Yes` / `No`) → auto-open a dispute via [`disputes::open`].
-/// - one signature still `Empty` → no-op; deal stays `Funded` with the new signature recorded.
-///
-/// The signature itself is set under the per-deal processing lock
-/// (so two concurrent `sign` calls on the same deal serialise their
-/// writes). Dispatch happens AFTER releasing the lock — each
-/// dispatch path re-acquires the lock and either runs an executor
-/// directly (settle / abort) or delegates to `disputes::open` (mixed,
-/// which manages its own lock). Each path is idempotent if a racing
-/// caller already moved the deal to a terminal state. The signature
-/// itself is latest-wins while `Funded` — re-signing with a
-/// different vote overwrites; once the tally fires the next sign
-/// hits `InvalidState`.
-///
-/// `vote` must be [`Signature::Yes`] or [`Signature::No`]. The
-/// public api wrappers (`sign_yes` / `sign_no`) inject the vote, so
-/// `Empty` is unreachable from the Candid boundary; passing `Empty`
-/// here from internal code would record an `Empty` signature and
-/// always tally to `Pending` (no-op).
+/// The latest signature counts while the deal is `Funded`, so a party can
+/// change its mind until the other one signs.
 pub async fn sign(
     caller: Principal,
     deal_id: DealId,
@@ -113,20 +85,12 @@ pub async fn sign(
     record_signature_and_dispatch(deal_id, caller, party, vote, now).await
 }
 
-/// Sets `caller`'s signature on a `Funded` bound deal under the
-/// per-deal lock and dispatches the resulting tally. Shared between
-/// `sign` (full new flow) and `accept` (legacy entry that routes
-/// to `sign(Yes)` for bound deals). Kept private — the caller is
-/// expected to have already validated `validate_can_sign` (or the
-/// `accept`-equivalent) so this helper trusts its inputs.
+/// Stores the signature of `party` and applies the tally, for `sign` and for
+/// `accept` on a two-party deal. The caller has validated the deal in this
+/// same message.
 ///
-/// Lock semantics:
-/// - Phase 1 holds the per-deal lock briefly to set the signature atomically with a status re-check
-///   (defends against a racing terminal flip between caller validation and write).
-/// - Phase 2 dispatches via the existing private executors (`execute_accept`, `execute_refund`)
-///   under their own re-acquired locks, or via the public `disputes::open` (Mixed) which acquires
-///   its own. Each dispatch path is idempotent if a racing dispatcher already moved the deal to a
-///   terminal state.
+/// The lock is released before the dispatch, which takes it again: a payout
+/// needs it across its ledger calls, and `disputes::open` takes its own.
 async fn record_signature_and_dispatch(
     deal_id: DealId,
     caller: Principal,
@@ -134,21 +98,16 @@ async fn record_signature_and_dispatch(
     vote: Signature,
     now: u64,
 ) -> Result<DealView, EscrowError> {
-    let lock = lock_deal(deal_id)?;
-    let set_result: Result<(), EscrowError> = with_deal(deal_id, |d| {
-        if d.status != DealStatus::Funded {
-            return Err(EscrowError::wrong_status("Funded", &d.status));
-        }
-        *d.signature_of_mut(party) = vote;
-        d.updated_at_ns = Some(now);
-        d.updated_by = Some(caller);
-        Ok(())
-    })
-    .ok_or(EscrowError::NotFound)?;
-    drop(lock);
-    set_result?;
-
-    let updated = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
+    let updated = {
+        let _lock = lock_deal(deal_id)?;
+        with_deal(deal_id, |d| {
+            *d.signature_of_mut(party) = vote;
+            d.updated_at_ns = Some(now);
+            d.updated_by = Some(caller);
+            d.clone()
+        })
+        .ok_or(EscrowError::NotFound)?
+    };
     let tally =
         validation::tally_signatures(&updated.payer_signature, &updated.recipient_signature);
     dispatch_tally(&updated, tally, caller, now, DisputeOpening::ByParty).await

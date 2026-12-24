@@ -144,7 +144,7 @@ fn process_expired(escrow: &PicCanister, caller: Principal, limit: u32) -> Vec<u
 }
 
 /// Calls either `sign_yes` or `sign_no` depending on `vote`. Both
-/// take the same `FundDealArgs` payload — the verb is encoded in
+/// take the same `FundDealArgs` payload: the verb is encoded in
 /// the endpoint name.
 fn sign(escrow: &PicCanister, caller: Principal, deal_id: u64, vote: &Signature) -> DealView {
     let method = match vote {
@@ -169,7 +169,7 @@ fn far_future(pic: &PocketIc) -> u64 {
     now_ns + bump
 }
 
-/// One-minute expiry — close enough to advance past in the test loop.
+/// One-minute expiry: close enough to advance past in the test loop.
 fn short_expiry(pic: &PocketIc) -> u64 {
     let now_ns = pic.get_time().as_nanos_since_unix_epoch();
     let bump = u64::try_from(Duration::from_mins(1).as_nanos()).expect("1m fits in u64 ns");
@@ -178,7 +178,7 @@ fn short_expiry(pic: &PocketIc) -> u64 {
 
 /// Conservative pre-approval headroom for a 3a payer-creator: the
 /// payer needs to cover `amount + DC/2 + creation_fee + 2*LF`
-/// (two `transfer_from`s at create — one to the deal subaccount,
+/// (two `transfer_from`s at create: one to the deal subaccount,
 /// one to the treasury). Under the default `DisputeConfig`
 /// (`arbitration_fee_bps = 500` = 5%), `DC = amount * 5 / 100`
 /// and `DC/2 = amount / 40`.

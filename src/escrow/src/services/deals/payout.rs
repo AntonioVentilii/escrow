@@ -12,7 +12,7 @@ use crate::{
         deal::{Consent, Deal, DealId, DealStatus, PendingPayout},
         ledger_types::{Account, TransferLeg},
     },
-    validation::{self},
+    validation,
 };
 
 /// Finishes a payout that stopped halfway or whose first transfer is

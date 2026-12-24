@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     api::{deals::errors::EscrowError, disputes::results::DisputeView},
-    ledger::{self},
+    ledger,
     memory::{get_deal, insert_new_dispute, lock_deal, with_deal, CONFIG},
     types::{
         deal::{Deal, DealId, DealStatus, Signature},

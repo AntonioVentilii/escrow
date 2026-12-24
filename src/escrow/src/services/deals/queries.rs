@@ -18,7 +18,7 @@ use crate::{
         deal::{Deal, DealId},
         ledger_types::Account,
     },
-    validation::{self},
+    validation,
 };
 
 /// Returns the full deal view. Caller must be a party of the deal, or

@@ -37,7 +37,7 @@ fn consent_deal_is_idempotent_for_already_consented_receiver() {
         ledger.balance_of_subaccount(escrow.canister_id(), deal.escrow_subaccount.clone());
     assert_eq!(subaccount_after_create, amount + dc_half);
 
-    // Approve generously — twice the DC/2 so a second pull WOULD
+    // Approve generously: twice the DC/2 so a second pull WOULD
     // succeed at the ledger level if the canister tried.
     ledger.approve(recipient(), escrow.canister_id(), (dc_half + lf) * 2);
 
@@ -78,7 +78,7 @@ fn consent_deal_without_approval_returns_dispute_reserve_required() {
     let amount: u128 = 1_000_000_000;
     let lf = ledger.fee;
 
-    // Payer pre-approves and creates a 3a deal — needed because
+    // Payer pre-approves and creates a 3a deal: needed because
     // `consent_deal` requires the deal to exist.
     ledger.approve(
         payer(),
@@ -88,7 +88,7 @@ fn consent_deal_without_approval_returns_dispute_reserve_required() {
     let deal = create_bound_deal_as(&escrow, payer(), &ledger, amount, far_future(&pic));
 
     // Receiver has balance (per the setup) but never approved the
-    // escrow canister — `icrc2_transfer_from` rejects on missing
+    // escrow canister: `icrc2_transfer_from` rejects on missing
     // allowance, which we map to `DisputeReserveRequired`.
     let result = try_consent(&escrow, recipient(), deal.id);
     match result {

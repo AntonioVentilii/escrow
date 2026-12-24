@@ -15,7 +15,7 @@ use crate::{
 ///
 /// Mirrors the fee-bearing fields of [`Config`] one-to-one. New deals
 /// snapshot the same values into `Deal.fees` at `create_deal` time
-/// (see `services::deals::compute_deal_fees`) — subsequent
+/// (see `services::deals::compute_deal_fees`): subsequent
 /// `update_config` calls never retroactively alter in-flight deals.
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub struct FeesView {

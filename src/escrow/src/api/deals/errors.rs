@@ -91,7 +91,7 @@ pub enum EscrowError {
     /// `MAX_EVIDENCE_NOTE_LEN`) and `artefact_url` overflow (limit
     /// `MAX_EVIDENCE_URL_LEN`); the `max` field tells the caller
     /// WHICH limit was breached. Hash-length violations on
-    /// `artefact_sha256` use `ValidationError` instead — those are
+    /// `artefact_sha256` use `ValidationError` instead: those are
     /// shape checks ("must be exactly 32 bytes"), not size checks.
     EvidenceTooLarge { max: u32 },
     /// `submit_evidence` was called by a principal that has already
@@ -138,7 +138,7 @@ pub enum EscrowError {
     ///
     /// - `min` / `max` surface the active range so the caller can render the allowed window
     ///   without parsing a free-form message.
-    /// - `got` carries the value the caller sent so error logs are self-contained — clients don't
+    /// - `got` carries the value the caller sent so error logs are self-contained: clients don't
     ///   need to correlate the rejection with the request payload to know which value was wrong,
     ///   and a downstream `got` value of `4` (even, in-range) is distinguishable from `got = 11`
     ///   (out-of-range) without re-checking the inputs.
@@ -149,7 +149,7 @@ pub enum EscrowError {
     /// settlement domains (EVM ERC-20,
     /// native EVM, Solana SPL, …) added to `Asset` can surface a
     /// typed rejection at the boundary without bypassing the state
-    /// machine — `Asset::as_icrc()` returns this variant for any
+    /// machine: `Asset::as_icrc()` returns this variant for any
     /// non-ICRC asset, which means an integration that has its own
     /// `Asset` variant but lands a request against an ICRC-only
     /// service path gets a structured error instead of a silent

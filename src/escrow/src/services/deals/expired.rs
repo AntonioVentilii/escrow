@@ -14,7 +14,7 @@ use crate::{
         deal::{DealId, DealStatus, Signature},
         dispute::DisputeOpening,
     },
-    validation::{self},
+    validation,
 };
 
 pub async fn reclaim(
@@ -34,28 +34,9 @@ pub async fn reclaim(
         return Ok(DealView::from(&deal));
     }
 
-    // Bound deals: route through the expiry dispatcher so a manual
-    // `reclaim_deal` after expiry produces the same outcome as the
-    // housekeeping sweep would. The deal's expiry policy fills in
-    // any `Empty` signature first; under the default
-    // `ReleaseToRecipient` (silence = release) the recipient
-    // typically wins, NOT the payer, unlike the legacy
-    // `reclaim → Refunded` semantics. Without this routing a payer
-    // could race the housekeeping sweep and unilaterally refund
-    // themselves on a bound deal the policy was about to settle.
-    //
-    // Under the default policy the dispatch result depends on the
-    // signature state (`RefundToPayer` counts `Empty` as `No`
-    // instead, `OpenDispute` turns any silence into a dispute; see
-    // `validation::apply_expiry_policy`):
-    //   - both `Empty` → both auto-`Yes` → settle to recipient.
-    //   - one party signed `Yes`, other `Empty` → both effective `Yes` → settle.
-    //   - one party signed `No`, other `Empty` → mixed → auto-dispute.
-    //   - both signed `No` → abort (refund to payer).
-    //   - both signed `Yes` → settle.
-    //
-    // Tips (recipient unbound) keep the legacy unilateral refund
-    // since signatures don't apply to tip flows.
+    // A two-party deal ends as the sweep would end it. Refunding the payer
+    // here would let them race the sweep and override what the expiry
+    // policy decides.
     if deal.recipient.is_some() {
         return resolve_expired(deal_id, now).await;
     }

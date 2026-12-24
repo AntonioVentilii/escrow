@@ -17,7 +17,7 @@ use crate::{
 /// (a non-vote then counts as `Vote::Abstain` at finalize time).
 ///
 /// To re-enter the pool the caller must be re-registered by an admin
-/// via `admin_register_arbitrator` — the curated registration model
+/// via `admin_register_arbitrator`: the curated registration model
 /// (admin chooses who's in) does not allow self-resurrection.
 #[update(guard = "caller_is_not_anonymous")]
 #[must_use]

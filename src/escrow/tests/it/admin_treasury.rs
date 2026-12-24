@@ -38,8 +38,8 @@ fn drain_target() -> Principal {
 
 /// Returns the canonical treasury subaccount (mirrors
 /// `escrow::subaccounts::treasury_subaccount`). Hard-coded here
-/// rather than re-imported because the helper is `pub` in the lib
-/// — keeping a copy here documents the expected layout at the
+/// rather than re-imported because the helper is `pub` in the lib:
+/// keeping a copy here documents the expected layout at the
 /// test boundary.
 fn treasury_subaccount() -> Vec<u8> {
     let mut subaccount = vec![0_u8; 32];

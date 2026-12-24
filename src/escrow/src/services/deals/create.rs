@@ -20,7 +20,7 @@ use crate::{
         deal::{Deal, DealFees, DealId, DealMetadata, DealStatus, Signature},
         ledger_types::{Account, TransferLeg},
     },
-    validation::{self},
+    validation,
 };
 
 pub async fn create(
@@ -32,13 +32,8 @@ pub async fn create(
     validation::validate_metadata(args.title.as_deref(), args.note.as_deref())?;
     reliability::validate(caller)?;
 
-    // Per-deal panel_size override — validate against the active
-    // DisputeConfig bounds. None is always valid (= "use whatever
-    // canister default applies at open_dispute time"); Some(n) must be
-    // odd and within [min_panel_size, max_panel_size]. The validated
-    // value is locked into the deal record so subsequent
-    // DisputeConfig changes can't retroactively alter the agreed
-    // dispute terms.
+    // The chosen panel size is stored on the deal, so a later change of the
+    // configuration cannot alter the dispute terms both parties accepted.
     let dispute_cfg = disputes::load_dispute_config();
     validation::validate_panel_size_choice(args.panel_size, &dispute_cfg)?;
 
@@ -107,12 +102,11 @@ pub async fn create(
         None
     };
 
-    let asset_for_deal = args.asset.clone();
     let deal = insert_new_deal(|deal_id| Deal {
         id: deal_id,
         payer,
         recipient,
-        asset: asset_for_deal,
+        asset: args.asset,
         token,
         amount: args.amount,
         created_at_ns: now,
@@ -144,45 +138,29 @@ pub async fn create(
         awaiting_arbitrators_since_ns: None,
     });
 
-    // Commit-at-first-action: the creator deposits everything
-    // they're on the hook for as part of `create_deal` itself.
-    // Three cases driven by `(payer, recipient)`:
-    //
-    // - **Tip** (`recipient = None`): payer is the creator and the only future actor. Pulls
-    //   `amount` to the deal subaccount; status flips straight to `Funded` (no counterparty to
-    //   consent). No `creation_fee` and no dispute reserve (no spam target, nothing to dispute).
-    // - **3a payer-creator** (caller is the bound payer): pulls `amount + DC/2` to the deal
-    //   subaccount + `creation_fee` to the treasury subaccount. Status stays `Created` until the
-    //   recipient consents.
-    // - **3b recipient-creator** (caller is the bound recipient and not the payer): pulls `DC/2` to
-    //   the deal subaccount + `creation_fee` to the treasury subaccount. Status stays `Created`
-    //   until the payer consents.
-    //
-    // If the ledger refuses the first deposit no money has moved and
-    // the deal is removed, so failed calls cannot grow the state. If a later
-    // deposit fails the deal is rolled forward to `Cancelled`, with
-    // whatever was already in the subaccount refunded to the creator
-    // (so a partial-approval failure doesn't strand funds). If that
-    // refund fails too, `cancel_deal` on the cancelled deal retries it.
-    if let Ok(_lock) = lock_deal(deal.id) {
-        execute_create_time_creator_deposit(deal.id, &deal, caller, token_ledger, now).await?;
-    }
+    // A failed call must neither grow the state nor strand money: the
+    // deposit removes the deal when nothing moved, and otherwise cancels it
+    // and returns what did.
+    let _lock = lock_deal(deal.id)?;
+    execute_create_time_creator_deposit(deal.id, &deal, caller, token_ledger, now).await?;
 
     view(deal.id)
 }
 
-/// Pulls everything the creator is on the hook for into the deal
-/// subaccount + treasury subaccount, and (for tips) flips the
-/// status to `Funded`. Called exclusively from `create` under the
-/// per-deal lock.
+/// Pulls what the creator owes, and makes a tip `Funded`: it has no other
+/// party to wait for. The caller holds the deal's lock.
 ///
-/// If the ledger refuses the big deposit, no money has moved and the
-/// deal is removed from the store (see [`discard_failed_create`]). The `creation_fee` transfer is
-/// the LAST step; if it fails after the big deposit succeeded, the deal
-/// is rolled forward to `Cancelled`, keeping the record of the money
-/// that moved, and the big deposit is refunded back (see
-/// [`return_cancelled_deposit`], which `cancel_deal` runs again when
-/// this refund fails).
+/// | Deal                       | Into the deal subaccount | Into the treasury |
+/// | -------------------------- | ------------------------ | ----------------- |
+/// | Tip                        | `amount`                 | nothing           |
+/// | 3a, created by the payer   | `amount + DC/2`          | `creation_fee`    |
+/// | 3b, created by the recipient | `DC/2`                 | `creation_fee`    |
+///
+/// When the ledger refuses the deposit, no money has moved and the deal is
+/// removed ([`discard_failed_create`]). When the creation fee fails after
+/// the deposit landed, the deal becomes `Cancelled` and the deposit goes
+/// back ([`return_cancelled_deposit`], which `cancel_deal` runs again if
+/// this refund fails too).
 async fn execute_create_time_creator_deposit(
     deal_id: DealId,
     deal: &Deal,
@@ -190,13 +168,9 @@ async fn execute_create_time_creator_deposit(
     token_ledger: Principal,
     now: u64,
 ) -> Result<(), EscrowError> {
-    // Decide what the creator deposits + whether the deal flips to Funded.
     let is_tip = deal.recipient.is_none();
     let caller_is_payer = deal.payer == Some(caller);
     let reserve = deal.fees.dispute_reserve_per_party;
-    // - tip:   payer pulls `amount` (a tip carries no dispute reserve).
-    // - 3a:    payer (creator) pulls `amount + DC/2`.
-    // - 3b:    recipient (creator) pulls just `DC/2`.
     let big_pull = if caller_is_payer {
         deal.amount.saturating_add(reserve)
     } else {
@@ -204,9 +178,6 @@ async fn execute_create_time_creator_deposit(
     };
     let creation_fee = deal.fees.creation_fee;
 
-    // Step 1 — pull the big amount to the deal subaccount. If this
-    // fails (likely cause: under-approval), no money has moved, so
-    // the deal is removed unless the outcome is uncertain.
     if big_pull > 0 {
         let key = TransferKey::for_deal(deal_id, TransferLeg::CreatorDeposit, time());
         let pull_result = ledger::transfer_from(
@@ -225,18 +196,11 @@ async fn execute_create_time_creator_deposit(
             if is_tip {
                 return Err(pull_error);
             }
-            // Bound deals: a 3a payer not approving the deal amount
-            // maps to `DisputeReserveRequired` (legacy variant covering
-            // create-time pull failures). 3b recipient already had
-            // the same mapping pre-restructure.
             return Err(EscrowError::DisputeReserveRequired);
         }
     }
 
-    // Step 2 — pull creation_fee to the treasury subaccount. Only
-    // applies to bound deals (recipient bound). On failure, roll to
-    // Cancelled and refund the big deposit, or remove the deal if
-    // there was no big deposit.
+    // Last, so a deal never pays the fee of a deposit that failed.
     if !is_tip && creation_fee > 0 {
         let key = TransferKey::for_deal(deal_id, TransferLeg::CreationFee, time());
         let fee_pull = ledger::transfer_from(
@@ -269,10 +233,6 @@ async fn execute_create_time_creator_deposit(
         }
     }
 
-    // All deposits succeeded. For tips, flip directly to Funded —
-    // no counterparty needs to consent. For bound deals, status
-    // stays `Created` until the counterparty consents (which, when
-    // it fires, will auto-flip the deal to `Funded`).
     with_deal(deal_id, |d| {
         d.updated_at_ns = Some(now);
         d.updated_by = Some(caller);
@@ -316,16 +276,15 @@ fn cancel_failed_create(deal_id: DealId, caller: Principal, now: u64, deposit: u
     });
 }
 
+/// The secret that claims a tip: 128 random bits, in hexadecimal.
 async fn generate_claim_code() -> Result<String, EscrowError> {
     let (random_bytes,): (Vec<u8>,) = ledger::raw_rand().await?;
 
-    let hex = random_bytes
+    Ok(random_bytes
         .iter()
         .take(16)
-        .fold(String::with_capacity(32), |mut acc, b| {
-            let _ = write!(acc, "{b:02x}");
-            acc
-        });
-
-    Ok(hex)
+        .fold(String::with_capacity(32), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        }))
 }

@@ -61,7 +61,7 @@ fn dispute_sweep_runs_without_panicking() {
         pic.tick();
     }
 
-    // The canister is still operational — `list_my_disputes` returns
+    // The canister is still operational: `list_my_disputes` returns
     // empty rather than trapping, which would happen if the sweep
     // timer trapped during its first cycle.
     let result: Vec<DisputeView> = escrow

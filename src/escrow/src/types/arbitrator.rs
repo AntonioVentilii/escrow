@@ -17,7 +17,7 @@ pub const MIN_VOTES_FOR_SCORE: u32 = 5;
 /// ```
 ///
 /// `Suspended` and `Deregistered` arbitrators cannot be selected for
-/// new disputes, but in-flight assignments are honoured — a non-vote
+/// new disputes, but in-flight assignments are honoured: a non-vote
 /// from a non-Active panel member counts as `Vote::Abstain` at
 /// finalize time. Both statuses are recoverable: admin can flip the
 /// arbitrator back to `Active` via `admin_set_arbitrator_status`, and
@@ -52,7 +52,7 @@ pub enum ArbitratorStatus {
 /// `None` until `disputes_voted >= MIN_VOTES_FOR_SCORE`.
 ///
 /// Human-readable description (name, jurisdiction, languages, contact,
-/// etc.) is intentionally **not** stored on-canister — it lives in the
+/// etc.) is intentionally **not** stored on-canister: it lives in the
 /// consuming app's off-chain directory keyed by `principal`. The
 /// canister only carries data its own logic actually reads.
 #[derive(CandidType, Deserialize, Clone, Debug)]
