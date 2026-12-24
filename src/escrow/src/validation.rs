@@ -407,7 +407,8 @@ pub fn resolve_parties(
     Ok((payer, recipient, payer_consent, recipient_consent))
 }
 
-/// Returns `true` if the deal is already settled (idempotent success).
+/// Returns `true` if the deal is already settled and the caller is one of
+/// its parties (idempotent success).
 /// Returns `Err` if acceptance is not allowed.
 ///
 /// Acceptance requires:
@@ -422,7 +423,12 @@ pub fn validate_can_accept(
     claim_code: Option<&str>,
 ) -> Result<bool, EscrowError> {
     match deal.status {
-        DealStatus::Settled => return Ok(true),
+        // The answer is the full deal, so only its parties get it. A tip's
+        // claimer is its recipient by now.
+        DealStatus::Settled if deal.payer == Some(caller) || deal.recipient == Some(caller) => {
+            return Ok(true)
+        }
+        DealStatus::Settled => return Err(EscrowError::RecipientMismatch),
         DealStatus::Funded => {}
         _ => {
             return Err(EscrowError::InvalidState {
@@ -1258,6 +1264,20 @@ mod tests {
         let payer = test_principal(1);
         let deal = make_deal(DealStatus::Settled, Some(payer), None);
         assert!(validate_can_accept(&deal, payer, 150, None).unwrap());
+    }
+
+    #[test]
+    fn accept_refuses_a_stranger_on_a_settled_deal() {
+        let deal = make_deal(
+            DealStatus::Settled,
+            Some(test_principal(1)),
+            Some(test_principal(2)),
+        );
+        assert!(validate_can_accept(&deal, test_principal(2), 150, None).unwrap());
+        assert!(matches!(
+            validate_can_accept(&deal, test_principal(3), 150, None),
+            Err(EscrowError::RecipientMismatch)
+        ));
     }
 
     #[test]
