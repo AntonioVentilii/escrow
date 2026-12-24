@@ -55,13 +55,9 @@ pub async fn create(
         fee: ledger_fee,
     } = ledger::token_metadata(token_ledger).await?;
     let (escrow_fee, creation_fee) = load_fees_for(ledger_fee);
-    let bound_fees = compute_deal_fees(
-        args.amount,
-        escrow_fee,
-        creation_fee,
-        &dispute_cfg,
-        ledger_fee,
-    );
+    let fees_of =
+        |amount| compute_deal_fees(amount, escrow_fee, creation_fee, &dispute_cfg, ledger_fee);
+    let bound_fees = fees_of(args.amount);
     // A tip has no bound counterparty after party resolution: nobody
     // to spam with invitations and nobody to dispute with, so it
     // carries neither the creation fee nor a dispute reserve.
@@ -80,7 +76,7 @@ pub async fn create(
     // be disputed, so only its happy path counts.
     if recipient.is_some() {
         let effective_panel_size = args.panel_size.unwrap_or(dispute_cfg.panel_size);
-        validation::validate_min_amount(args.amount, &fees, ledger_fee, effective_panel_size)?;
+        validate_bound_amount(args.amount, fees_of, ledger_fee, effective_panel_size)?;
     } else {
         validation::validate_min_tip_amount(args.amount, &fees, ledger_fee)?;
     }
@@ -276,6 +272,34 @@ fn cancel_failed_create(deal_id: DealId, caller: Principal, now: u64, deposit: u
     });
 }
 
+/// Refuses an amount a two-party deal cannot carry, with a `min` that a
+/// second call accepts.
+///
+/// The dispute reserve is a share of the amount, so the floor of the refused
+/// amount is too low for the next one: each `min` is checked in turn until
+/// one passes. With an arbitration fee close to the whole amount none ever
+/// does, hence the bound; the last `min` is returned then.
+fn validate_bound_amount(
+    amount: u128,
+    fees_of: impl Fn(u128) -> DealFees,
+    ledger_fee: u128,
+    panel_size: u32,
+) -> Result<(), EscrowError> {
+    let check =
+        |amount| validation::validate_min_amount(amount, &fees_of(amount), ledger_fee, panel_size);
+    let mut result = check(amount);
+    for _ in 0..64 {
+        let Err(EscrowError::AmountBelowMinimum { min }) = result else {
+            break;
+        };
+        match check(min) {
+            Ok(()) => break,
+            refused => result = refused,
+        }
+    }
+    result
+}
+
 /// The secret that claims a tip: 128 random bits, in hexadecimal.
 async fn generate_claim_code() -> Result<String, EscrowError> {
     let random_bytes = ledger::raw_rand().await?;
@@ -286,4 +310,38 @@ async fn generate_claim_code() -> Result<String, EscrowError> {
             let _ = write!(hex, "{byte:02x}");
             hex
         }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_bound_amount;
+    use crate::{
+        api::deals::errors::EscrowError, services::deals::fees::compute_deal_fees,
+        types::dispute::DisputeConfig,
+    };
+
+    fn check(amount: u128, arbitration_fee_bps: u32) -> Result<(), EscrowError> {
+        let cfg = DisputeConfig {
+            arbitration_fee_bps,
+            ..DisputeConfig::default()
+        };
+        let fees_of = |amount| compute_deal_fees(amount, 20_000, 20_000, &cfg, 10_000);
+        validate_bound_amount(amount, fees_of, 10_000, 3)
+    }
+
+    #[test]
+    fn the_minimum_of_a_refusal_is_the_smallest_amount_accepted() {
+        for bps in [0, 500, 5_000] {
+            let Err(EscrowError::AmountBelowMinimum { min }) = check(1_000, bps) else {
+                panic!("1_000 must be refused at {bps}");
+            };
+            assert_eq!(check(min, bps), Ok(()), "{min} at {bps}");
+            assert!(check(min - 1, bps).is_err(), "{min} at {bps}");
+        }
+    }
+
+    #[test]
+    fn an_arbitration_fee_of_everything_refuses_every_amount() {
+        assert!(check(1_000_000_000, 10_000).is_err());
+    }
 }
