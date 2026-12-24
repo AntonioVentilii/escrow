@@ -1,0 +1,237 @@
+//! Reading disputes.
+
+use core::cmp::Reverse;
+
+use candid::Principal;
+
+use crate::{
+    api::{
+        deals::errors::EscrowError,
+        disputes::results::{DisputeView, PublicDisputeView},
+        Page,
+    },
+    memory::{dispute_ids_of, get_deal, get_dispute as load_dispute},
+    types::{
+        deal::Deal,
+        dispute::{Dispute, DisputeId, DisputePhase},
+    },
+};
+
+/// Returns the full dispute view. Caller must be a party of the parent
+/// deal or an arbitrator on the panel.
+pub fn get(caller: Principal, dispute_id: DisputeId) -> Result<DisputeView, EscrowError> {
+    let dispute = load_dispute(dispute_id).ok_or(EscrowError::DisputeNotFound)?;
+    let deal = get_deal(dispute.deal_id).ok_or(EscrowError::NotFound)?;
+    authorize_dispute_view(&dispute, &deal, caller)?;
+    Ok(DisputeView::for_viewer(&dispute, caller))
+}
+
+/// Returns the reduced public dispute view. Any non-anonymous caller
+/// may query — there is no participant authorization on this endpoint
+/// (it deliberately omits party / panel principals + evidence URLs).
+pub fn get_public(dispute_id: DisputeId) -> Result<PublicDisputeView, EscrowError> {
+    let dispute = load_dispute(dispute_id).ok_or(EscrowError::DisputeNotFound)?;
+    Ok(PublicDisputeView::from(&dispute))
+}
+
+/// Lists disputes the caller is involved with (party of the parent deal
+/// or arbitrator on the panel), reverse-chronological by `opened_at_ns`.
+#[must_use]
+pub fn list_for_caller(
+    caller: Principal,
+    phase: Option<&DisputePhase>,
+    page: Page,
+) -> Vec<DisputeView> {
+    let mut matched: Vec<DisputeView> = dispute_ids_of(caller)
+        .into_iter()
+        .filter_map(load_dispute)
+        .filter(|d| phase.is_none_or(|p| d.phase == *p))
+        .map(|d| DisputeView::for_viewer(&d, caller))
+        .collect();
+    matched.sort_by_key(|d| Reverse(d.opened_at_ns));
+    page.of(matched)
+}
+
+pub(super) fn authorize_dispute_view(
+    dispute: &Dispute,
+    deal: &Deal,
+    caller: Principal,
+) -> Result<(), EscrowError> {
+    let on_panel = dispute.panel.iter().any(|m| m.principal == caller);
+    if on_panel || deal.party(caller).is_some() {
+        Ok(())
+    } else {
+        Err(EscrowError::NotAuthorised)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+
+    use super::{super::fixtures::*, get, get_public, list_for_caller};
+    use crate::{
+        api::{deals::errors::EscrowError, Page},
+        memory::insert_new_dispute,
+        types::{
+            deal::DealStatus,
+            dispute::{Dispute, DisputePhase, PanelMember},
+        },
+    };
+
+    #[test]
+    fn get_returns_dispute_for_party() {
+        let payer = principal(120);
+        let recipient = principal(121);
+        let deal = make_deal(payer, recipient, DealStatus::Disputed);
+        let dispute = insert_new_dispute(|id| Dispute {
+            id,
+            deal_id: deal.id,
+            opened_by: payer,
+            opened_at_ns: 100,
+            phase: DisputePhase::Evidence,
+            evidence_deadline_ns: 1000,
+            voting_deadline_ns: 2000,
+            panel: vec![PanelMember {
+                principal: principal(150),
+                vote: None,
+                paid_at_ns: None,
+                payout_tx: None,
+                payout_ledger_fee: None,
+            }],
+            evidence: vec![],
+            arbitration_fee: 50_000,
+            outcome: None,
+            payer_withdraw_proposal: None,
+            recipient_withdraw_proposal: None,
+            unused_reserve_refund_tx: None,
+            replaced_arbitrators: vec![],
+        });
+        let view = get(payer, dispute.id).unwrap();
+        assert_eq!(view.id, dispute.id);
+    }
+
+    #[test]
+    fn get_returns_dispute_for_panel_member() {
+        let payer = principal(130);
+        let recipient = principal(131);
+        let arbitrator = principal(150);
+        let deal = make_deal(payer, recipient, DealStatus::Disputed);
+        let dispute = insert_new_dispute(|id| Dispute {
+            id,
+            deal_id: deal.id,
+            opened_by: payer,
+            opened_at_ns: 100,
+            phase: DisputePhase::Evidence,
+            evidence_deadline_ns: 1000,
+            voting_deadline_ns: 2000,
+            panel: vec![PanelMember {
+                principal: arbitrator,
+                vote: None,
+                paid_at_ns: None,
+                payout_tx: None,
+                payout_ledger_fee: None,
+            }],
+            evidence: vec![],
+            arbitration_fee: 50_000,
+            outcome: None,
+            payer_withdraw_proposal: None,
+            recipient_withdraw_proposal: None,
+            unused_reserve_refund_tx: None,
+            replaced_arbitrators: vec![],
+        });
+        assert!(get(arbitrator, dispute.id).is_ok());
+    }
+
+    #[test]
+    fn get_rejects_unrelated_caller() {
+        let payer = principal(140);
+        let recipient = principal(141);
+        let stranger = principal(199);
+        let deal = make_deal(payer, recipient, DealStatus::Disputed);
+        let dispute = insert_new_dispute(|id| Dispute {
+            id,
+            deal_id: deal.id,
+            opened_by: payer,
+            opened_at_ns: 100,
+            phase: DisputePhase::Evidence,
+            evidence_deadline_ns: 1000,
+            voting_deadline_ns: 2000,
+            panel: vec![],
+            evidence: vec![],
+            arbitration_fee: 50_000,
+            outcome: None,
+            payer_withdraw_proposal: None,
+            recipient_withdraw_proposal: None,
+            unused_reserve_refund_tx: None,
+            replaced_arbitrators: vec![],
+        });
+        let err = get(stranger, dispute.id).unwrap_err();
+        assert_eq!(err, EscrowError::NotAuthorised);
+    }
+
+    #[test]
+    fn get_returns_dispute_not_found() {
+        let err = get(principal(1), 999_999).unwrap_err();
+        assert_eq!(err, EscrowError::DisputeNotFound);
+    }
+
+    #[test]
+    fn get_public_works_without_authorization() {
+        let payer = principal(160);
+        let recipient = principal(161);
+        let deal = make_deal(payer, recipient, DealStatus::Disputed);
+        let dispute = insert_new_dispute(|id| Dispute {
+            id,
+            deal_id: deal.id,
+            opened_by: payer,
+            opened_at_ns: 100,
+            phase: DisputePhase::Evidence,
+            evidence_deadline_ns: 1000,
+            voting_deadline_ns: 2000,
+            panel: vec![],
+            evidence: vec![],
+            arbitration_fee: 50_000,
+            outcome: None,
+            payer_withdraw_proposal: None,
+            recipient_withdraw_proposal: None,
+            unused_reserve_refund_tx: None,
+            replaced_arbitrators: vec![],
+        });
+        let stranger = principal(200);
+        let view = get_public(dispute.id).unwrap();
+        assert_eq!(view.id, dispute.id);
+        // Caller is irrelevant for public — no auth check.
+        let _ = stranger;
+        // Tally is None pre-resolution.
+        assert!(view.tally.is_none());
+    }
+
+    #[test]
+    fn list_for_caller_filters_by_party() {
+        let payer = principal(170);
+        let recipient = principal(171);
+        let other = principal(172);
+        let deal = make_deal(payer, recipient, DealStatus::Disputed);
+        let _ = insert_new_dispute(|id| Dispute {
+            id,
+            deal_id: deal.id,
+            opened_by: payer,
+            opened_at_ns: 100,
+            phase: DisputePhase::Evidence,
+            evidence_deadline_ns: 1000,
+            voting_deadline_ns: 2000,
+            panel: vec![],
+            evidence: vec![],
+            arbitration_fee: 50_000,
+            outcome: None,
+            payer_withdraw_proposal: None,
+            recipient_withdraw_proposal: None,
+            unused_reserve_refund_tx: None,
+            replaced_arbitrators: vec![],
+        });
+        let mine = list_for_caller(payer, None, Page::new(None, None));
+        assert!(mine.iter().any(|d| d.deal_id == deal.id));
+        let theirs = list_for_caller(other, None, Page::new(None, None));
+        assert!(!theirs.iter().any(|d| d.deal_id == deal.id));
+    }
+}
