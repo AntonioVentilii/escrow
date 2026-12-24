@@ -417,11 +417,6 @@ pub fn with_dispute<R>(dispute_id: DisputeId, f: impl FnOnce(&mut Dispute) -> R)
     Some(result)
 }
 
-/// Runs `f` with a read-only reference to the full dispute map.
-pub fn with_disputes<R>(f: impl FnOnce(&DisputeMap) -> R) -> R {
-    DISPUTES.with(|d| f(&d.borrow()))
-}
-
 /// IDs of the disputes `principal` sits on the panel of, or whose deal
 /// it pays or receives, in ascending order.
 #[must_use]
@@ -432,11 +427,6 @@ pub fn dispute_ids_of(principal: Principal) -> Vec<DisputeId> {
             .map(|(_, dispute_id)| dispute_id)
             .collect()
     })
-}
-
-#[must_use]
-pub fn dispute_count() -> u64 {
-    DISPUTES.with(|d| d.borrow().len())
 }
 
 fn allocate_dispute_id() -> DisputeId {
@@ -485,11 +475,6 @@ pub fn with_arbitrator<R>(
 /// `services::arbitrators::select_panel` to enumerate eligible arbitrators.
 pub fn with_arbitrators<R>(f: impl FnOnce(&ArbitratorMap) -> R) -> R {
     ARBITRATORS.with(|a| f(&a.borrow()))
-}
-
-#[must_use]
-pub fn arbitrator_count() -> u64 {
-    ARBITRATORS.with(|a| a.borrow().len())
 }
 
 // --- Indexes ---
@@ -1021,8 +1006,8 @@ mod tests {
     // --- Dispute storage ---
 
     use super::{
-        arbitrator_count, dispute_count, get_arbitrator, get_dispute, insert_new_dispute,
-        upsert_arbitrator, with_arbitrator, with_arbitrators, with_dispute, with_disputes,
+        get_arbitrator, get_dispute, insert_new_dispute, upsert_arbitrator, with_arbitrator,
+        with_arbitrators, with_dispute,
     };
     use crate::types::{
         arbitrator::{ArbitratorProfile, ArbitratorStatus},
@@ -1071,14 +1056,6 @@ mod tests {
     }
 
     #[test]
-    fn dispute_count_reflects_inserts() {
-        let before = dispute_count();
-        make_dispute(1);
-        make_dispute(2);
-        assert_eq!(dispute_count(), before + 2);
-    }
-
-    #[test]
     fn with_dispute_mutates_in_place() {
         let dispute = make_dispute(99);
         let res = with_dispute(dispute.id, |d| {
@@ -1104,14 +1081,6 @@ mod tests {
     #[test]
     fn with_dispute_returns_none_for_unknown() {
         assert!(with_dispute(9_999_999, |_| ()).is_none());
-    }
-
-    #[test]
-    fn with_disputes_iterates_all() {
-        make_dispute(11);
-        make_dispute(12);
-        let count = with_disputes(|map| map.values().filter(|d| d.deal_id >= 11).count());
-        assert!(count >= 2);
     }
 
     // --- Arbitrator storage ---
@@ -1164,14 +1133,6 @@ mod tests {
         assert_eq!(loaded.disputes_assigned, 1);
         assert_eq!(loaded.disputes_voted, 1);
         assert_eq!(loaded.disputes_with_majority, 1);
-    }
-
-    #[test]
-    fn arbitrator_count_reflects_inserts() {
-        let before = arbitrator_count();
-        make_arbitrator(60);
-        make_arbitrator(61);
-        assert_eq!(arbitrator_count(), before + 2);
     }
 
     #[test]
