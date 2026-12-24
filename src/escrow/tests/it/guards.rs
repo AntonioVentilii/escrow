@@ -38,6 +38,8 @@ fn is_for_controllers(method: &str) -> bool {
     method.starts_with("admin_") || ["config", "update_config"].contains(&method)
 }
 
+const ANONYMOUS: &str = "Anonymous caller not authorised";
+
 /// The methods among `asked` that do not refuse `caller` with `reason`. The
 /// guard runs before the arguments are read, so none are needed.
 fn not_refused<'a>(
@@ -55,19 +57,29 @@ fn not_refused<'a>(
 }
 
 #[test]
-fn only_the_public_reads_answer_an_anonymous_caller() {
+fn every_other_endpoint_refuses_an_anonymous_caller() {
     let (_pic, escrow) = escrow_alone();
     let signed_in = methods()
         .into_iter()
         .filter(|m| !is_open(m) && !is_for_controllers(m));
     assert_eq!(
+        not_refused(&escrow, Principal::anonymous(), signed_in, ANONYMOUS),
+        Vec::<&str>::new()
+    );
+}
+
+#[test]
+fn every_public_read_answers_an_anonymous_caller() {
+    let (_pic, escrow) = escrow_alone();
+    let open: Vec<_> = methods().into_iter().filter(|m| is_open(m)).collect();
+    assert_eq!(
         not_refused(
             &escrow,
             Principal::anonymous(),
-            signed_in,
-            "Anonymous caller not authorised"
+            open.iter().copied(),
+            ANONYMOUS
         ),
-        Vec::<&str>::new()
+        open
     );
 }
 

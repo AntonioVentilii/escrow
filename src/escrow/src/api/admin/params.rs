@@ -38,11 +38,11 @@ pub struct AdminSetArbitratorStatusArgs {
     pub status: ArbitratorStatus,
 }
 
-/// Arguments for `admin_treasury_balance`: the controller-only
-/// update that asks the ledger how much of `asset` is currently sitting in
-/// the canister's treasury subaccount (where every deal's
-/// `creation_fee` accumulates). One asset per call so the
-/// controller can iterate ledgers explicitly.
+/// Arguments for `admin_treasury_balance`: the controller-only update that
+/// asks the ledger how much of `asset` is in the canister's treasury
+/// subaccount, where the `creation_fee` of bound deals and the collected
+/// escrow fees accumulate. One asset per call so the controller can
+/// iterate ledgers explicitly.
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub struct AdminTreasuryBalanceArgs {
     /// Settlement asset to query. Today only [`Asset::Icrc`]; the

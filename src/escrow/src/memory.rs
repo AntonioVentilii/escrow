@@ -459,8 +459,7 @@ pub fn with_arbitrator<R>(
     })
 }
 
-/// Runs `f` with a read-only reference to the full arbitrator map. Used by
-/// `services::arbitrators::select_panel` to enumerate eligible arbitrators.
+/// Runs `f` with a read-only reference to the full arbitrator map.
 pub fn with_arbitrators<R>(f: impl FnOnce(&ArbitratorMap) -> R) -> R {
     ARBITRATORS.with(|a| f(&a.borrow()))
 }

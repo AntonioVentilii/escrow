@@ -409,7 +409,8 @@ subaccount on settlement / refund (using `from_subaccount`).
 
 `ledger::raw_rand` wraps the management canister's `raw_rand` (32 bytes) and is the only way to get
 randomness. It lives in `ledger.rs` because it is an inter-canister call. The claim code is the first 16
-bytes in hexadecimal, and an arbitrator panel is drawn from the whole reply.
+bytes in hexadecimal, and an arbitrator panel takes one number of 8 bytes per seat, with as many calls as it
+needs (`random_numbers`): reusing bytes for two seats makes some panels impossible.
 
 ## State machine
 
