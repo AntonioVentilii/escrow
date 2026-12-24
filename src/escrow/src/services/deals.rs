@@ -678,10 +678,7 @@ async fn record_signature_and_dispatch(
     let lock = lock_deal(deal_id)?;
     let set_result: Result<(), EscrowError> = with_deal(deal_id, |d| {
         if d.status != DealStatus::Funded {
-            return Err(EscrowError::InvalidState {
-                expected: "Funded".to_owned(),
-                actual: format!("{:?}", d.status),
-            });
+            return Err(EscrowError::wrong_status("Funded", &d.status));
         }
         *d.signature_of_mut(party) = vote;
         d.updated_at_ns = Some(now);
@@ -1199,12 +1196,7 @@ async fn execute_terminate(
     match current.status {
         DealStatus::Created => {}
         ref status if *status == new_status => return Ok(DealView::from(&current)),
-        ref status => {
-            return Err(EscrowError::InvalidState {
-                expected: "Created".to_owned(),
-                actual: format!("{status:?}"),
-            })
-        }
+        ref status => return Err(EscrowError::wrong_status("Created", status)),
     }
     let payer_refund_tx = recorded_first_transfer(deal_id, &new_status)?;
     count_unanswered_deposit(deal_id, caller, now).await?;

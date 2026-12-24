@@ -1,5 +1,7 @@
 use candid::{CandidType, Deserialize};
 
+use crate::types::deal::DealStatus;
+
 /// Canonical error type returned by all deal endpoints.
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum EscrowError {
@@ -153,4 +155,23 @@ pub enum EscrowError {
     /// service path gets a structured error instead of a silent
     /// mis-dispatch.
     UnsupportedAsset,
+}
+
+impl EscrowError {
+    /// The deal has `status`, and the operation needs `expected`.
+    #[must_use]
+    pub fn wrong_status(expected: &str, status: &DealStatus) -> Self {
+        Self::InvalidState {
+            expected: expected.to_owned(),
+            actual: format!("{status:?}"),
+        }
+    }
+
+    /// The dispute is in `actual`, and the operation needs `expected`.
+    pub fn wrong_phase(expected: &str, actual: impl Into<String>) -> Self {
+        Self::InvalidDisputePhase {
+            expected: expected.to_owned(),
+            actual: actual.into(),
+        }
+    }
 }
