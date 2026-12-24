@@ -4,7 +4,7 @@ use crate::{
     api::deals::errors::EscrowError,
     memory,
     types::{
-        deal::{Consent, Deal, DealFees, DealStatus, ExpiryPolicy, Signature},
+        deal::{Consent, Deal, DealFees, DealStatus, ExpiryPolicy, Party, Signature},
         dispute::{Dispute, DisputeConfig, PANEL_SIZE_CEILING},
         ledger_types::TransferLeg,
         state::Config,
@@ -493,7 +493,7 @@ pub fn validate_can_preview_claim(
     caller: Principal,
     claim_code: Option<&str>,
 ) -> Result<(), EscrowError> {
-    if deal.created_by == caller || deal.payer == Some(caller) || deal.recipient == Some(caller) {
+    if deal.is_participant(caller) {
         return Ok(());
     }
     let provided = claim_code.ok_or(EscrowError::MissingClaimCode)?;
@@ -538,10 +538,7 @@ pub fn validate_can_reclaim(
 /// again, but the service still returns any deposit left in its
 /// subaccount to the creator.
 pub fn validate_can_cancel(deal: &Deal, caller: Principal) -> Result<bool, EscrowError> {
-    let caller_is_party = deal.payer == Some(caller) || deal.recipient == Some(caller);
-    if !caller_is_party {
-        return Err(EscrowError::NotAuthorised);
-    }
+    caller_party(deal, caller)?;
     match deal.status {
         DealStatus::Created => Ok(false),
         DealStatus::Cancelled => Ok(true),
@@ -564,12 +561,12 @@ pub fn validate_can_cancel(deal: &Deal, caller: Principal) -> Result<bool, Escro
 /// repeated consent from a party that already consented stays an
 /// idempotent success.
 ///
-/// Returns the caller's role: `true` if payer, `false` if recipient.
+/// Returns the side the caller is on.
 pub fn validate_can_consent(
     deal: &Deal,
     caller: Principal,
     now_ns: u64,
-) -> Result<bool, EscrowError> {
+) -> Result<Party, EscrowError> {
     match deal.status {
         DealStatus::Created | DealStatus::Funded => {}
         _ => {
@@ -580,18 +577,13 @@ pub fn validate_can_consent(
         }
     }
 
-    let is_payer = resolve_caller_role(deal, caller)?;
-    let caller_consent = if is_payer {
-        &deal.payer_consent
-    } else {
-        &deal.recipient_consent
-    };
-    let first_consent = !matches!(caller_consent, Consent::Accepted);
+    let party = caller_party(deal, caller)?;
+    let first_consent = *deal.consent_of(party) != Consent::Accepted;
     if deal.status == DealStatus::Created && first_consent && deal.expires_at_ns <= now_ns {
         return Err(EscrowError::Expired);
     }
 
-    Ok(is_payer)
+    Ok(party)
 }
 
 /// Validates that the caller can reject a deal.
@@ -599,8 +591,8 @@ pub fn validate_can_consent(
 /// Rejection is only allowed in the `Created` state — once funds are in
 /// escrow, the deal must be settled or refunded, not rejected.
 ///
-/// Returns the caller's role: `true` if payer, `false` if recipient.
-pub fn validate_can_reject(deal: &Deal, caller: Principal) -> Result<bool, EscrowError> {
+/// Returns the side the caller is on.
+pub fn validate_can_reject(deal: &Deal, caller: Principal) -> Result<Party, EscrowError> {
     match deal.status {
         DealStatus::Created => {}
         DealStatus::Rejected => {
@@ -614,7 +606,7 @@ pub fn validate_can_reject(deal: &Deal, caller: Principal) -> Result<bool, Escro
         }
     }
 
-    resolve_caller_role(deal, caller)
+    caller_party(deal, caller)
 }
 
 /// Refuses a new piece of evidence from `caller` once they have
@@ -720,10 +712,7 @@ pub fn validate_can_open_dispute(
     }
 
     // Caller authorization — payer or recipient only.
-    let caller_is_party = deal.payer == Some(caller) || deal.recipient == Some(caller);
-    if !caller_is_party {
-        return Err(EscrowError::NotAuthorised);
-    }
+    caller_party(deal, caller)?;
 
     match deal.status {
         // Idempotent success — short-circuit at the service layer.
@@ -757,14 +746,8 @@ pub fn validate_can_open_dispute(
     Ok(false)
 }
 
-fn resolve_caller_role(deal: &Deal, caller: Principal) -> Result<bool, EscrowError> {
-    if deal.payer == Some(caller) {
-        Ok(true)
-    } else if deal.recipient == Some(caller) {
-        Ok(false)
-    } else {
-        Err(EscrowError::NotAuthorised)
-    }
+fn caller_party(deal: &Deal, caller: Principal) -> Result<Party, EscrowError> {
+    deal.party(caller).ok_or(EscrowError::NotAuthorised)
 }
 
 // ---------------------------------------------------------------------------
@@ -774,7 +757,7 @@ fn resolve_caller_role(deal: &Deal, caller: Principal) -> Result<bool, EscrowErr
 /// Validates that the caller can record a settlement signature on a
 /// `Funded` bound deal.
 ///
-/// Returns the caller's role: `true` if payer, `false` if recipient.
+/// Returns the side the caller is on.
 ///
 /// Allowed when:
 /// - The deal exists in `Funded` state. Other statuses (`Created`, `Settled`, `Aborted`,
@@ -792,7 +775,11 @@ fn resolve_caller_role(deal: &Deal, caller: Principal) -> Result<bool, EscrowErr
 /// signature flips the tally to a terminal state (`Settled`,
 /// `Aborted`, `Disputed`), the deal status moves out of `Funded` and
 /// the next call hits the `InvalidState` branch.
-pub fn validate_can_sign(deal: &Deal, caller: Principal, now_ns: u64) -> Result<bool, EscrowError> {
+pub fn validate_can_sign(
+    deal: &Deal,
+    caller: Principal,
+    now_ns: u64,
+) -> Result<Party, EscrowError> {
     if deal.recipient.is_none() || deal.payer.is_none() {
         return Err(EscrowError::DisputeRequiresBoundRecipient);
     }
@@ -812,7 +799,7 @@ pub fn validate_can_sign(deal: &Deal, caller: Principal, now_ns: u64) -> Result<
     }
     validate_no_pending_payout(deal)?;
 
-    resolve_caller_role(deal, caller)
+    caller_party(deal, caller)
 }
 
 /// Refuses an action that could change the outcome of a deal whose
@@ -971,8 +958,8 @@ mod tests {
         types::{
             asset::Asset,
             deal::{
-                Consent, Deal, DealMetadata, DealStatus, ExpiryPolicy, PendingPayout, Signature,
-                TokenSnapshot,
+                Consent, Deal, DealMetadata, DealStatus, ExpiryPolicy, Party, PendingPayout,
+                Signature, TokenSnapshot,
             },
             ledger_types::{Account, PendingTransfer, TransferLeg},
         },
@@ -1362,8 +1349,7 @@ mod tests {
     fn consent_ok_for_payer() {
         let payer = test_principal(1);
         let deal = make_deal(DealStatus::Created, Some(payer), None);
-        let is_payer = validate_can_consent(&deal, payer, 100).unwrap();
-        assert!(is_payer);
+        assert_eq!(validate_can_consent(&deal, payer, 100), Ok(Party::Payer));
     }
 
     #[test]
@@ -1371,8 +1357,10 @@ mod tests {
         let payer = test_principal(1);
         let recip = test_principal(2);
         let deal = make_deal(DealStatus::Created, Some(payer), Some(recip));
-        let is_payer = validate_can_consent(&deal, recip, 100).unwrap();
-        assert!(!is_payer);
+        assert_eq!(
+            validate_can_consent(&deal, recip, 100),
+            Ok(Party::Recipient)
+        );
     }
 
     #[test]
@@ -1416,7 +1404,7 @@ mod tests {
         let recip = test_principal(2);
         let mut deal = make_deal(DealStatus::Created, Some(payer), Some(recip));
         deal.payer_consent = Consent::Accepted;
-        assert!(validate_can_consent(&deal, payer, 500).unwrap());
+        assert_eq!(validate_can_consent(&deal, payer, 500), Ok(Party::Payer));
     }
 
     #[test]
@@ -1426,7 +1414,10 @@ mod tests {
         let mut deal = make_deal(DealStatus::Funded, Some(payer), Some(recip));
         deal.payer_consent = Consent::Accepted;
         deal.recipient_consent = Consent::Accepted;
-        assert!(!validate_can_consent(&deal, recip, 500).unwrap());
+        assert_eq!(
+            validate_can_consent(&deal, recip, 500),
+            Ok(Party::Recipient)
+        );
     }
 
     // --- reject ---
@@ -1436,8 +1427,7 @@ mod tests {
         let payer = test_principal(1);
         let recip = test_principal(2);
         let deal = make_deal(DealStatus::Created, Some(payer), Some(recip));
-        let is_payer = validate_can_reject(&deal, recip).unwrap();
-        assert!(!is_payer);
+        assert_eq!(validate_can_reject(&deal, recip), Ok(Party::Recipient));
     }
 
     #[test]
@@ -2169,8 +2159,8 @@ mod tests {
         let recip = test_principal(2);
         let deal = make_deal(DealStatus::Funded, Some(payer), Some(recip));
         // expires_at_ns = 200 in make_deal; 150 is within the window.
-        assert_eq!(validate_can_sign(&deal, payer, 150), Ok(true));
-        assert_eq!(validate_can_sign(&deal, recip, 150), Ok(false));
+        assert_eq!(validate_can_sign(&deal, payer, 150), Ok(Party::Payer));
+        assert_eq!(validate_can_sign(&deal, recip, 150), Ok(Party::Recipient));
     }
 
     #[test]

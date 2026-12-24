@@ -276,7 +276,55 @@ impl DealStatus {
     }
 }
 
+/// One of the two sides of a deal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Party {
+    Payer,
+    Recipient,
+}
+
 impl Deal {
+    /// The side `principal` is on, or `None` when it is not a party.
+    #[must_use]
+    pub fn party(&self, principal: Principal) -> Option<Party> {
+        if self.payer == Some(principal) {
+            Some(Party::Payer)
+        } else if self.recipient == Some(principal) {
+            Some(Party::Recipient)
+        } else {
+            None
+        }
+    }
+
+    /// Whether `principal` may read the whole deal as its creator or a
+    /// party.
+    #[must_use]
+    pub fn is_participant(&self, principal: Principal) -> bool {
+        self.created_by == principal || self.party(principal).is_some()
+    }
+
+    #[must_use]
+    pub const fn consent_of(&self, party: Party) -> &Consent {
+        match party {
+            Party::Payer => &self.payer_consent,
+            Party::Recipient => &self.recipient_consent,
+        }
+    }
+
+    pub const fn consent_of_mut(&mut self, party: Party) -> &mut Consent {
+        match party {
+            Party::Payer => &mut self.payer_consent,
+            Party::Recipient => &mut self.recipient_consent,
+        }
+    }
+
+    pub const fn signature_of_mut(&mut self, party: Party) -> &mut Signature {
+        match party {
+            Party::Payer => &mut self.payer_signature,
+            Party::Recipient => &mut self.recipient_signature,
+        }
+    }
+
     /// How the deal counts for the reliability of `principal`:
     /// `Some(true)` in its favour, `Some(false)` against it, `None` not
     /// at all. `withdrawn` says whether the deal's dispute was withdrawn
@@ -296,14 +344,11 @@ impl Deal {
     ///   count.
     #[must_use]
     pub fn reliability_vote(&self, principal: Principal, withdrawn: bool) -> Option<bool> {
-        let is_payer = self.payer == Some(principal);
-        if !is_payer && self.recipient != Some(principal) {
-            return None;
-        }
+        let party = self.party(principal)?;
         match self.status {
             DealStatus::Settled | DealStatus::Refunded | DealStatus::Aborted => Some(true),
-            DealStatus::ArbitratedSettled => Some(withdrawn || !is_payer),
-            DealStatus::ArbitratedRefunded => Some(withdrawn || is_payer),
+            DealStatus::ArbitratedSettled => Some(withdrawn || party == Party::Recipient),
+            DealStatus::ArbitratedRefunded => Some(withdrawn || party == Party::Payer),
             DealStatus::Rejected => (self.created_by == principal
                 && self.updated_by.is_some_and(|by| by != principal))
             .then_some(false),

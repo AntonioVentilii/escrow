@@ -25,7 +25,7 @@ use crate::{
     },
     types::{
         arbitrator::{ArbitratorProfile, ArbitratorStatus},
-        deal::{Deal, DealFees, DealId, DealStatus, Signature},
+        deal::{Deal, DealFees, DealId, DealStatus, Party, Signature},
         dispute::{
             Dispute, DisputeConfig, DisputeId, DisputeOutcome, DisputePhase, Evidence, PanelMember,
             Vote,
@@ -463,11 +463,11 @@ async fn open_locked(
         // path. Direct manual `open_dispute` callers benefit:
         // their open-dispute action implies a `No` and the deal
         // record now reflects it.
-        if d.payer == Some(caller) && matches!(d.payer_signature, Signature::Empty) {
-            d.payer_signature = Signature::No;
-        }
-        if d.recipient == Some(caller) && matches!(d.recipient_signature, Signature::Empty) {
-            d.recipient_signature = Signature::No;
+        if let Some(party) = d.party(caller) {
+            let signature = d.signature_of_mut(party);
+            if *signature == Signature::Empty {
+                *signature = Signature::No;
+            }
         }
     });
 
@@ -1060,11 +1060,7 @@ pub async fn withdraw(
     let deal = get_deal(dispute.deal_id).ok_or(EscrowError::NotFound)?;
 
     // Caller must be payer or recipient (not a panel member).
-    let caller_is_payer = deal.payer == Some(caller);
-    let caller_is_recipient = deal.recipient == Some(caller);
-    if !caller_is_payer && !caller_is_recipient {
-        return Err(EscrowError::NotAuthorised);
-    }
+    let party = deal.party(caller).ok_or(EscrowError::NotAuthorised)?;
 
     // Phase + deadline gate. The stored `phase` is lazily advanced
     // (it only flips to `Voting` on the first `cast_vote`), so a
@@ -1106,12 +1102,10 @@ pub async fn withdraw(
     }
 
     // Update the proposal record. Idempotent (same value twice = no-op).
-    let proposal_for_storage = proposal.clone();
     let snapshot = with_dispute(dispute_id, move |d| {
-        if caller_is_payer {
-            d.payer_withdraw_proposal = proposal_for_storage;
-        } else {
-            d.recipient_withdraw_proposal = proposal_for_storage;
+        match party {
+            Party::Payer => d.payer_withdraw_proposal = proposal,
+            Party::Recipient => d.recipient_withdraw_proposal = proposal,
         }
         d.clone()
     })
@@ -1463,8 +1457,7 @@ fn authorize_dispute_view(
     caller: Principal,
 ) -> Result<(), EscrowError> {
     let on_panel = dispute.panel.iter().any(|m| m.principal == caller);
-    let party = deal.payer == Some(caller) || deal.recipient == Some(caller);
-    if on_panel || party {
+    if on_panel || deal.party(caller).is_some() {
         Ok(())
     } else {
         Err(EscrowError::NotAuthorised)
