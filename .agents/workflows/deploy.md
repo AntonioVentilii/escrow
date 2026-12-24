@@ -83,11 +83,12 @@ Whenever the canister releases a new version, the PandaMe frontend
 should pick up the new `escrow.did`:
 
 1. Open `../pandame/`.
-2. Run `npm run did`: it fetches the latest `escrow.did` from upstream
-   `main`, regenerates the TS bindings.
-3. Open a follow-up PR in PandaMe with title
+2. Set `ESCROW_REF` in `scripts/import-candid.sh` to the new tag.
+3. Run `npm run did`: it fetches `escrow.did` at that tag and
+   regenerates the TS bindings.
+4. Open a follow-up PR in PandaMe with title
    `chore(declarations): bump escrow bindings to v<NEW_VERSION>`.
-4. If the new version added endpoints PandaMe wants to consume,
+5. If the new version added endpoints PandaMe wants to consume,
    that's a separate `feat:` PR following the bindings bump.
 
 See [`docs/ai/pr-and-ci.md#9-cross-repo-coordination-pandame`](../../docs/ai/pr-and-ci.md#9-cross-repo-coordination-pandame).
