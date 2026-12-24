@@ -190,7 +190,11 @@ async fn execute_terminate(
             }
         }
 
-        if let Some(recipient) = recipient_refund_to {
+        // A reserve that was never above the ledger fee cannot be sent
+        // back, today or later: it stays in the subaccount, as when a
+        // payout ends the deal, instead of keeping the deal open for good.
+        let returnable = reserve > deal.fees.ledger_fee_at_create;
+        if let Some(recipient) = recipient_refund_to.filter(|_| returnable) {
             // `checked_sub` so a `reserve < ledger_fee` (the ledger
             // raised its fee past the reserve after create) surfaces
             // explicitly instead of silently confiscating the
