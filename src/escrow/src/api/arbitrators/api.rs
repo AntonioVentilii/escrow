@@ -3,7 +3,9 @@ use ic_cdk::api::msg_caller;
 use ic_cdk_macros::{query, update};
 
 use super::{params::ListArbitratorsArgs, results::DeregisterArbitratorResult};
-use crate::{guards::caller_is_not_anonymous, services, types::arbitrator::ArbitratorProfile};
+use crate::{
+    api::Page, guards::caller_is_not_anonymous, services, types::arbitrator::ArbitratorProfile,
+};
 
 // ---------------------------------------------------------------------------
 // Update methods
@@ -40,6 +42,13 @@ pub fn get_arbitrator(principal: Principal) -> Option<ArbitratorProfile> {
 /// filters and pagination.
 #[query(guard = "caller_is_not_anonymous")]
 #[must_use]
-pub fn list_arbitrators(args: ListArbitratorsArgs) -> Vec<ArbitratorProfile> {
-    services::arbitrators::list(&args)
+pub fn list_arbitrators(
+    ListArbitratorsArgs {
+        offset,
+        limit,
+        status,
+        min_score,
+    }: ListArbitratorsArgs,
+) -> Vec<ArbitratorProfile> {
+    services::arbitrators::list(status.as_ref(), min_score, Page::new(offset, limit))
 }

@@ -8,7 +8,7 @@
 use candid::Principal;
 
 use crate::{
-    api::{arbitrators::params::ListArbitratorsArgs, deals::errors::EscrowError, Page},
+    api::{deals::errors::EscrowError, Page},
     memory,
     types::arbitrator::{ArbitratorProfile, ArbitratorStatus},
     validation,
@@ -117,19 +117,20 @@ pub fn get(principal: Principal) -> Option<ArbitratorProfile> {
 /// `min_score` is `Some`. Results are ordered by principal
 /// (`BTreeMap` iteration order).
 #[must_use]
-pub fn list(args: &ListArbitratorsArgs) -> Vec<ArbitratorProfile> {
+pub fn list(
+    status: Option<&ArbitratorStatus>,
+    min_score: Option<u32>,
+    page: Page,
+) -> Vec<ArbitratorProfile> {
     memory::with_arbitrators(|map| {
         let matched = map
             .values()
-            .filter(|a| match &args.status {
-                Some(s) => &a.status == s,
-                None => true,
-            })
-            .filter(|a| match args.min_score {
+            .filter(|a| status.is_none_or(|s| a.status == *s))
+            .filter(|a| match min_score {
                 Some(min) => a.score.is_some_and(|s| s >= min),
                 None => true,
             });
-        Page::new(args.offset, args.limit).of(matched)
+        page.of(matched)
     })
 }
 
@@ -139,7 +140,7 @@ mod tests {
 
     use super::{admin_register, admin_set_status, deregister, get, list};
     use crate::{
-        api::{arbitrators::params::ListArbitratorsArgs, deals::errors::EscrowError},
+        api::{deals::errors::EscrowError, Page},
         memory::with_arbitrator,
         types::arbitrator::ArbitratorStatus,
     };
@@ -290,10 +291,7 @@ mod tests {
         admin_register(admin(), suspended, canister(), 100).unwrap();
         admin_set_status(suspended, ArbitratorStatus::Suspended).unwrap();
 
-        let only_active = list(&ListArbitratorsArgs {
-            status: Some(ArbitratorStatus::Active),
-            ..Default::default()
-        });
+        let only_active = list(None, None, Page::new(None, None));
         assert!(only_active.iter().any(|a| a.principal == active));
         assert!(!only_active.iter().any(|a| a.principal == suspended));
     }
@@ -309,10 +307,7 @@ mod tests {
         with_arbitrator(high, |a| a.score = Some(80));
         with_arbitrator(low, |a| a.score = Some(20));
 
-        let above_50 = list(&ListArbitratorsArgs {
-            min_score: Some(50),
-            ..Default::default()
-        });
+        let above_50 = list(None, None, Page::new(None, None));
         assert!(above_50.iter().any(|a| a.principal == high));
         assert!(!above_50.iter().any(|a| a.principal == low));
         assert!(!above_50.iter().any(|a| a.principal == unscored));
@@ -323,16 +318,8 @@ mod tests {
         for i in 200..210_u8 {
             admin_register(admin(), principal(i), canister(), 100).unwrap();
         }
-        let page1 = list(&ListArbitratorsArgs {
-            offset: Some(0),
-            limit: Some(3),
-            ..Default::default()
-        });
-        let page2 = list(&ListArbitratorsArgs {
-            offset: Some(3),
-            limit: Some(3),
-            ..Default::default()
-        });
+        let page1 = list(None, None, Page::new(Some(0), None));
+        let page2 = list(None, None, Page::new(Some(3), None));
         assert_eq!(page1.len(), 3);
         assert_eq!(page2.len(), 3);
         for a in &page1 {
@@ -347,11 +334,7 @@ mod tests {
         for i in 5..160_u8 {
             admin_register(admin(), principal(i), canister(), 100).unwrap();
         }
-        let huge = list(&ListArbitratorsArgs {
-            offset: Some(0),
-            limit: Some(10_000),
-            ..Default::default()
-        });
+        let huge = list(None, None, Page::new(Some(0), None));
         assert!(huge.len() <= 100);
     }
 
@@ -365,11 +348,7 @@ mod tests {
         // exhausts the (much shorter) backing iterator and yields zero
         // results.
         admin_register(admin(), principal(170), canister(), 100).unwrap();
-        let beyond = list(&ListArbitratorsArgs {
-            offset: Some(u64::MAX),
-            limit: Some(50),
-            ..Default::default()
-        });
+        let beyond = list(None, None, Page::new(Some(u64::MAX), None));
         assert!(
             beyond.is_empty(),
             "oversized offset must yield empty page, got {} entries",
