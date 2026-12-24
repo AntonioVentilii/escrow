@@ -129,7 +129,7 @@ pub fn admin_set_arbitrator_status(
     args: AdminSetArbitratorStatusArgs,
 ) -> AdminSetArbitratorStatusResult {
     let AdminSetArbitratorStatusArgs { principal, status } = args;
-    services::arbitrators::admin_set_status(principal, status).into()
+    services::arbitrators::set_status(principal, status).into()
 }
 
 /// Returns the live `icrc1_balance_of` of the canister-owned

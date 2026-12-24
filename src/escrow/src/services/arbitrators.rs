@@ -3,7 +3,7 @@
 //! Curated model: only canister controllers can add arbitrators to the
 //! pool (`admin_register`); the registered principal can self-opt-out
 //! (`deregister`). Status moderation is admin-only
-//! (`admin_set_status`). Read endpoints (`get`, `list`) are public.
+//! (`set_status`). Read endpoints (`get`, `list`) are public.
 
 use candid::Principal;
 
@@ -32,10 +32,6 @@ pub fn admin_register(
     validation::validate_arbitrator_principal(target, canister_id)?;
 
     if let Some(existing) = memory::get_arbitrator(target) {
-        // Idempotent: refresh `registered_by` to the calling admin (so
-        // the audit trail reflects the most recent curation event) and
-        // reactivate if Suspended/Deregistered. Counters + first-seen
-        // timestamp preserved.
         let updated = ArbitratorProfile {
             registered_by: caller_admin,
             status: ArbitratorStatus::Active,
@@ -65,16 +61,15 @@ pub fn admin_register(
 /// current value). Self-transitions are no-op success.
 ///
 /// Returns `EscrowError::NotFound` if `target` isn't registered.
-pub fn admin_set_status(
+pub fn set_status(
     target: Principal,
     new_status: ArbitratorStatus,
 ) -> Result<ArbitratorProfile, EscrowError> {
-    let updated = memory::with_arbitrator(target, move |a| {
+    memory::with_arbitrator(target, |a| {
         a.status = new_status;
         a.clone()
     })
-    .ok_or(EscrowError::NotFound)?;
-    Ok(updated)
+    .ok_or(EscrowError::NotFound)
 }
 
 /// Self-deregister. Caller's profile flips to `Deregistered`. In-flight
@@ -89,17 +84,7 @@ pub fn admin_set_status(
 /// via `admin_register`: the curated model does not allow
 /// self-resurrection.
 pub fn deregister(caller: Principal) -> Result<ArbitratorProfile, EscrowError> {
-    let existing = memory::get_arbitrator(caller).ok_or(EscrowError::NotFound)?;
-    if matches!(existing.status, ArbitratorStatus::Deregistered) {
-        return Ok(existing);
-    }
-
-    let updated = memory::with_arbitrator(caller, |a| {
-        a.status = ArbitratorStatus::Deregistered;
-        a.clone()
-    })
-    .ok_or(EscrowError::NotFound)?;
-    Ok(updated)
+    set_status(caller, ArbitratorStatus::Deregistered)
 }
 
 /// Returns the arbitrator profile for `principal`, or `None` if the
@@ -138,7 +123,7 @@ pub fn list(
 mod tests {
     use candid::Principal;
 
-    use super::{admin_register, admin_set_status, deregister, get, list};
+    use super::{admin_register, deregister, get, list, set_status};
     use crate::{
         api::{deals::errors::EscrowError, Page},
         memory::with_arbitrator,
@@ -200,7 +185,7 @@ mod tests {
     fn admin_register_reactivates_suspended() {
         let p = principal(103);
         admin_register(admin(), p, canister(), 100).unwrap();
-        admin_set_status(p, ArbitratorStatus::Suspended).unwrap();
+        set_status(p, ArbitratorStatus::Suspended).unwrap();
         let reactivated = admin_register(admin(), p, canister(), 200).unwrap();
         assert_eq!(reactivated.status, ArbitratorStatus::Active);
     }
@@ -236,7 +221,7 @@ mod tests {
 
     #[test]
     fn admin_set_status_returns_not_found_for_unregistered() {
-        let err = admin_set_status(principal(110), ArbitratorStatus::Suspended).unwrap_err();
+        let err = set_status(principal(110), ArbitratorStatus::Suspended).unwrap_err();
         assert!(matches!(err, EscrowError::NotFound));
     }
 
@@ -245,16 +230,16 @@ mod tests {
         let p = principal(111);
         admin_register(admin(), p, canister(), 100).unwrap();
         // Active → Suspended.
-        let v = admin_set_status(p, ArbitratorStatus::Suspended).unwrap();
+        let v = set_status(p, ArbitratorStatus::Suspended).unwrap();
         assert_eq!(v.status, ArbitratorStatus::Suspended);
         // Suspended → Deregistered.
-        let v = admin_set_status(p, ArbitratorStatus::Deregistered).unwrap();
+        let v = set_status(p, ArbitratorStatus::Deregistered).unwrap();
         assert_eq!(v.status, ArbitratorStatus::Deregistered);
         // Deregistered → Active (reactivation).
-        let v = admin_set_status(p, ArbitratorStatus::Active).unwrap();
+        let v = set_status(p, ArbitratorStatus::Active).unwrap();
         assert_eq!(v.status, ArbitratorStatus::Active);
         // Active → Active (self-transition no-op).
-        let v = admin_set_status(p, ArbitratorStatus::Active).unwrap();
+        let v = set_status(p, ArbitratorStatus::Active).unwrap();
         assert_eq!(v.status, ArbitratorStatus::Active);
     }
 
@@ -289,7 +274,7 @@ mod tests {
         let suspended = principal(141);
         admin_register(admin(), active, canister(), 100).unwrap();
         admin_register(admin(), suspended, canister(), 100).unwrap();
-        admin_set_status(suspended, ArbitratorStatus::Suspended).unwrap();
+        set_status(suspended, ArbitratorStatus::Suspended).unwrap();
 
         let only_active = list(Some(&ArbitratorStatus::Active), None, Page::new(None, None));
         assert!(only_active.iter().any(|a| a.principal == active));

@@ -154,89 +154,60 @@ const MAX_DISPUTE_WINDOW_NS: u64 = 30 * 24 * 60 * 60 * 1_000_000_000;
 /// - `withdraw_fee_pct <= 100` (percentage; values above 100 would pay arbitrators more than the
 ///   full arbitration fee).
 pub fn validate_dispute_config(cfg: &DisputeConfig) -> Result<(), EscrowError> {
-    if cfg.panel_size < 3 {
-        return Err(EscrowError::ValidationError(format!(
-            "panel_size must be >= 3, got {}",
-            cfg.panel_size,
-        )));
+    let DisputeConfig {
+        panel_size,
+        min_panel_size: min,
+        max_panel_size: max,
+        evidence_window_ns,
+        voting_window_ns,
+        arbitration_fee_bps,
+        withdraw_fee_pct,
+        ..
+    } = *cfg;
+
+    for (name, size) in [("panel_size", panel_size), ("min_panel_size", min)] {
+        require(size >= 3, || format!("{name} must be >= 3, got {size}"))?;
+        require(!size.is_multiple_of(2), || {
+            format!("{name} must be odd (no tie possible without abstention), got {size}")
+        })?;
     }
-    if cfg.panel_size.is_multiple_of(2) {
-        return Err(EscrowError::ValidationError(format!(
-            "panel_size must be odd (no tie possible without abstention), got {}",
-            cfg.panel_size,
-        )));
+    require(max >= min, || {
+        format!("max_panel_size ({max}) must be >= min_panel_size ({min})")
+    })?;
+    require(!max.is_multiple_of(2), || {
+        format!("max_panel_size must be odd, got {max}")
+    })?;
+    require(max <= PANEL_SIZE_CEILING, || {
+        format!("max_panel_size must be <= {PANEL_SIZE_CEILING}, got {max}")
+    })?;
+    require((min..=max).contains(&panel_size), || {
+        format!(
+            "panel_size ({panel_size}) must be within [min_panel_size ({min}), max_panel_size \
+             ({max})]"
+        )
+    })?;
+    for (name, window_ns) in [
+        ("evidence_window_ns", evidence_window_ns),
+        ("voting_window_ns", voting_window_ns),
+    ] {
+        require((1..=MAX_DISPUTE_WINDOW_NS).contains(&window_ns), || {
+            format!("{name} must be > 0 and <= {MAX_DISPUTE_WINDOW_NS} (~30 days), got {window_ns}")
+        })?;
     }
-    if cfg.min_panel_size < 3 {
-        return Err(EscrowError::ValidationError(format!(
-            "min_panel_size must be >= 3, got {}",
-            cfg.min_panel_size,
-        )));
+    require(arbitration_fee_bps <= 10_000, || {
+        format!("arbitration_fee_bps must be <= 10_000 (100%), got {arbitration_fee_bps}")
+    })?;
+    require(withdraw_fee_pct <= 100, || {
+        format!("withdraw_fee_pct must be <= 100, got {withdraw_fee_pct}")
+    })
+}
+
+fn require(holds: bool, otherwise: impl FnOnce() -> String) -> Result<(), EscrowError> {
+    if holds {
+        Ok(())
+    } else {
+        Err(EscrowError::ValidationError(otherwise()))
     }
-    if cfg.min_panel_size.is_multiple_of(2) {
-        return Err(EscrowError::ValidationError(format!(
-            "min_panel_size must be odd, got {}",
-            cfg.min_panel_size,
-        )));
-    }
-    if cfg.max_panel_size < cfg.min_panel_size {
-        return Err(EscrowError::ValidationError(format!(
-            "max_panel_size ({}) must be >= min_panel_size ({})",
-            cfg.max_panel_size, cfg.min_panel_size,
-        )));
-    }
-    if cfg.max_panel_size.is_multiple_of(2) {
-        return Err(EscrowError::ValidationError(format!(
-            "max_panel_size must be odd, got {}",
-            cfg.max_panel_size,
-        )));
-    }
-    if cfg.max_panel_size > PANEL_SIZE_CEILING {
-        return Err(EscrowError::ValidationError(format!(
-            "max_panel_size must be <= {PANEL_SIZE_CEILING}, got {}",
-            cfg.max_panel_size,
-        )));
-    }
-    if cfg.panel_size < cfg.min_panel_size || cfg.panel_size > cfg.max_panel_size {
-        return Err(EscrowError::ValidationError(format!(
-            "panel_size ({}) must be within [min_panel_size ({}), max_panel_size ({})]",
-            cfg.panel_size, cfg.min_panel_size, cfg.max_panel_size,
-        )));
-    }
-    if cfg.evidence_window_ns == 0 {
-        return Err(EscrowError::ValidationError(
-            "evidence_window_ns must be > 0".to_owned(),
-        ));
-    }
-    if cfg.voting_window_ns == 0 {
-        return Err(EscrowError::ValidationError(
-            "voting_window_ns must be > 0".to_owned(),
-        ));
-    }
-    if cfg.evidence_window_ns > MAX_DISPUTE_WINDOW_NS {
-        return Err(EscrowError::ValidationError(format!(
-            "evidence_window_ns must be <= {MAX_DISPUTE_WINDOW_NS} (~30 days), got {}",
-            cfg.evidence_window_ns,
-        )));
-    }
-    if cfg.voting_window_ns > MAX_DISPUTE_WINDOW_NS {
-        return Err(EscrowError::ValidationError(format!(
-            "voting_window_ns must be <= {MAX_DISPUTE_WINDOW_NS} (~30 days), got {}",
-            cfg.voting_window_ns,
-        )));
-    }
-    if cfg.arbitration_fee_bps > 10_000 {
-        return Err(EscrowError::ValidationError(format!(
-            "arbitration_fee_bps must be <= 10_000 (100%), got {}",
-            cfg.arbitration_fee_bps,
-        )));
-    }
-    if cfg.withdraw_fee_pct > 100 {
-        return Err(EscrowError::ValidationError(format!(
-            "withdraw_fee_pct must be <= 100, got {}",
-            cfg.withdraw_fee_pct,
-        )));
-    }
-    Ok(())
 }
 
 /// Validates a top-level [`Config`]. Delegates to

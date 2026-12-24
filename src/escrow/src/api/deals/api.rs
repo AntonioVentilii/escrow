@@ -179,7 +179,7 @@ pub async fn sign_no(FundDealArgs { deal_id }: FundDealArgs) -> SignDealResult {
 /// the deals that were processed.
 #[update(guard = "caller_is_not_anonymous")]
 pub async fn process_expired_deals(limit: u32) -> ProcessExpiredDealsResult {
-    services::expiry::process_expired(limit).await.into()
+    Ok(services::expiry::process_expired(limit).await).into()
 }
 
 // ---------------------------------------------------------------------------
