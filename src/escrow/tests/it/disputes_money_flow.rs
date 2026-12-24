@@ -40,7 +40,7 @@ use escrow::{
         arbitrator::ArbitratorProfile,
         asset::Asset,
         deal::{DealStatus, ExpiryPolicy},
-        dispute::{DisputeId, DisputePhase, Vote},
+        dispute::{DisputeId, DisputeOutcome, DisputePhase, Vote},
         ledger_types::{Account, PendingTransfer, TransferLeg},
         state::Config,
     },
@@ -820,6 +820,54 @@ fn withdraw_retry_after_ledger_failure_keeps_the_recorded_agreement() {
         DealStatus::ArbitratedSettled,
         "the retry settles the recorded agreement, not the changed proposal"
     );
+    assert_eq!(
+        env.balance(recipient()) - recipient_before,
+        AMOUNT + prevailing_share - 3 * lf - lf
+    );
+    assert_eq!(env.subaccount_balance(&deal), 0);
+}
+
+#[test]
+fn an_agreed_withdrawal_whose_payout_failed_closes_after_the_evidence_window() {
+    let env = Env::new();
+    let lf = env.ledger.fee;
+    let deal = env.funded_deal();
+    let reserve = deal.fees.dispute_reserve_per_party;
+    let dispute_id = env.open_dispute(deal.id);
+    let recipient_before = env.balance(recipient());
+
+    env.propose_withdraw(payer(), dispute_id, Vote::ConcludedCorrectly);
+    env.pic
+        .stop_canister(env.ledger.principal(), Some(env.ledger.controller))
+        .expect("stop ledger");
+    let failed: WithdrawDisputeResult = env
+        .escrow
+        .update(
+            recipient(),
+            "withdraw_dispute",
+            (WithdrawDisputeArgs {
+                dispute_id,
+                proposal: Some(Vote::ConcludedCorrectly),
+            },),
+        )
+        .expect("withdraw_dispute call");
+    assert!(matches!(failed, WithdrawDisputeResult::Err(_)));
+
+    env.advance(PAST_EVIDENCE);
+    env.start_ledger();
+    env.close_round(dispute_id);
+
+    let pool = 2 * reserve * u128::from(deal.fees.withdraw_fee_pct) / 100;
+    let fee_per_arbitrator = pool / 3;
+    let unused = 2 * reserve - 3 * fee_per_arbitrator;
+    let prevailing_share = unused - unused / 2;
+    assert_eq!(
+        env.dispute(dispute_id).outcome,
+        Some(DisputeOutcome::Withdrawn {
+            agreed: Vote::ConcludedCorrectly
+        })
+    );
+    assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedSettled);
     assert_eq!(
         env.balance(recipient()) - recipient_before,
         AMOUNT + prevailing_share - 3 * lf - lf

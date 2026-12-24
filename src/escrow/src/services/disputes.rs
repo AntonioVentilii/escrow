@@ -668,7 +668,8 @@ fn outcome_to_deal_status(outcome: &DisputeOutcome) -> DealStatus {
 ///
 /// 1. Load + auth-free dispute / deal lookups.
 /// 2. Phase gate: must be past `voting_deadline_ns` (else `InvalidDisputePhase`). `Resolved`
-///    returns the existing view.
+///    returns the existing view. A withdrawal the parties agreed on whose payouts failed is
+///    finished instead, whatever the deadline: its recorded outcome refuses every vote.
 /// 3. Tally votes (`tally_votes`). Without a majority the round ends here: [`start_new_round`]
 ///    replaces the arbitrators who did not vote and opens a new voting window. No funds move and
 ///    the dispute stays open, however many rounds it takes.
@@ -719,6 +720,13 @@ async fn finalize_inner(dispute_id: DisputeId, now_ns: u64) -> Result<Dispute, E
     // Idempotent: already resolved → just return it.
     if matches!(dispute.phase, DisputePhase::Resolved) {
         return Ok(dispute);
+    }
+
+    // The parties agreed and the payouts failed: finish them. A tally
+    // here would open new rounds in which nobody can vote.
+    if let Some(DisputeOutcome::Withdrawn { agreed }) = dispute.outcome.clone() {
+        let _lock = lock_deal(deal.id)?;
+        return withdraw_finalize_locked(deal, dispute, agreed, now_ns).await;
     }
 
     if now_ns < dispute.voting_deadline_ns {
@@ -1081,6 +1089,20 @@ pub async fn withdraw(
             actual: "Resolved".to_owned(),
         });
     }
+    // A previous attempt already recorded an agreement but its
+    // payouts failed. Retry exactly that agreement: the proposals can
+    // no longer change who prevails, or a retry could refund one side
+    // as the losing party and then pay it again as the winner. It runs
+    // before the phase and deadline gates below: the agreement was made
+    // in time, and it blocks the votes, so nothing else could close the
+    // dispute.
+    if let Some(DisputeOutcome::Withdrawn { agreed }) = dispute.outcome.clone() {
+        let _lock = lock_deal(deal.id)?;
+        return withdraw_finalize_locked(deal, dispute, agreed, now_ns)
+            .await
+            .map(|resolved| DisputeView::for_viewer(&resolved, caller));
+    }
+
     if !matches!(dispute.phase, DisputePhase::Evidence) {
         return Err(EscrowError::InvalidDisputePhase {
             expected: "Evidence (within deadline)".to_owned(),
@@ -1092,17 +1114,6 @@ pub async fn withdraw(
             expected: "Evidence (within deadline)".to_owned(),
             actual: "Evidence (deadline passed)".to_owned(),
         });
-    }
-
-    // A previous attempt already recorded an agreement but its
-    // payouts failed. Retry exactly that agreement: the proposals can
-    // no longer change who prevails, or a retry could refund one side
-    // as the losing party and then pay it again as the winner.
-    if let Some(DisputeOutcome::Withdrawn { agreed }) = dispute.outcome.clone() {
-        let _lock = lock_deal(deal.id)?;
-        return withdraw_finalize_locked(deal, dispute, agreed, now_ns)
-            .await
-            .map(|resolved| DisputeView::for_viewer(&resolved, caller));
     }
 
     // Update the proposal record. Idempotent (same value twice = no-op).
@@ -1297,13 +1308,15 @@ async fn withdraw_finalize_locked(
 }
 
 /// Returns up to `limit` IDs of open disputes whose `voting_deadline_ns`
-/// has passed, taking them in turn (see [`next_dispute_batch`]). Used
-/// by the auto-finalize sweep. Changes no dispute; it only moves the
-/// sweep's cursor.
+/// has passed, or whose parties already agreed on a withdrawal that is
+/// still to be paid, taking them in turn (see [`next_dispute_batch`]).
+/// Used by the auto-finalize sweep. Changes no dispute; it only moves
+/// the sweep's cursor.
 #[must_use]
 pub fn due_for_finalization(limit: u32, now_ns: u64) -> Vec<DisputeId> {
     next_dispute_batch(limit, |d| {
-        !matches!(d.phase, DisputePhase::Resolved) && d.voting_deadline_ns <= now_ns
+        !matches!(d.phase, DisputePhase::Resolved)
+            && (d.outcome.is_some() || d.voting_deadline_ns <= now_ns)
     })
 }
 
