@@ -2,7 +2,7 @@
 
 use core::time::Duration;
 
-use candid::{decode_one, encode_one};
+use candid::{decode_one, encode_one, Principal};
 use escrow::{
     api::{
         deals::{errors::EscrowError, results::DealView},
