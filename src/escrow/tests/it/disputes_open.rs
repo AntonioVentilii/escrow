@@ -6,13 +6,13 @@
 //! - The `caller_is_not_anonymous` guard on `open_dispute`.
 //! - `open_dispute` returns `NotFound` for unknown `deal_id`s.
 //! - `create_deal`'s `panel_size` validator rejects out-of-range / even values: this branch fires
-//!   before the create-time `ledger::fee` call so it's safe to exercise against the fake
-//!   `Principal([99])` ledger.
+//!   before the create-time ledger call so it's safe to exercise against the fake `Principal([99])`
+//!   ledger.
 //! - Read-side queries (`get_dispute`, `get_public_dispute`, `list_my_disputes`) return sensible
 //!   defaults / errors with no disputes in storage.
 //!
 //! Everything beyond that (happy-path `create_deal` (needs a real
-//! `icrc1_fee`), `Funded → Disputed`, panel selection, `dispute_id`
+//! `icrc1_metadata`), `Funded → Disputed`, panel selection, `dispute_id`
 //! wired back to the deal) requires a real ICRC-1/2 ledger canister
 //! and lives in the dispute-finalize end-to-end suite. State-machine
 //! error paths (`InvalidState`, `DisputeRequiresBoundRecipient`,
@@ -45,7 +45,7 @@ fn ledger() -> Principal {
 // --- per-deal panel_size at create time ---
 //
 // These tests exercise the `validate_panel_size_choice` branch that
-// fires BEFORE the create-time `ledger::fee` call, so they don't
+// fires BEFORE the create-time ledger call, so they don't
 // require a real ICRC ledger at `Principal([99])`. Happy-path
 // (in-range, valid panel_size accepted) is covered by the unit tests
 // in `validation::tests` and is exercised end-to-end in the
@@ -121,14 +121,14 @@ fn create_deal_rejects_even_panel_size_in_range() {
 
 #[test]
 fn create_deal_hard_fails_when_ledger_unreachable() {
-    // PR #39 removed the `unwrap_or(0)` fallback on `ledger::fee`
+    // PR #39 removed the `unwrap_or(0)` fallback on the ledger fee
     // in `services::deals::create`, so a fake / unreachable
     // ICRC ledger principal now surfaces as `EscrowError::LedgerError`
     // instead of silently snapshotting `ledger_fee_at_create = 0`
     // and creating a deal that can never settle. The fake
     // `Principal::from_slice(&[99])` from the `ledger()` helper
     // has no canister behind it; the inter-canister call to
-    // `icrc1_fee` is rejected synchronously. This test locks the
+    // `icrc1_metadata` is rejected synchronously. This test locks the
     // behaviour in so a future refactor can't reintroduce the
     // swallow-and-default fallback without flipping a deliberate
     // alarm here. The fake ledger is listed in `allowed_ledgers` first,

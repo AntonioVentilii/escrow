@@ -58,8 +58,9 @@ pub fn icrc7_supply_cap() -> Option<Nat> {
     services::icrc7::supply_cap()
 }
 
-/// Returns the maximum number of token IDs accepted by `icrc7_token_metadata`
-/// and `icrc7_owner_of` in a single call.
+/// Returns the most entries `icrc7_token_metadata`, `icrc7_owner_of` and
+/// `icrc7_balance_of` answer in a single call. Those after them are left out
+/// of the reply.
 #[query]
 #[must_use]
 pub fn icrc7_max_query_batch_size() -> Option<Nat> {
@@ -164,7 +165,8 @@ pub fn icrc7_owner_of(token_ids: Vec<Nat>) -> Vec<Option<Account>> {
 
 /// Returns the number of deal NFTs owned by each requested account.
 ///
-/// Accounts with a non-default subaccount always return `0`.
+/// Accounts with a non-default subaccount always return `0`. Accounts past
+/// `icrc7_max_query_batch_size` are left out of the reply.
 #[query]
 #[must_use]
 pub fn icrc7_balance_of(accounts: Vec<Account>) -> Vec<Nat> {
