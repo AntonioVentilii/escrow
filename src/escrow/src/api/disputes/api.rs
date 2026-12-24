@@ -129,8 +129,7 @@ pub fn get_public_dispute(dispute_id: DisputeId) -> GetPublicDisputeResult {
 }
 
 /// Lists disputes the caller is involved with (party of the parent
-/// deal or arbitrator on the panel), reverse-chronological by
-/// `opened_at_ns`.
+/// deal or arbitrator on the panel), newest first.
 #[query(guard = "caller_is_not_anonymous")]
 #[must_use]
 pub fn list_my_disputes(
