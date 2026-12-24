@@ -3,7 +3,6 @@
 use candid::Principal;
 
 use super::{
-    fees::arbitration_fee_from_snapshot,
     panel::{count_assignments, eligible_arbitrators, random_numbers, select_panel},
     queries::get,
 };
@@ -68,9 +67,9 @@ pub async fn open(
     // below.
     let _lock = lock_deal(deal_id)?;
 
-    let arbitration_fee = arbitration_fee_from_snapshot(&deal.fees);
+    let arbitration_fee = deal.fees.arbitration_fee();
     let ledger_fee = ledger::fee(deal.asset.as_icrc()?).await?;
-    validate_dispute_headroom(&deal, arbitration_fee, panel_size, ledger_fee)?;
+    validate_dispute_headroom(&deal, panel_size, ledger_fee)?;
 
     let draws = random_numbers(panel_size as usize).await?;
     let panel = select_panel(eligible, &draws);
@@ -114,18 +113,14 @@ pub async fn open(
     Ok(DisputeView::for_viewer(&dispute, opener))
 }
 
-/// Refuses a dispute the deal cannot pay for: the amount must cover the
-/// arbitration fee, one ledger fee per seat and the one of the prevailing
-/// party's payout, and leave something to pay out.
+/// Refuses a dispute the deal cannot pay for: the amount must be above
+/// what the dispute costs, or nothing is left to pay out.
 fn validate_dispute_headroom(
     deal: &Deal,
-    arbitration_fee: u128,
     panel_size: u32,
     ledger_fee: u128,
 ) -> Result<(), EscrowError> {
-    let costs = ledger_fee
-        .saturating_mul(u128::from(panel_size).saturating_add(1))
-        .saturating_add(arbitration_fee);
+    let costs = deal.fees.dispute_costs(ledger_fee, panel_size);
     if deal.amount <= costs {
         return Err(EscrowError::AmountTooSmallForArbitration {
             min: costs.saturating_add(1),

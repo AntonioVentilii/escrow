@@ -166,6 +166,27 @@ pub struct DealFees {
     pub creation_fee: u128,
 }
 
+impl DealFees {
+    /// The most a dispute on this deal pays its panel: the reserves both
+    /// parties deposited. Read from this snapshot, never from the live
+    /// `DisputeConfig`: what the parties agreed on cannot change under them.
+    #[must_use]
+    pub const fn arbitration_fee(&self) -> u128 {
+        self.dispute_reserve_per_party.saturating_mul(2)
+    }
+
+    /// What a dispute takes out of the deal at most: the arbitration fee,
+    /// one ledger fee per seat of the panel and the one of the prevailing
+    /// party's payout. `create_deal` and `open_dispute` both ask for more
+    /// than this, or a deal could be made whose dispute can never open.
+    #[must_use]
+    pub fn dispute_costs(&self, ledger_fee: u128, panel_size: u32) -> u128 {
+        let transfers = u128::from(panel_size).saturating_add(1);
+        self.arbitration_fee()
+            .saturating_add(ledger_fee.saturating_mul(transfers))
+    }
+}
+
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub struct Deal {
     pub id: DealId,

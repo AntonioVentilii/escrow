@@ -3,10 +3,7 @@
 use crate::{
     api::deals::errors::EscrowError,
     memory::get_dispute as load_dispute,
-    types::{
-        deal::DealFees,
-        dispute::{DisputeConfig, DisputeId},
-    },
+    types::dispute::{DisputeConfig, DisputeId},
 };
 
 /// Computes the arbitration fee from `amount`:
@@ -18,28 +15,12 @@ use crate::{
 /// Used at `create_deal` time inside
 /// `services::deals::compute_deal_fees` to build the per-deal
 /// snapshot. Dispute-resolution paths read the snapshotted value
-/// via [`arbitration_fee_from_snapshot`] instead of recomputing
+/// via `DealFees::arbitration_fee` instead of recomputing
 /// from a live `DisputeConfig`.
 #[must_use]
 pub fn compute_arbitration_fee(amount: u128, cfg: &DisputeConfig) -> u128 {
     let bps_fee = amount.saturating_mul(u128::from(cfg.arbitration_fee_bps)) / 10_000;
     bps_fee.max(cfg.arbitration_min_fee)
-}
-
-/// Returns the full arbitration fee (the panel pool) recovered from
-/// a deal's snapshotted [`DealFees`].
-///
-/// Both halves of the dispute reserve are deposited at consent /
-/// fund / create-3b time so the subaccount holds the full panel
-/// pool by the time the deal reaches `Funded`. Reading from the snapshot (instead of
-/// recomputing via `compute_arbitration_fee` against the live
-/// `DisputeConfig`) is what makes RFC-002's "deal terms are a
-/// contract at create time" promise enforceable: a controller-side
-/// `update_config` between create and dispute open cannot rewrite
-/// the dispute economics for in-flight deals.
-#[must_use]
-pub(super) fn arbitration_fee_from_snapshot(fees: &DealFees) -> u128 {
-    fees.dispute_reserve_per_party.saturating_mul(2)
 }
 
 /// Splits the part of the dispute reserve the panel was not paid.
@@ -87,10 +68,7 @@ pub(super) fn paid_panel_ledger_fees(
 #[cfg(test)]
 mod tests {
 
-    use super::{
-        super::fixtures::*, arbitration_fee_from_snapshot, compute_arbitration_fee,
-        split_unused_reserve,
-    };
+    use super::{super::fixtures::*, compute_arbitration_fee, split_unused_reserve};
     use crate::{
         memory::with_dispute,
         types::{
@@ -110,7 +88,7 @@ mod tests {
     }
 
     #[test]
-    fn arbitration_fee_from_snapshot_doubles_per_party_reserve() {
+    fn the_arbitration_fee_is_the_two_reserves() {
         // The two reserves are the full panel pool by RFC-002
         // construction.
         let fees = DealFees {
@@ -120,7 +98,7 @@ mod tests {
             ledger_fee_at_create: 10_000,
             creation_fee: 20_000,
         };
-        assert_eq!(arbitration_fee_from_snapshot(&fees), 60_000);
+        assert_eq!(fees.arbitration_fee(), 60_000);
     }
 
     #[test]
@@ -174,7 +152,7 @@ mod tests {
             ..DisputeConfig::default()
         };
 
-        let from_snapshot = arbitration_fee_from_snapshot(&snapshot);
+        let from_snapshot = snapshot.arbitration_fee();
         let from_live_cfg = compute_arbitration_fee(1_000_000, &live_cfg_after_update);
 
         // The snapshot pins 60_000. A live recompute against the

@@ -49,20 +49,14 @@ pub fn validate_create(amount: u128, expires_at_ns: u64, now_ns: u64) -> Result<
 /// Formula: `floor = max(happy, dispute)` where
 /// - `happy = escrow_fee + ledger_fee` (settle/refund pays one outgoing ledger fee and retains
 ///   `escrow_fee` in the subaccount).
-/// - `dispute = 2 * dispute_reserve_per_party + (panel_size + 1) * ledger_fee` (panel fan-out is
-///   one ledger fee per arbitrator plus one for the prevailing-party transfer; matches the existing
-///   `open_dispute` headroom check in `services::disputes`).
+/// - `dispute` is what a dispute costs ([`DealFees::dispute_costs`]).
 ///
 /// `amount > floor` is required: a deal at exactly the floor would
 /// leave zero remainder for the recipient or the prevailing party.
 #[must_use]
 pub fn compute_min_viable_amount(fees: &DealFees, ledger_fee: u128, panel_size: u32) -> u128 {
     let happy = compute_min_viable_tip_amount(fees, ledger_fee);
-    let dispute = fees
-        .dispute_reserve_per_party
-        .saturating_mul(2)
-        .saturating_add(ledger_fee.saturating_mul(u128::from(panel_size).saturating_add(1)));
-    happy.max(dispute)
+    happy.max(fees.dispute_costs(ledger_fee, panel_size))
 }
 
 /// Rejects a `create_deal` whose `amount` is at or below the computed
