@@ -5,7 +5,7 @@ use core::time::Duration;
 use candid::{decode_one, encode_one, Principal};
 use escrow::{
     api::{
-        deals::results::DealView,
+        deals::{errors::EscrowError, results::DealView},
         disputes::{params::WithdrawDisputeArgs, results::WithdrawDisputeResult},
     },
     types::{
@@ -18,7 +18,7 @@ use escrow::{
 use super::{arbitrators, paid_seats, recorded_seat_fee, Env, AMOUNT, PAST_EVIDENCE, PAST_VOTING};
 use crate::utils::{
     pic_canister::PicCanisterTrait,
-    setup::{payer, recipient, INITIAL_BALANCE},
+    setup::{claimer, payer, recipient, INITIAL_BALANCE},
     unanswered::land_as_escrow,
 };
 
@@ -302,4 +302,67 @@ fn withdraw_leaves_nothing_after_a_panel_payout_landed_unanswered_and_the_ledger
     );
     assert_eq!(env.balance(payer()) - payer_before, other_share - new_fee);
     assert_eq!(env.subaccount_balance(&deal), 0);
+}
+
+fn propose(
+    env: &Env,
+    caller: Principal,
+    dispute_id: DisputeId,
+    proposal: Option<Vote>,
+) -> WithdrawDisputeResult {
+    env.escrow
+        .update(
+            caller,
+            "withdraw_dispute",
+            (WithdrawDisputeArgs {
+                dispute_id,
+                proposal,
+            },),
+        )
+        .expect("withdraw_dispute call")
+}
+
+#[test]
+fn only_the_parties_agree_on_a_withdrawal() {
+    let env = Env::new();
+    let deal = env.funded_deal();
+    let dispute_id = env.open_dispute(deal.id);
+    env.propose_withdraw(recipient(), dispute_id, Vote::ConcludedCorrectly);
+
+    for outsider in [arbitrators()[0], claimer()] {
+        let refused = propose(&env, outsider, dispute_id, Some(Vote::ConcludedCorrectly));
+        assert!(
+            matches!(
+                refused,
+                WithdrawDisputeResult::Err(EscrowError::NotAuthorised)
+            ),
+            "{refused:?}"
+        );
+    }
+
+    let open = env.dispute(dispute_id);
+    assert_eq!(open.payer_withdraw_proposal, None);
+    assert_eq!(open.outcome, None);
+    assert_eq!(env.deal(deal.id).status, DealStatus::Disputed);
+}
+
+#[test]
+fn a_retracted_proposal_binds_nobody() {
+    let env = Env::new();
+    let deal = env.funded_deal();
+    let held = env.subaccount_balance(&deal);
+    let dispute_id = env.open_dispute(deal.id);
+    env.propose_withdraw(payer(), dispute_id, Vote::ConcludedCorrectly);
+
+    let retracted = propose(&env, payer(), dispute_id, None);
+    assert!(
+        matches!(retracted, WithdrawDisputeResult::Ok(_)),
+        "{retracted:?}"
+    );
+    env.propose_withdraw(recipient(), dispute_id, Vote::ConcludedCorrectly);
+
+    let open = env.dispute(dispute_id);
+    assert_eq!(open.phase, DisputePhase::Evidence);
+    assert_eq!(open.payer_withdraw_proposal, None);
+    assert_eq!(env.subaccount_balance(&deal), held, "no funds move");
 }
