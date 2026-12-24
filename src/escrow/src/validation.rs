@@ -211,7 +211,7 @@ fn require(holds: bool, otherwise: impl FnOnce() -> String) -> Result<(), Escrow
 /// [`validate_dispute_config`] for the nested struct.
 pub fn validate_config(cfg: &Config) -> Result<(), EscrowError> {
     validate_dispute_config(&cfg.dispute_config)?;
-    validate_allowed_ledgers(cfg)
+    validate_allowed_ledgers(&cfg.allowed_ledgers)
 }
 
 /// Most ledgers `Config.allowed_ledgers` may list. `Config` is the one
@@ -219,28 +219,21 @@ pub fn validate_config(cfg: &Config) -> Result<(), EscrowError> {
 /// bounded: an upgrade's cost may not grow with what a controller adds.
 pub const MAX_ALLOWED_LEDGERS: usize = 100;
 
-/// Refuses a ledger listed twice in `Config.allowed_ledgers`, so
-/// removing it once really removes it, and a list longer than
-/// [`MAX_ALLOWED_LEDGERS`].
-fn validate_allowed_ledgers(cfg: &Config) -> Result<(), EscrowError> {
-    validate_allowed_ledger_count(cfg.allowed_ledgers.len())?;
-    for (i, ledger) in cfg.allowed_ledgers.iter().enumerate() {
-        if cfg.allowed_ledgers[..i].contains(ledger) {
-            return Err(EscrowError::ValidationError(format!(
-                "ledger {ledger} is listed twice in allowed_ledgers",
-            )));
-        }
-    }
-    Ok(())
-}
-
-/// Refuses an allowed-ledger list of `count` entries when it is longer
-/// than [`MAX_ALLOWED_LEDGERS`].
-pub fn validate_allowed_ledger_count(count: usize) -> Result<(), EscrowError> {
-    if count > MAX_ALLOWED_LEDGERS {
-        return Err(EscrowError::ValidationError(format!(
-            "allowed_ledgers may list at most {MAX_ALLOWED_LEDGERS} ledgers, got {count}",
-        )));
+/// What `Config.allowed_ledgers` may hold, whichever endpoint changes it: no
+/// more than [`MAX_ALLOWED_LEDGERS`], not the anonymous principal, which no
+/// ledger can be, and none twice, so removing one once really removes it.
+pub fn validate_allowed_ledgers(ledgers: &[Principal]) -> Result<(), EscrowError> {
+    let count = ledgers.len();
+    require(count <= MAX_ALLOWED_LEDGERS, || {
+        format!("allowed_ledgers may list at most {MAX_ALLOWED_LEDGERS} ledgers, got {count}")
+    })?;
+    for (i, ledger) in ledgers.iter().enumerate() {
+        require(*ledger != Principal::anonymous(), || {
+            "the anonymous principal is not a ledger".to_owned()
+        })?;
+        require(!ledgers[..i].contains(ledger), || {
+            format!("ledger {ledger} is listed twice in allowed_ledgers")
+        })?;
     }
     Ok(())
 }
@@ -2424,17 +2417,23 @@ mod evidence_count_tests {
 mod allowed_ledger_tests {
     use candid::Principal;
 
-    use super::{validate_allowed_ledger, validate_allowed_ledger_count, MAX_ALLOWED_LEDGERS};
+    use super::{validate_allowed_ledger, validate_allowed_ledgers, MAX_ALLOWED_LEDGERS};
     use crate::api::deals::errors::EscrowError;
 
     #[test]
-    fn allowed_ledgers_may_reach_the_cap_but_not_pass_it() {
-        assert!(validate_allowed_ledger_count(MAX_ALLOWED_LEDGERS).is_ok());
-        assert!(validate_allowed_ledger_count(MAX_ALLOWED_LEDGERS + 1).is_err());
+    fn allowed_ledgers_are_distinct_ledgers_up_to_the_cap() {
+        let mut ledgers: Vec<_> = (1..=100).map(ledger).collect();
+        assert_eq!(ledgers.len(), MAX_ALLOWED_LEDGERS);
+        assert!(validate_allowed_ledgers(&ledgers).is_ok());
+        ledgers.push(ledger(101));
+        assert!(validate_allowed_ledgers(&ledgers).is_err());
+        assert!(validate_allowed_ledgers(&[ledger(1), ledger(1)]).is_err());
+        assert!(validate_allowed_ledgers(&[Principal::anonymous()]).is_err());
     }
 
+    /// Two bytes: the single byte 4 is the anonymous principal.
     fn ledger(id: u8) -> Principal {
-        Principal::from_slice(&[id])
+        Principal::from_slice(&[0, id])
     }
 
     #[test]

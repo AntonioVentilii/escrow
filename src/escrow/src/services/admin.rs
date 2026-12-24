@@ -39,22 +39,20 @@ pub const MAX_FEE_COLLECTION_BATCH: u32 = 50;
 ///
 /// Only the canister id is stored: the token's symbol, decimals and
 /// fee are read from the ledger when needed, so a new token needs no
-/// release. Refuses the anonymous principal, which no ledger can be,
-/// and a ledger past `validation::MAX_ALLOWED_LEDGERS`.
+/// release. Refuses what `validation::validate_allowed_ledgers` does, and
+/// then leaves the list as it was.
 pub fn add_allowed_ledger(ledger: Principal) -> Result<(), EscrowError> {
-    if ledger == Principal::anonymous() {
-        return Err(EscrowError::ValidationError(
-            "the anonymous principal is not a ledger".to_owned(),
-        ));
-    }
     CONFIG.with(|c| {
-        let mut config = c.borrow_mut();
-        if config.allowed_ledgers.contains(&ledger) {
+        let allowed = &mut c.borrow_mut().allowed_ledgers;
+        if allowed.contains(&ledger) {
             return Ok(());
         }
-        validation::validate_allowed_ledger_count(config.allowed_ledgers.len().saturating_add(1))?;
-        config.allowed_ledgers.push(ledger);
-        Ok(())
+        allowed.push(ledger);
+        let checked = validation::validate_allowed_ledgers(allowed);
+        if checked.is_err() {
+            allowed.pop();
+        }
+        checked
     })
 }
 
