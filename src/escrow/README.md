@@ -353,7 +353,7 @@ All three are gated by `caller_is_controller`. Non-controller callers are reject
 | `api/icrc7/api.rs`           | ICRC-7 NFT standard query/update endpoints + ICRC-10 supported standards                                                                                         |
 | `api/admin/api.rs`           | Controller-only admin endpoints (`config`, `update_config`, arbitrator registry, treasury balance / withdraw, `admin_collect_escrow_fees`)                       |
 | `services/deals.rs`          | Core deal business logic (create, accept, reclaim, cancel, consent, reject, sign) + shared `record_signature_and_dispatch` helper + create-time deposit fan-out  |
-| `services/disputes.rs`       | Dispute lifecycle (open, submit_evidence, cast_vote, finalize, withdraw, queries) + tally + panel selection + auto-finalize sweep                                |
+| `services/disputes/`         | Dispute lifecycle, one module per step: opening, evidence, voting, panel, fees, payout, finalize (with the auto-finalize sweep), withdrawal, queries             |
 | `services/arbitrators.rs`    | Arbitrator registry service (register / deregister / get / list)                                                                                                 |
 | `services/admin.rs`          | Controller-only treasury wrappers (`treasury_balance`, `treasury_withdraw`, `collect_escrow_fees`) for the canister-owned treasury subaccount                    |
 | `services/expiry.rs`         | The expiry sweep: takes the expired deals in turn and has `services/deals.rs` end each one. Skips `Disputed`.                                                    |
