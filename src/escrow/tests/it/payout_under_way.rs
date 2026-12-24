@@ -28,6 +28,19 @@ fn sign(escrow: &PicCanister, who: Principal, endpoint: &str, deal_id: u64) -> S
         .expect("sign call")
 }
 
+fn refuses_a_dispute(escrow: &PicCanister, deal_id: u64) {
+    let disputed: OpenDisputeResult = escrow
+        .update(payer(), "open_dispute", (OpenDisputeArgs { deal_id },))
+        .expect("open_dispute call");
+    assert!(
+        matches!(
+            disputed,
+            OpenDisputeResult::Err(EscrowError::InvalidState { .. })
+        ),
+        "{disputed:?}"
+    );
+}
+
 /// Both parties sign through `endpoint`, the first transfer of the payout
 /// lands and its reply is lost. The other signature and a dispute are
 /// refused; the same signature finishes the payout, once.
@@ -64,20 +77,7 @@ fn the_outcome_stands(endpoint: &str, other: &str, leg: TransferLeg, outcome: &D
         ),
         "{changed:?}"
     );
-    let disputed: OpenDisputeResult = escrow
-        .update(
-            payer(),
-            "open_dispute",
-            (OpenDisputeArgs { deal_id: deal.id },),
-        )
-        .expect("open_dispute call");
-    assert!(
-        matches!(
-            disputed,
-            OpenDisputeResult::Err(EscrowError::InvalidState { .. })
-        ),
-        "{disputed:?}"
-    );
+    refuses_a_dispute(&escrow, deal.id);
 
     let repeated = sign(&escrow, payer(), endpoint, deal.id);
 
@@ -153,6 +153,8 @@ fn an_outcome_both_signed_stands_when_the_ledger_was_down() {
             ),
             "{changed:?}"
         );
+
+        refuses_a_dispute(&escrow, deal.id);
 
         let repeated = sign(&escrow, recipient(), endpoint, deal.id);
         assert!(matches!(repeated, SignDealResult::Ok(_)), "{repeated:?}");
