@@ -41,7 +41,7 @@ What each accessor guarantees is in
 | `validate_create`, `validate_metadata`, `validate_min_amount`, `validate_min_tip_amount`, `validate_panel_size_choice`, `validate_expiry_policy_choice`, `resolve_parties` | The arguments of `create_deal`.                          |
 | `validate_evidence`, `validate_evidence_count`                                                                                                                             | A piece of evidence and its cap.                         |
 | `validate_config`, `validate_dispute_config`, `validate_allowed_ledger_count`                                                                                              | What a controller may configure.                         |
-| `validate_no_pending_payout`, `pending_tip_claimer`                                                                                                                        | What a half-done payout allows.                          |
+| `payout_under_way`, `validate_no_pending_payout`, `pending_tip_claimer`                                                                                                    | What a half-done payout allows.                          |
 | `tally_signatures`, `SignatureTally`, `apply_expiry_policy`                                                                                                                | Which outcome two signatures give, before and at expiry. |
 | `is_fee_collectable`                                                                                                                                                       | Whether what a deal left behind belongs to the operator. |
 

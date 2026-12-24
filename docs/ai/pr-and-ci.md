@@ -34,7 +34,7 @@ vocabulary so it shows up grouped in changelogs:
 
 - `deals`, `disputes`, `fees`, `icrc7`, `admin`, `reliability`, `storage`,
   `validation`, `ledger`, `housekeeping`, `scripts`, `checks`, `release`, `cargo-deps`, `cargo-deps-dev`,
-  `github-actions`, `clippy`, `rfc`, `ai` (for `docs/ai/**` updates).
+  `npm-deps`, `npm-deps-dev`, `rust`, `github-actions`, `clippy`, `rfc`, `ai` (for `docs/ai/**` updates).
 
 If you introduce a new scope, keep it short and lowercase, no spaces.
 
@@ -96,7 +96,7 @@ From the repo root, before opening the PR:
 
 ```bash
 # Rust + workspace
-npm run format               # cargo fmt + scripts/format.sh
+npm run format               # prettier + scripts/format.sh
 npm run lint                 # prettier --check + scripts/lint.sh (clippy + did + sh + yaml)
 npm run quality              # = format && lint, in one shot
 
@@ -247,11 +247,12 @@ do not assign reviewers: the file does it.
 ## 9. Cross-repo coordination (PandaMe)
 
 [`../pandame/`](https://github.com/RetroPandaClub/pandame) is the SvelteKit frontend. It pulls
-this canister's `escrow.did` via its own `npm run did` script.
+this canister's `escrow.did` via its own `npm run did` script, at the version
+`ESCROW_REF` pins in its `scripts/import-candid.sh`.
 Coordinate when:
 
 1. **Adding a new public endpoint** to `escrow.did`. PandaMe's call
-   sites won't see it until they rerun `npm run did`. Land the escrow
+   sites won't see it until they raise `ESCROW_REF` and rerun `npm run did`. Land the escrow
    change first; open a follow-up PR in `../pandame/`.
 2. **Renaming or removing a Candid type / field / variant**. This
    breaks PandaMe's TypeScript bindings. Land the rename in escrow,

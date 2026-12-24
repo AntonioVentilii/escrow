@@ -14,7 +14,10 @@
 | `deals_money_flow`, `tips_money_flow`, `disputes_money_flow`                                    | Balances of every party through a whole flow.              |
 | `ledger_dedup`                                                                                  | Lost replies, resends, `Duplicate`, `TooOld`, fee changes. |
 | `disputes_open`, `disputes_evidence`, `disputes_vote`, `disputes_finalize`, `disputes_withdraw` | Refusals of each dispute endpoint.                         |
-| `housekeeping`                                                                                  | The timers.                                                |
+| `payout_under_way`                                                                              | An outcome that can no longer change.                      |
+| `small_deals`                                                                                   | Amounts close to the ledger fee.                           |
+| `guards`                                                                                        | Who may call each endpoint of `escrow.did`.                |
+| `housekeeping`                                                                                  | The expiry sweep called by hand.                           |
 | `admin_config`, `admin_treasury`, `arbitrators`, `reliability`, `icrc7_metadata`                | Their endpoints.                                           |
 
 ## How a test is written
