@@ -1,36 +1,26 @@
 use core::time::Duration;
-use std::sync::Arc;
 
-use candid::Principal;
 use escrow::api::{
     deals::results::ProcessExpiredDealsResult,
     disputes::{params::ListMyDisputesArgs, results::DisputeView},
 };
-use pocket_ic::PocketIc;
 
-use crate::utils::pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait};
-
-fn user() -> Principal {
-    Principal::from_slice(&[1])
-}
-
-fn setup() -> (Arc<PocketIc>, PicCanister) {
-    let pic = Arc::new(PocketIc::new());
-    let escrow = PicCanisterBuilder::new("escrow").deploy_to(&pic);
-    (pic, escrow)
-}
+use crate::utils::{
+    pic_canister::PicCanisterTrait,
+    setup::{admin, escrow_alone, payer},
+};
 
 #[test]
 fn deploys_with_expiry_sweep_timer() {
-    let (_pic, _escrow) = setup();
+    let (_pic, _escrow) = escrow_alone();
 }
 
 #[test]
 fn process_expired_returns_empty_when_no_deals() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
 
     let result: ProcessExpiredDealsResult = escrow
-        .update(user(), "process_expired_deals", (10_u32,))
+        .update(payer(), "process_expired_deals", (10_u32,))
         .expect("update call failed");
 
     match result {
@@ -41,7 +31,7 @@ fn process_expired_returns_empty_when_no_deals() {
 
 #[test]
 fn canister_healthy_after_sweep_timer_fires() {
-    let (pic, escrow) = setup();
+    let (pic, escrow) = escrow_alone();
 
     pic.advance_time(Duration::from_mins(6));
     for _ in 0..10 {
@@ -49,7 +39,7 @@ fn canister_healthy_after_sweep_timer_fires() {
     }
 
     let result: ProcessExpiredDealsResult = escrow
-        .update(user(), "process_expired_deals", (10_u32,))
+        .update(payer(), "process_expired_deals", (10_u32,))
         .expect("canister should still be operational after sweep");
 
     match result {
@@ -64,7 +54,7 @@ fn dispute_sweep_runs_without_panicking() {
     // `post_upgrade`. With no disputes in storage (empty canister), the
     // sweep should fire its 5-minute timer, find no due disputes, and
     // exit cleanly without trapping.
-    let (pic, escrow) = setup();
+    let (pic, escrow) = escrow_alone();
 
     pic.advance_time(Duration::from_mins(6));
     for _ in 0..10 {
@@ -75,21 +65,27 @@ fn dispute_sweep_runs_without_panicking() {
     // empty rather than trapping, which would happen if the sweep
     // timer trapped during its first cycle.
     let result: Vec<DisputeView> = escrow
-        .query(user(), "list_my_disputes", (ListMyDisputesArgs::default(),))
+        .query(
+            payer(),
+            "list_my_disputes",
+            (ListMyDisputesArgs::default(),),
+        )
         .expect("canister should still be operational after dispute sweep");
     assert!(result.is_empty());
 }
 
 #[test]
 fn survives_upgrade_with_timer_restart() {
-    let (pic, escrow) = setup();
+    let (pic, escrow) = escrow_alone();
 
     pic.advance_time(Duration::from_mins(6));
     for _ in 0..5 {
         pic.tick();
     }
 
-    escrow.upgrade("escrow", None).expect("upgrade failed");
+    escrow
+        .upgrade("escrow", Some(admin()))
+        .expect("upgrade failed");
 
     pic.advance_time(Duration::from_mins(6));
     for _ in 0..10 {
@@ -97,7 +93,7 @@ fn survives_upgrade_with_timer_restart() {
     }
 
     let result: ProcessExpiredDealsResult = escrow
-        .update(user(), "process_expired_deals", (10_u32,))
+        .update(payer(), "process_expired_deals", (10_u32,))
         .expect("canister should be operational after upgrade + sweep");
 
     match result {

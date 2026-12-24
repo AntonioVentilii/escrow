@@ -6,8 +6,6 @@
 //! to feed `open_dispute`, which in turn needs a ledger — that
 //! end-to-end flow lands in step 7.
 
-use std::sync::Arc;
-
 use candid::Principal;
 use escrow::{
     api::{
@@ -16,19 +14,11 @@ use escrow::{
     },
     types::dispute::Vote,
 };
-use pocket_ic::PocketIc;
 
-use crate::utils::pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait};
-
-fn user(id: u8) -> Principal {
-    Principal::from_slice(&[id])
-}
-
-fn setup() -> (Arc<PocketIc>, PicCanister) {
-    let pic = Arc::new(PocketIc::new());
-    let escrow = PicCanisterBuilder::new("escrow").deploy_to(&pic);
-    (pic, escrow)
-}
+use crate::utils::{
+    pic_canister::{PicCanister, PicCanisterTrait},
+    setup::{escrow_alone, user},
+};
 
 fn try_vote(escrow: &PicCanister, caller: Principal, args: CastVoteArgs) -> CastVoteResult {
     escrow
@@ -38,7 +28,7 @@ fn try_vote(escrow: &PicCanister, caller: Principal, args: CastVoteArgs) -> Cast
 
 #[test]
 fn cast_vote_returns_dispute_not_found_for_unknown_id() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let result = try_vote(
         &escrow,
         user(1),
@@ -55,7 +45,7 @@ fn cast_vote_returns_dispute_not_found_for_unknown_id() {
 
 #[test]
 fn cast_vote_anonymous_caller_blocked() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let result: Result<CastVoteResult, String> = escrow.update(
         Principal::anonymous(),
         "cast_vote",

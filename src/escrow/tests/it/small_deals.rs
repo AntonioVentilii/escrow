@@ -2,19 +2,17 @@
 //! can still be ended before the payer funds it.
 
 use escrow::{
-    api::deals::{
-        params::CreateDealArgs,
-        results::{CancelDealResult, CreateDealResult, DealView, RejectDealResult},
-    },
-    types::{asset::Asset, deal::DealStatus},
+    api::deals::results::{CancelDealResult, CreateDealResult, DealView, RejectDealResult},
+    types::deal::DealStatus,
 };
 use pocket_ic::PocketIc;
 
 use crate::{
-    ledger_dedup::{cancel, now_ns, payer, recipient, reject, setup},
+    ledger_dedup::{cancel, now_ns, reject, setup},
     utils::{
         icrc_ledger::IcrcLedger,
         pic_canister::{PicCanister, PicCanisterTrait},
+        setup::{bound_deal_args, payer, recipient},
     },
 };
 
@@ -23,17 +21,7 @@ const ONE_HOUR_NS: u64 = 3_600_000_000_000;
 /// A deal of ten ledger fees, created by its recipient.
 fn create_small(pic: &PocketIc, escrow: &PicCanister, ledger: &IcrcLedger) -> DealView {
     ledger.approve(recipient(), escrow.canister_id(), 10 * ledger.fee);
-    let args = CreateDealArgs {
-        amount: 10 * ledger.fee,
-        asset: Asset::Icrc(ledger.principal()),
-        expires_at_ns: now_ns(pic) + ONE_HOUR_NS,
-        payer: Some(payer()),
-        recipient: Some(recipient()),
-        title: None,
-        note: None,
-        panel_size: None,
-        expiry_policy: None,
-    };
+    let args = bound_deal_args(ledger, 10 * ledger.fee, now_ns(pic) + ONE_HOUR_NS);
     let created: CreateDealResult = escrow
         .update(recipient(), "create_deal", (args,))
         .expect("create_deal call");

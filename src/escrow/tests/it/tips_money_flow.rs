@@ -15,53 +15,27 @@ use escrow::{
         admin::results::FeesView,
         deals::{
             errors::EscrowError,
-            params::{AcceptDealArgs, CreateDealArgs, ReclaimDealArgs},
+            params::{AcceptDealArgs, ReclaimDealArgs},
             results::{
                 AcceptDealResult, CreateDealResult, DealView, GetDealResult,
                 ProcessExpiredDealsResult, ReclaimDealResult,
             },
         },
     },
-    types::{
-        asset::Asset,
-        deal::{DealStatus, TokenSnapshot},
-    },
+    types::deal::{DealStatus, TokenSnapshot},
 };
 use pocket_ic::PocketIc;
 
 use crate::utils::{
     icrc_ledger::{IcrcLedger, IcrcLedgerBuilder},
     pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
+    setup::{admin, claimer, escrow_and_ledger, get_deal, payer, tip_args},
 };
 
 const AMOUNT: u128 = 1_000_000_000;
 
-fn payer() -> Principal {
-    Principal::from_slice(&[1])
-}
-
-fn claimer() -> Principal {
-    Principal::from_slice(&[3])
-}
-
 fn other_claimer() -> Principal {
     Principal::from_slice(&[5])
-}
-
-fn admin() -> Principal {
-    Principal::from_slice(&[200])
-}
-
-fn setup() -> (Arc<PocketIc>, PicCanister, IcrcLedger) {
-    let pic = Arc::new(PocketIc::new());
-    let escrow = PicCanisterBuilder::new("escrow")
-        .with_controllers(vec![admin()])
-        .deploy_to(&pic);
-    let ledger = IcrcLedgerBuilder::new()
-        .with_initial_balance(payer(), 1_000_000_000_000)
-        .deploy_to(&pic);
-    ledger.allow_in(&escrow, admin());
-    (pic, escrow, ledger)
 }
 
 fn try_create_tip(
@@ -71,17 +45,7 @@ fn try_create_tip(
     ledger: &IcrcLedger,
 ) -> CreateDealResult {
     let now_ns = pic.get_time().as_nanos_since_unix_epoch();
-    let args = CreateDealArgs {
-        amount,
-        asset: Asset::Icrc(ledger.principal()),
-        expires_at_ns: now_ns + 3_600_000_000_000,
-        payer: None,
-        recipient: None,
-        title: None,
-        note: None,
-        panel_size: None,
-        expiry_policy: None,
-    };
+    let args = tip_args(ledger, amount, now_ns + 3_600_000_000_000);
     escrow
         .update(payer(), "create_deal", (args,))
         .expect("create_deal call")
@@ -121,23 +85,13 @@ fn claim_as(escrow: &PicCanister, tip: &DealView, who: Principal) -> AcceptDealR
         .expect("accept_deal call")
 }
 
-fn get_deal(escrow: &PicCanister, deal_id: u64) -> DealView {
-    let result: GetDealResult = escrow
-        .query(payer(), "get_deal", (deal_id,))
-        .expect("get_deal call");
-    match result {
-        GetDealResult::Ok(view) => *view,
-        GetDealResult::Err(e) => panic!("get_deal: {e:?}"),
-    }
-}
-
 fn subaccount_balance(escrow: &PicCanister, ledger: &IcrcLedger, tip: &DealView) -> u128 {
     ledger.balance_of_subaccount(escrow.canister_id(), tip.escrow_subaccount.clone())
 }
 
 #[test]
 fn create_tip_pulls_only_the_amount() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let payer_before = ledger.balance_of_owner(payer());
 
     let tip = create_tip(&pic, &escrow, &ledger);
@@ -155,7 +109,7 @@ fn create_tip_pulls_only_the_amount() {
 
 #[test]
 fn claim_tip_settles_and_pays_amount_minus_fees() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let tip = create_tip(&pic, &escrow, &ledger);
 
     let result = claim(&escrow, &tip);
@@ -164,7 +118,7 @@ fn claim_tip_settles_and_pays_amount_minus_fees() {
         matches!(result, AcceptDealResult::Ok(_)),
         "accept_deal: {result:?}"
     );
-    let settled = get_deal(&escrow, tip.id);
+    let settled = get_deal(&escrow, payer(), tip.id);
     assert_eq!(settled.status, DealStatus::Settled);
     assert_eq!(settled.recipient, Some(claimer()));
     assert_eq!(
@@ -179,7 +133,7 @@ fn claim_tip_settles_and_pays_amount_minus_fees() {
 
 #[test]
 fn claim_tip_twice_moves_no_more_funds() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let tip = create_tip(&pic, &escrow, &ledger);
     let first = claim(&escrow, &tip);
     assert!(matches!(first, AcceptDealResult::Ok(_)), "first: {first:?}");
@@ -191,13 +145,16 @@ fn claim_tip_twice_moves_no_more_funds() {
         matches!(second, AcceptDealResult::Ok(_)),
         "second: {second:?}"
     );
-    assert_eq!(get_deal(&escrow, tip.id).status, DealStatus::Settled);
+    assert_eq!(
+        get_deal(&escrow, payer(), tip.id).status,
+        DealStatus::Settled
+    );
     assert_eq!(ledger.balance_of_owner(claimer()), claimer_after);
 }
 
 #[test]
 fn a_settled_tip_is_shown_to_its_parties_only() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let tip = create_tip(&pic, &escrow, &ledger);
     let claimed = claim(&escrow, &tip);
     assert!(matches!(claimed, AcceptDealResult::Ok(_)), "{claimed:?}");
@@ -231,13 +188,13 @@ fn claim_with_a_refused_payout(escrow: &PicCanister, ledger: &IcrcLedger, tip: &
 
 #[test]
 fn a_tip_whose_payout_failed_is_claimed_again_as_a_tip() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let tip = create_tip(&pic, &escrow, &ledger);
 
     claim_with_a_refused_payout(&escrow, &ledger, &tip);
 
     // Nothing moved, so the tip is still unclaimed.
-    let unclaimed = get_deal(&escrow, tip.id);
+    let unclaimed = get_deal(&escrow, payer(), tip.id);
     assert_eq!(unclaimed.status, DealStatus::Funded);
     assert_eq!(unclaimed.recipient, None);
     assert_eq!(unclaimed.pending_transfer, None);
@@ -249,7 +206,7 @@ fn a_tip_whose_payout_failed_is_claimed_again_as_a_tip() {
         matches!(retried, AcceptDealResult::Ok(_)),
         "retry: {retried:?}"
     );
-    let settled = get_deal(&escrow, tip.id);
+    let settled = get_deal(&escrow, payer(), tip.id);
     assert_eq!(settled.status, DealStatus::Settled);
     assert_eq!(settled.recipient, Some(claimer()));
     let paid = AMOUNT - tip.fees.escrow_fee - ledger.fee;
@@ -258,13 +215,16 @@ fn a_tip_whose_payout_failed_is_claimed_again_as_a_tip() {
     let again = claim(&escrow, &tip);
 
     assert!(matches!(again, AcceptDealResult::Ok(_)), "again: {again:?}");
-    assert_eq!(get_deal(&escrow, tip.id).status, DealStatus::Settled);
+    assert_eq!(
+        get_deal(&escrow, payer(), tip.id).status,
+        DealStatus::Settled
+    );
     assert_eq!(ledger.balance_of_owner(claimer()), paid);
 }
 
 #[test]
 fn a_tip_whose_payout_failed_can_be_claimed_by_another_holder_of_the_code() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let tip = create_tip(&pic, &escrow, &ledger);
     claim_with_a_refused_payout(&escrow, &ledger, &tip);
 
@@ -274,7 +234,7 @@ fn a_tip_whose_payout_failed_can_be_claimed_by_another_holder_of_the_code() {
         matches!(result, AcceptDealResult::Ok(_)),
         "accept_deal: {result:?}"
     );
-    let settled = get_deal(&escrow, tip.id);
+    let settled = get_deal(&escrow, payer(), tip.id);
     assert_eq!(settled.status, DealStatus::Settled);
     assert_eq!(settled.recipient, Some(other_claimer()));
     assert_eq!(ledger.balance_of_owner(claimer()), 0);
@@ -282,7 +242,7 @@ fn a_tip_whose_payout_failed_can_be_claimed_by_another_holder_of_the_code() {
 
 #[test]
 fn a_tip_whose_payout_failed_refunds_the_payer_after_expiry() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let tip = create_tip(&pic, &escrow, &ledger);
     claim_with_a_refused_payout(&escrow, &ledger, &tip);
     let payer_before = ledger.balance_of_owner(payer());
@@ -301,7 +261,7 @@ fn a_tip_whose_payout_failed_refunds_the_payer_after_expiry() {
         matches!(result, ReclaimDealResult::Ok(_)),
         "reclaim_deal: {result:?}"
     );
-    let refunded = get_deal(&escrow, tip.id);
+    let refunded = get_deal(&escrow, payer(), tip.id);
     assert_eq!(refunded.status, DealStatus::Refunded);
     assert_eq!(refunded.recipient, None);
     assert_eq!(
@@ -313,7 +273,7 @@ fn a_tip_whose_payout_failed_refunds_the_payer_after_expiry() {
 
 #[test]
 fn unclaimed_tip_refunds_payer_after_expiry() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let tip = create_tip(&pic, &escrow, &ledger);
     let payer_before = ledger.balance_of_owner(payer());
 
@@ -331,7 +291,10 @@ fn unclaimed_tip_refunds_payer_after_expiry() {
         matches!(result, ReclaimDealResult::Ok(_)),
         "reclaim_deal: {result:?}"
     );
-    assert_eq!(get_deal(&escrow, tip.id).status, DealStatus::Refunded);
+    assert_eq!(
+        get_deal(&escrow, payer(), tip.id).status,
+        DealStatus::Refunded
+    );
     assert_eq!(
         ledger.balance_of_owner(payer()) - payer_before,
         AMOUNT - tip.fees.escrow_fee - ledger.fee
@@ -343,7 +306,7 @@ fn small_tip_only_needs_to_cover_escrow_and_ledger_fee() {
     // A tip cannot be disputed, so the dispute floor of a bound deal
     // does not apply: with EF = 20_000 and LF = 10_000 the smallest
     // tip is 30_001, and its claimer receives 1.
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let lf = ledger.fee;
     ledger.approve(payer(), escrow.canister_id(), 40_000 + lf);
     match try_create_tip(&pic, &escrow, 30_000, &ledger) {
@@ -365,7 +328,7 @@ fn small_tip_only_needs_to_cover_escrow_and_ledger_fee() {
 
 #[test]
 fn tip_without_approval_reports_the_ledger_error() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
 
     let result = try_create_tip(&pic, &escrow, AMOUNT, &ledger);
 
@@ -405,17 +368,7 @@ fn process_expired_deals_handles_at_most_one_batch_per_call() {
     for i in 0..51 {
         let creator = creators[i / 3];
         ledger.approve(creator, escrow.canister_id(), AMOUNT + ledger.fee);
-        let args = CreateDealArgs {
-            amount: AMOUNT,
-            asset: Asset::Icrc(ledger.principal()),
-            expires_at_ns,
-            payer: None,
-            recipient: None,
-            title: None,
-            note: None,
-            panel_size: None,
-            expiry_policy: None,
-        };
+        let args = tip_args(&ledger, AMOUNT, expires_at_ns);
         let result: CreateDealResult = escrow
             .update(creator, "create_deal", (args,))
             .expect("create_deal call");
@@ -508,7 +461,7 @@ fn a_tip_pays_fees_in_the_units_of_its_own_ledger() {
 
 #[test]
 fn a_deal_records_the_token_as_its_ledger_describes_it() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
 
     let tip = create_tip(&pic, &escrow, &ledger);
 
@@ -521,5 +474,5 @@ fn a_deal_records_the_token_as_its_ledger_describes_it() {
         }
     );
     assert_eq!(tip.fees.ledger_fee_at_create, ledger.fee);
-    assert_eq!(get_deal(&escrow, tip.id).token, tip.token);
+    assert_eq!(get_deal(&escrow, payer(), tip.id).token, tip.token);
 }

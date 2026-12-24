@@ -1,8 +1,6 @@
 //! Integration tests for `update_config` with `dispute_config`
 //! validation.
 
-use std::sync::Arc;
-
 use candid::Principal;
 use escrow::{
     api::{
@@ -17,21 +15,11 @@ use escrow::{
         state::{Config, DEFAULT_LEDGERS},
     },
 };
-use pocket_ic::PocketIc;
 
-use crate::utils::pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait};
-
-fn admin() -> Principal {
-    Principal::from_slice(&[200])
-}
-
-fn setup() -> (Arc<PocketIc>, PicCanister) {
-    let pic = Arc::new(PocketIc::new());
-    let escrow = PicCanisterBuilder::new("escrow")
-        .with_controllers(vec![admin()])
-        .deploy_to(&pic);
-    (pic, escrow)
-}
+use crate::utils::{
+    pic_canister::{PicCanister, PicCanisterTrait},
+    setup::{admin, escrow_alone},
+};
 
 fn try_update_config(escrow: &PicCanister, cfg: Config) -> UpdateConfigResult {
     escrow
@@ -47,7 +35,7 @@ fn read_config(escrow: &PicCanister) -> Config {
 
 #[test]
 fn update_config_accepts_default_dispute_config() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let cfg = Config::default();
     match try_update_config(&escrow, cfg) {
         UpdateConfigResult::Ok => {}
@@ -59,7 +47,7 @@ fn update_config_accepts_default_dispute_config() {
 
 #[test]
 fn update_config_rejects_even_panel_size() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let cfg = Config {
         dispute_config: DisputeConfig {
             panel_size: 4,
@@ -77,7 +65,7 @@ fn update_config_rejects_even_panel_size() {
 
 #[test]
 fn update_config_rejects_panel_size_below_3() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let cfg = Config {
         dispute_config: DisputeConfig {
             panel_size: 1,
@@ -95,7 +83,7 @@ fn update_config_rejects_panel_size_below_3() {
 
 #[test]
 fn update_config_rejects_zero_voting_window() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let cfg = Config {
         dispute_config: DisputeConfig {
             voting_window_ns: 0,
@@ -113,7 +101,7 @@ fn update_config_rejects_zero_voting_window() {
 
 #[test]
 fn update_config_rejects_withdraw_fee_pct_over_100() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let cfg = Config {
         dispute_config: DisputeConfig {
             withdraw_fee_pct: 200,
@@ -131,7 +119,7 @@ fn update_config_rejects_withdraw_fee_pct_over_100() {
 
 #[test]
 fn update_config_rejects_fee_bps_above_100_pct() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let cfg = Config {
         dispute_config: DisputeConfig {
             arbitration_fee_bps: 10_001,
@@ -149,7 +137,7 @@ fn update_config_rejects_fee_bps_above_100_pct() {
 
 #[test]
 fn update_config_does_not_persist_invalid_config() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     // First land a known-good config so we have a baseline.
     try_update_config(&escrow, Config::default());
     let baseline = read_config(&escrow);
@@ -173,7 +161,7 @@ fn update_config_does_not_persist_invalid_config() {
 
 #[test]
 fn update_config_rejects_max_panel_above_the_ceiling() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let cfg = Config {
         dispute_config: DisputeConfig {
             max_panel_size: PANEL_SIZE_CEILING + 2,
@@ -191,7 +179,7 @@ fn update_config_rejects_max_panel_above_the_ceiling() {
 
 #[test]
 fn update_config_rejects_max_panel_below_min() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let cfg = Config {
         dispute_config: DisputeConfig {
             min_panel_size: 7,
@@ -214,7 +202,7 @@ fn update_config_rejects_max_panel_below_min() {
 
 #[test]
 fn update_config_rejects_default_panel_size_outside_bounds() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     // panel_size = 13 but max_panel_size still defaults to 11.
     let cfg = Config {
         dispute_config: DisputeConfig {
@@ -233,7 +221,7 @@ fn update_config_rejects_default_panel_size_outside_bounds() {
 
 #[test]
 fn update_config_rejects_non_controller_caller() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let stranger = Principal::from_slice(&[99]);
     let cfg = Config::default();
     let result: Result<UpdateConfigResult, String> =
@@ -250,7 +238,7 @@ fn read_fees(escrow: &PicCanister, caller: Principal) -> FeesView {
 
 #[test]
 fn get_fees_returns_default_schedule_for_any_caller() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let default_cfg = Config::default();
     let stranger = Principal::from_slice(&[99]);
     let fees = read_fees(&escrow, stranger);
@@ -278,7 +266,7 @@ fn get_fees_returns_default_schedule_for_any_caller() {
 
 #[test]
 fn get_fees_is_callable_by_anonymous() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let fees = read_fees(&escrow, Principal::anonymous());
     let default_cfg = Config::default();
     assert_eq!(
@@ -293,7 +281,7 @@ fn get_fees_is_callable_by_anonymous() {
 
 #[test]
 fn get_fees_reflects_update_config_changes() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let new_cfg = Config {
         escrow_fee_multiplier: 3,
         creation_fee_multiplier: 5,
@@ -348,7 +336,7 @@ fn change_ledger(
 
 #[test]
 fn list_allowed_ledgers_returns_the_default_ledgers_to_anyone() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let ids: Vec<Principal> = DEFAULT_LEDGERS
         .iter()
         .map(|known| Principal::from_text(known.canister_id).expect("valid id"))
@@ -358,7 +346,7 @@ fn list_allowed_ledgers_returns_the_default_ledgers_to_anyone() {
 
 #[test]
 fn controller_adds_and_removes_a_ledger_idempotently() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let ledger = Principal::from_slice(&[77]);
 
     for _ in 0..2 {
@@ -377,7 +365,7 @@ fn controller_adds_and_removes_a_ledger_idempotently() {
 
 #[test]
 fn only_a_controller_changes_the_allowed_ledgers() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let stranger = Principal::from_slice(&[99]);
     let result: Result<UpdateConfigResult, _> = escrow.update(
         stranger,
@@ -391,7 +379,7 @@ fn only_a_controller_changes_the_allowed_ledgers() {
 
 #[test]
 fn add_allowed_ledger_refuses_the_anonymous_principal() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let result = change_ledger(
         &escrow,
         admin(),
@@ -409,7 +397,7 @@ fn add_allowed_ledger_refuses_the_anonymous_principal() {
 
 #[test]
 fn update_config_rejects_a_ledger_listed_twice() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let mut cfg = Config::default();
     let first = cfg.allowed_ledgers[0];
     cfg.allowed_ledgers.push(first);

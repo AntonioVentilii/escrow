@@ -3,8 +3,6 @@
 //! included, sees only the public metadata keys, while the parties
 //! still read the full deal through `get_deal`.
 
-use std::sync::Arc;
-
 use candid::{Nat, Principal};
 use escrow::{
     api::deals::{
@@ -19,8 +17,9 @@ use escrow::{
 use pocket_ic::PocketIc;
 
 use crate::utils::{
-    icrc_ledger::{IcrcLedger, IcrcLedgerBuilder},
-    pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
+    icrc_ledger::IcrcLedger,
+    pic_canister::{PicCanister, PicCanisterTrait},
+    setup::{claimer, escrow_and_ledger, payer},
 };
 
 const AMOUNT: u128 = 1_000_000_000;
@@ -36,32 +35,8 @@ const PUBLIC_KEYS: [&str; 6] = [
     "escrow:token_ledger",
 ];
 
-fn payer() -> Principal {
-    Principal::from_slice(&[1])
-}
-
-fn claimer() -> Principal {
-    Principal::from_slice(&[3])
-}
-
 fn stranger() -> Principal {
     Principal::from_slice(&[9])
-}
-
-fn admin() -> Principal {
-    Principal::from_slice(&[200])
-}
-
-fn setup() -> (Arc<PocketIc>, PicCanister, IcrcLedger) {
-    let pic = Arc::new(PocketIc::new());
-    let escrow = PicCanisterBuilder::new("escrow")
-        .with_controllers(vec![admin()])
-        .deploy_to(&pic);
-    let ledger = IcrcLedgerBuilder::new()
-        .with_initial_balance(payer(), 1_000_000_000_000)
-        .deploy_to(&pic);
-    ledger.allow_in(&escrow, admin());
-    (pic, escrow, ledger)
 }
 
 fn create_tip_with_text(pic: &PocketIc, escrow: &PicCanister, ledger: &IcrcLedger) -> DealView {
@@ -130,7 +105,7 @@ fn assert_only_public(meta: &[(String, Value)], parties: &[Principal]) {
 
 #[test]
 fn icrc7_metadata_anonymous_sees_only_public_keys() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let deal = create_tip_with_text(&pic, &escrow, &ledger);
 
     let meta = token_metadata(&escrow, Principal::anonymous(), deal.id);
@@ -153,7 +128,7 @@ fn icrc7_metadata_anonymous_sees_only_public_keys() {
 
 #[test]
 fn icrc7_metadata_unrelated_caller_sees_only_public_keys_after_settlement() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let deal = create_tip_with_text(&pic, &escrow, &ledger);
 
     let result: AcceptDealResult = escrow
@@ -181,7 +156,7 @@ fn icrc7_metadata_unrelated_caller_sees_only_public_keys_after_settlement() {
 
 #[test]
 fn icrc7_metadata_private_details_stay_with_the_parties() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let deal = create_tip_with_text(&pic, &escrow, &ledger);
 
     let stranger_view: GetDealResult = escrow
@@ -210,7 +185,7 @@ fn icrc7_metadata_private_details_stay_with_the_parties() {
 
 #[test]
 fn the_claim_preview_needs_the_claim_code_from_a_stranger() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let deal = create_tip_with_text(&pic, &escrow, &ledger);
     let preview = |caller: Principal, code: Option<String>| -> GetClaimableDealResult {
         escrow
