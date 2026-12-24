@@ -32,7 +32,7 @@ For two-party deals where both parties are known upfront, the creator consents b
 Refunds after expiry are handled in two complementary ways:
 
 - **Automatic refund (cron timer)**
-  - the escrow canister runs a repeating timer (every 5 minutes) that finds expired tips and refunds them automatically: no user interaction needed
+  - the escrow canister runs a repeating timer (every 5 minutes) that finds expired tips nobody claimed and refunds them: no user interaction needed. A claim whose payout is still unanswered is paid to its claimer instead
   - the timer is started on canister install (`#[init]`) and restarted on every upgrade (`#[post_upgrade]`)
   - a re-entrancy guard ensures at most one sweep is in-flight at a time
 
