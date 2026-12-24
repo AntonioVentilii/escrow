@@ -785,9 +785,9 @@ pub fn restore_state() {
     ensure_indexes();
 }
 
-/// Decodes the oldest entry of each map, so a schema change the stored
-/// entries can no longer decode fails the upgrade, which is then rolled
-/// back, rather than every later read of those entries.
+/// Decodes the oldest entry of each map, so a type that no longer reads it
+/// fails the upgrade, which is rolled back. A value lost under an `opt` field
+/// goes unseen here: `types/stored_tests.rs` guards the ones about money.
 fn check_stored_entries_decode() {
     DEALS.with(|d| d.borrow().first_key_value());
     DISPUTES.with(|d| d.borrow().first_key_value());

@@ -704,6 +704,11 @@ perverse incentive to engineer abstentions; re-arbitrate adds a
 phase + timer that's not justified for v1; controller escalation
 breaks the trust model.
 
+**Revised 2026-12-10 (#85):** no fallback. A round without a majority
+moves no funds: it replaces each arbitrator who did not vote or
+abstained with a newly drawn one (the votes cast stay) and opens a new
+voting window, until a majority decides.
+
 ### Q10. Arbitration fee: model + sourcing
 
 **Current proposal.**
