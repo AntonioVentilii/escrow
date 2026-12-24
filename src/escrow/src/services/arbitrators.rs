@@ -291,7 +291,7 @@ mod tests {
         admin_register(admin(), suspended, canister(), 100).unwrap();
         admin_set_status(suspended, ArbitratorStatus::Suspended).unwrap();
 
-        let only_active = list(None, None, Page::new(None, None));
+        let only_active = list(Some(&ArbitratorStatus::Active), None, Page::new(None, None));
         assert!(only_active.iter().any(|a| a.principal == active));
         assert!(!only_active.iter().any(|a| a.principal == suspended));
     }
@@ -307,7 +307,7 @@ mod tests {
         with_arbitrator(high, |a| a.score = Some(80));
         with_arbitrator(low, |a| a.score = Some(20));
 
-        let above_50 = list(None, None, Page::new(None, None));
+        let above_50 = list(None, Some(50), Page::new(None, None));
         assert!(above_50.iter().any(|a| a.principal == high));
         assert!(!above_50.iter().any(|a| a.principal == low));
         assert!(!above_50.iter().any(|a| a.principal == unscored));
@@ -318,8 +318,8 @@ mod tests {
         for i in 200..210_u8 {
             admin_register(admin(), principal(i), canister(), 100).unwrap();
         }
-        let page1 = list(None, None, Page::new(Some(0), None));
-        let page2 = list(None, None, Page::new(Some(3), None));
+        let page1 = list(None, None, Page::new(Some(0), Some(3)));
+        let page2 = list(None, None, Page::new(Some(3), Some(3)));
         assert_eq!(page1.len(), 3);
         assert_eq!(page2.len(), 3);
         for a in &page1 {
@@ -334,7 +334,7 @@ mod tests {
         for i in 5..160_u8 {
             admin_register(admin(), principal(i), canister(), 100).unwrap();
         }
-        let huge = list(None, None, Page::new(Some(0), None));
+        let huge = list(None, None, Page::new(Some(0), Some(10_000)));
         assert!(huge.len() <= 100);
     }
 
@@ -348,7 +348,7 @@ mod tests {
         // exhausts the (much shorter) backing iterator and yields zero
         // results.
         admin_register(admin(), principal(170), canister(), 100).unwrap();
-        let beyond = list(None, None, Page::new(Some(u64::MAX), None));
+        let beyond = list(None, None, Page::new(Some(u64::MAX), Some(50)));
         assert!(
             beyond.is_empty(),
             "oversized offset must yield empty page, got {} entries",

@@ -45,10 +45,13 @@ mod tests {
 
     #[test]
     fn a_page_defaults_to_the_first_fifty_and_never_exceeds_a_hundred() {
-        assert_eq!(Page::new(None, None).of(0..200), Vec::from_iter(0..50));
+        assert_eq!(
+            Page::new(None, None).of(0..200),
+            (0..50).collect::<Vec<_>>()
+        );
         assert_eq!(
             Page::new(None, Some(500)).of(0..200),
-            Vec::from_iter(0..100)
+            (0..100).collect::<Vec<_>>()
         );
         assert_eq!(Page::new(Some(198), Some(5)).of(0..200), vec![198, 199]);
     }
