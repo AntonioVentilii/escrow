@@ -41,6 +41,27 @@ esac
 
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 say() { printf '   %s\n' "$*"; }
+# Runs a command silently, and shows what it said when it fails.
+quietly() {
+  "$@" >"$WORK/output.log" 2>&1 || {
+    cat "$WORK/output.log" >&2
+    return 1
+  }
+}
+
+# ---------------------------------------------------------------------------
+# The throwaway folder, removed with the replica in it when the demo ends.
+# ---------------------------------------------------------------------------
+
+WORK="$(mktemp -d)"
+STARTED_REPLICA=false
+cleanup() {
+  if [[ "$STARTED_REPLICA" == true ]]; then
+    (cd "$WORK" && dfx stop >/dev/null 2>&1) || true
+  fi
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
 
 # ---------------------------------------------------------------------------
 # Build the escrow and fetch the ICRC ledger: the same pinned release the
@@ -50,7 +71,7 @@ say() { printf '   %s\n' "$*"; }
 
 REPO="$(pwd)"
 step "Building the escrow canister"
-./scripts/build.sh >/dev/null 2>&1
+quietly ./scripts/build.sh
 ESCROW_WASM="$REPO/target/wasm32-unknown-unknown/release/escrow.wasm"
 say "built $ESCROW_WASM"
 
@@ -77,20 +98,11 @@ fi
 # there, so the repo's dfx.json and your dfx identities stay untouched.
 # ---------------------------------------------------------------------------
 
-WORK="$(mktemp -d)"
 export DFX_CONFIG_ROOT="$WORK/config"
 export DFX_WARNING=-mainnet_plaintext_identity
 # Every call below must hit the throwaway local replica, whatever network
 # the caller's environment selects.
 export DFX_NETWORK=local
-STARTED_REPLICA=false
-cleanup() {
-  if [[ "$STARTED_REPLICA" == true ]]; then
-    (cd "$WORK" && dfx stop >/dev/null 2>&1) || true
-  fi
-  rm -rf "$WORK"
-}
-trap cleanup EXIT
 
 # The ledger wasm embeds its Candid interface; extract it so dfx can type
 # the calls.
@@ -138,26 +150,26 @@ fi
 
 step "Starting a clean local replica"
 STARTED_REPLICA=true
-dfx start --clean --background >/dev/null 2>&1
+quietly dfx start --clean --background
 say "replica up"
 
 for name in admin payer recipient arb1 arb2 arb3; do
-  dfx identity new "demo-$name" --storage-mode plaintext >/dev/null 2>&1
+  quietly dfx identity new "demo-$name" --storage-mode plaintext
 done
-dfx identity use demo-admin >/dev/null 2>&1
+quietly dfx identity use demo-admin
 principal_of() { dfx identity get-principal --identity "demo-$1"; }
 ADMIN="$(dfx identity get-principal)"
 PAYER="$(principal_of payer)"
 RECIPIENT="$(principal_of recipient)"
 
 step "Installing the escrow and a demo ICRC ledger"
-dfx deploy escrow >/dev/null 2>&1
+quietly dfx deploy escrow
 ESCROW="$(dfx canister id escrow)"
 say "escrow $ESCROW"
 
 FEE=10000
 account() { echo "record { owner = principal \"$1\"; subaccount = null }"; }
-dfx deploy ledger --argument "(variant { Init = record {
+quietly dfx deploy ledger --argument "(variant { Init = record {
   minting_account = $(account "$ADMIN");
   fee_collector_account = null;
   transfer_fee = $FEE;
@@ -183,7 +195,7 @@ dfx deploy ledger --argument "(variant { Init = record {
     more_controllers = null;
     max_transactions_per_response = null;
   };
-} })" >/dev/null 2>&1
+} })"
 LEDGER="$(dfx canister id ledger)"
 say "ledger $LEDGER (symbol DEMO, fee $FEE)"
 
@@ -203,6 +215,8 @@ balance() { ledger demo-admin icrc1_balance_of "($(account "$1"))" | tr -d '"_';
 approve() {
   ledger "$1" icrc2_approve "(record { spender = $(account "$ESCROW"); amount = $2 : nat })" >/dev/null
 }
+# The escrow answers a refusal with `Err`, which dfx does not count as a failure.
+check_ok() { jq -e 'has("Ok") or error("unexpected reply: \(.)")' >/dev/null; }
 ok_field() { jq -r ".Ok.$1 // error(\"unexpected reply: \\(.)\")"; }
 # Thousands separators without depending on the system locale.
 grouped() {
@@ -238,12 +252,12 @@ DAY_NS=86400000000000
 # ---------------------------------------------------------------------------
 
 step "Accepting the demo ledger, configuring 20-second dispute windows and registering three arbitrators"
-escrow demo-admin admin_add_allowed_ledger "(record { ledger = principal \"$LEDGER\" })" >/dev/null
+escrow demo-admin admin_add_allowed_ledger "(record { ledger = principal \"$LEDGER\" })" | check_ok
 CONFIG="$(dfx canister call escrow config |
   sed -E 's/evidence_window_ns = [0-9_]+/evidence_window_ns = 20_000_000_000/; s/voting_window_ns = [0-9_]+/voting_window_ns = 20_000_000_000/')"
-dfx canister call escrow update_config "$CONFIG" >/dev/null
+dfx canister call escrow update_config "$CONFIG" --output json | check_ok
 for arb in arb1 arb2 arb3; do
-  escrow demo-admin admin_register_arbitrator "(record { \"principal\" = principal \"$(principal_of "$arb")\" })" >/dev/null
+  escrow demo-admin admin_register_arbitrator "(record { \"principal\" = principal \"$(principal_of "$arb")\" })" | check_ok
 done
 say "fees: $(escrow demo-admin get_fees '()' | jq -c .)"
 
@@ -266,9 +280,9 @@ say "amount $(grouped "$AMOUNT"), ledger fee $(grouped "$FEE") per transfer or a
 snapshot
 DEAL="$(new_funded_deal)"
 say "deal $DEAL created by the payer and accepted by the recipient: $(status_of "$DEAL")"
-escrow demo-recipient sign_yes "(record { deal_id = $DEAL : nat64 })" >/dev/null
+escrow demo-recipient sign_yes "(record { deal_id = $DEAL : nat64 })" | check_ok
 say "recipient signs Yes: $(status_of "$DEAL")"
-escrow demo-payer sign_yes "(record { deal_id = $DEAL : nat64 })" >/dev/null
+escrow demo-payer sign_yes "(record { deal_id = $DEAL : nat64 })" | check_ok
 say "payer signs Yes: $(status_of "$DEAL")"
 show_changes "(net change since before the deal)"
 
@@ -280,19 +294,19 @@ step "2. A deal the parties disagree on"
 snapshot
 DEAL="$(new_funded_deal)"
 show_changes "(deal $DEAL funded: amount and reserves deposited)"
-escrow demo-recipient sign_yes "(record { deal_id = $DEAL : nat64 })" >/dev/null
-escrow demo-payer sign_no "(record { deal_id = $DEAL : nat64 })" >/dev/null
+escrow demo-recipient sign_yes "(record { deal_id = $DEAL : nat64 })" | check_ok
+escrow demo-payer sign_no "(record { deal_id = $DEAL : nat64 })" | check_ok
 DISPUTE="$(escrow demo-payer get_deal "($DEAL : nat64)" | jq -r '.Ok.dispute[0]')"
 say "recipient signs Yes, payer signs No: $(status_of "$DEAL"), dispute $DISPUTE opened with a random panel"
-escrow demo-recipient submit_evidence "(record { dispute_id = $DISPUTE : nat64; note = opt \"Delivered on time, tracking attached.\"; artefact_url = null; artefact_sha256 = null })" >/dev/null
+escrow demo-recipient submit_evidence "(record { dispute_id = $DISPUTE : nat64; note = opt \"Delivered on time, tracking attached.\"; artefact_url = null; artefact_sha256 = null })" | check_ok
 say "recipient submits evidence; waiting for the evidence window to close"
 sleep 22
 for arb in arb1 arb2 arb3; do
-  escrow "demo-$arb" cast_vote "(record { dispute_id = $DISPUTE : nat64; vote = variant { ConcludedCorrectly } })" >/dev/null
+  escrow "demo-$arb" cast_vote "(record { dispute_id = $DISPUTE : nat64; vote = variant { ConcludedCorrectly } })" | check_ok
 done
 say "the three arbitrators vote that the deal concluded correctly; waiting for the voting window"
 sleep 22
-escrow demo-payer finalize_dispute "(record { dispute_id = $DISPUTE : nat64 })" >/dev/null
+escrow demo-payer finalize_dispute "(record { dispute_id = $DISPUTE : nat64 })" | check_ok
 say "dispute finalized: $(status_of "$DEAL")"
 for arb in arb1 arb2 arb3; do
   say "arbitrator $arb $(signed "$(balance "$(principal_of "$arb")")")"
@@ -309,7 +323,7 @@ approve demo-payer "$ALLOWANCE"
 TIP="$(escrow demo-payer create_deal "$(deal_args "$AMOUNT" "$(($(now_ns) + 15000000000))" null null)" | ok_field id)"
 show_changes "(tip $TIP locked for 15 seconds: $(status_of "$TIP"))"
 sleep 17
-escrow demo-payer reclaim_deal "(record { deal_id = $TIP : nat64 })" >/dev/null
+escrow demo-payer reclaim_deal "(record { deal_id = $TIP : nat64 })" | check_ok
 say "after the timeout the payer reclaims it: $(status_of "$TIP")"
 show_changes "(net change since before the tip)"
 
