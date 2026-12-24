@@ -66,7 +66,10 @@ if [[ ! -f "$LEDGER_WASM" ]]; then
     --output "$LEDGER_DIR/ic-icrc1-ledger.wasm.gz" \
     "https://github.com/dfinity/ic/releases/download/$LEDGER_TAG/ic-icrc1-ledger.wasm.gz"
   echo "$LEDGER_SHA  $LEDGER_DIR/ic-icrc1-ledger.wasm.gz" | shasum -a 256 -c - >/dev/null
-  gunzip -c "$LEDGER_DIR/ic-icrc1-ledger.wasm.gz" >"$LEDGER_WASM"
+  # The tests read the same cache and trust the file they find there, so it
+  # only gets its name once it is whole.
+  gunzip -c "$LEDGER_DIR/ic-icrc1-ledger.wasm.gz" >"$LEDGER_WASM.tmp"
+  mv "$LEDGER_WASM.tmp" "$LEDGER_WASM"
 fi
 
 # ---------------------------------------------------------------------------
