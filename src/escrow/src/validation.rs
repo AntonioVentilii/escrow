@@ -691,10 +691,9 @@ fn caller_party(deal: &Deal, caller: Principal) -> Result<Party, EscrowError> {
 ///   deal's expiry policy) takes over and direct signing is no longer accepted; the caller gets
 ///   `Expired` to make the transition explicit.
 ///
-/// Re-signing while still `Funded` is allowed (latest-wins). Once the
-/// signature flips the tally to a terminal state (`Settled`,
-/// `Aborted`, `Disputed`), the deal status moves out of `Funded` and
-/// the next call hits the `InvalidState` branch.
+/// Re-signing while still `Funded` is allowed (latest-wins) until the
+/// outcome is decided ([`decided_outcome`]), which can be before the deal
+/// leaves `Funded`: the ledger may not have paid yet.
 pub fn validate_can_sign(
     deal: &Deal,
     caller: Principal,

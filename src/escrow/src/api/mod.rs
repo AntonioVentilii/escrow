@@ -63,7 +63,8 @@ impl Page {
     }
 
     /// [`Self::of`], ending early at the entry that would take the sum of
-    /// `size` past `max`.
+    /// `size` past `max`. The first entry always stays, whatever its size, or
+    /// the next page could never go past it.
     pub fn of_at_most<T>(
         self,
         list: impl IntoIterator<Item = T>,
@@ -75,8 +76,9 @@ impl Page {
             .skip(self.offset)
             .take(self.limit)
             .take_while(|entry| {
+                let is_first = total == 0;
                 total = total.saturating_add(size(entry));
-                total <= max
+                is_first || total <= max
             })
             .collect()
     }
@@ -104,6 +106,7 @@ mod tests {
         let page = Page::new(Some(1), Some(3));
         assert_eq!(page.of_at_most([9, 2, 2, 2, 2], 4, |n| *n), vec![2, 2]);
         assert_eq!(page.of_at_most([9, 2, 2, 2, 2], 6, |n| *n), vec![2, 2, 2]);
+        assert_eq!(page.of_at_most([9, 7, 2, 2, 2], 4, |n| *n), vec![7]);
     }
 
     #[test]
