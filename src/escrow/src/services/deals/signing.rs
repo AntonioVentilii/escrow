@@ -99,6 +99,16 @@ pub async fn sign(
     now: u64,
 ) -> Result<DealView, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
+    // Signing the same again is how a party retries a payout that failed.
+    // One that is under way finishes; another signature is refused below.
+    if deal
+        .party(caller)
+        .is_some_and(|party| *deal.signature_of(party) == vote)
+    {
+        if let Some(finished) = finish_pending_payout(deal_id, caller).await {
+            return finished;
+        }
+    }
     let party = validation::validate_can_sign(&deal, caller, now)?;
     record_signature_and_dispatch(deal_id, caller, party, vote, now).await
 }

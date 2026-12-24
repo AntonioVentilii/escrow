@@ -11,6 +11,8 @@ mod disputes_withdraw;
 mod housekeeping;
 mod icrc7_metadata;
 mod ledger_dedup;
+mod payout_under_way;
 mod reliability;
+mod small_deals;
 mod tips_money_flow;
 mod utils;

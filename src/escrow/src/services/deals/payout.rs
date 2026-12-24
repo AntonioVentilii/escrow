@@ -15,16 +15,16 @@ use crate::{
     validation::{self},
 };
 
-/// Finishes a payout that stopped after its first transfer, or a tip
-/// claim whose payout is still unanswered, or returns `None` when the
-/// deal has neither.
+/// Finishes a payout that stopped halfway or whose first transfer is
+/// still unanswered ([`validation::payout_under_way`]), or returns `None`
+/// when the deal has none.
 ///
 /// The outcome is already decided and may be paid in part, so anyone
-/// may push it to the end: `accept_deal`, `reclaim_deal` and the expiry
-/// sweep call this before their own checks. The recorded first transfer
-/// is not repeated, and a tip's recorded payout is resent to its
-/// claimer ([`validation::pending_tip_claimer`]) rather than refunded,
-/// since it may have landed.
+/// may push it to the end: `accept_deal`, `reclaim_deal`, a repeated
+/// signature and the expiry sweep call this before their own checks. The
+/// recorded first transfer is not repeated, and a tip's recorded payout is
+/// resent to its claimer ([`validation::pending_tip_claimer`]) rather than
+/// refunded, since it may have landed.
 ///
 /// Only a `Funded` deal's payout is finished here. A `Created` deal
 /// with a payout recorded is a cancel or reject stopped halfway, which
@@ -42,7 +42,7 @@ pub(crate) async fn finish_pending_payout(
         };
         return Some(execute_accept(deal_id, &deal, claimer).await);
     }
-    let pending = deal.pending_payout.clone()?;
+    let target = validation::payout_under_way(&deal)?;
     if deal.status != DealStatus::Funded {
         return None;
     }
@@ -50,7 +50,7 @@ pub(crate) async fn finish_pending_payout(
         Ok(lock) => lock,
         Err(err) => return Some(Err(err)),
     };
-    Some(match pending.target_status {
+    Some(match target {
         DealStatus::Settled => match deal.recipient {
             Some(recipient) => execute_accept(deal_id, &deal, recipient).await,
             None => Err(EscrowError::NeitherPartySet),
