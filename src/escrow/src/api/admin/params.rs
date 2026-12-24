@@ -63,8 +63,8 @@ pub struct AdminTreasuryWithdrawArgs {
     /// Destination account. Typically a controller's own account
     /// or a downstream treasury / ops wallet.
     pub to: Account,
-    /// Amount to transfer in `asset`'s base units. Must be
-    /// `> ledger_fee` (the ledger burns one fee per transfer).
+    /// Amount to transfer in `asset`'s base units. The ledger takes its
+    /// fee on top, so the treasury must hold `amount` plus one ledger fee.
     pub amount: u128,
     /// The ledger `created_at_time` of the transfer, in nanoseconds
     /// since the epoch. To retry a withdrawal whose outcome is

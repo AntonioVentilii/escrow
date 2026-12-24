@@ -179,12 +179,14 @@ pub async fn admin_treasury_withdraw(
 /// Moves the `escrow_fee` that concluded deals leave in their own
 /// subaccounts to the treasury subaccount, on each deal's own ledger.
 ///
-/// Checks up to `limit` concluded deals (capped by
+/// Checks up to `limit` deals that settled, were refunded or were aborted
+/// (capped by
 /// `MAX_FEE_COLLECTION_BATCH` in the admin service); each call starts
 /// after the last deal of the previous one, so repeated calls cover every
 /// concluded deal. A deal holding no more than the ledger fee is skipped,
 /// so calling again moves nothing twice. Deals still open, disputed,
-/// cancelled or rejected are never touched.
+/// arbitrated, cancelled or rejected are never touched: no escrow fee is
+/// charged on them.
 ///
 /// This method is gated to canister controllers.
 #[update(guard = "caller_is_controller")]
