@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")/.."
 
-function generate_did() {
-  local canister=$1
+# Generates the Candid interface of the canister from its code.
 
-  local crate_name="${canister//-/_}"
+WASM=target/wasm32-unknown-unknown/release/escrow.wasm
+DID=src/escrow/escrow.did
 
-  canister_root="src/$canister"
+cargo build --locked --target wasm32-unknown-unknown --release -p escrow
 
-  cargo build --manifest-path="$canister_root/Cargo.toml" \
-    --target wasm32-unknown-unknown \
-    --release --package "$canister"
-
-  # cargo install candid-extractor
-  candid-extractor "target/wasm32-unknown-unknown/release/$crate_name.wasm" >"$canister_root/$canister.did"
-}
-
-generate_did escrow
+# Written next to the committed file only once it is complete: a failed build or extraction must leave
+# the interface as it was.
+generated="$(mktemp)"
+trap 'rm -f "$generated" "$generated.did"' EXIT
+candid-extractor "$WASM" >"$generated"
+npx prettier --stdin-filepath "$DID" <"$generated" >"$generated.did"
+mv "$generated.did" "$DID"
