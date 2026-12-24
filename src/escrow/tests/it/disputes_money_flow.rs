@@ -51,26 +51,14 @@ use pocket_ic::{PocketIc, PocketIcBuilder};
 use crate::utils::{
     icrc_ledger::{IcrcLedger, IcrcLedgerBuilder},
     pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
+    setup::{payer, recipient, CREATION_FEE, INITIAL_BALANCE},
     unanswered::{self, land_as_escrow},
 };
 
 const AMOUNT: u128 = 1_000_000_000;
-/// What the recipient holds on the test ledger at first.
-const RECIPIENT_BALANCE: u128 = 1_000_000_000_000;
-/// Default creation fee on the test ledger (twice its transfer fee),
-/// pulled from the creator at create.
-const CREATION_FEE: u128 = 20_000;
 /// Default evidence window (3 days) and voting window (2 days), plus a margin.
 const PAST_EVIDENCE: Duration = Duration::from_mins(3 * 1_440 + 1);
 const PAST_VOTING: Duration = Duration::from_mins(2 * 1_440 + 1);
-
-fn payer() -> Principal {
-    Principal::from_slice(&[1])
-}
-
-fn recipient() -> Principal {
-    Principal::from_slice(&[2])
-}
 
 fn admin() -> Principal {
     Principal::from_slice(&[9])
@@ -139,8 +127,8 @@ impl Env {
             .with_controllers(vec![admin()])
             .deploy_to(&pic);
         let mut ledger = IcrcLedgerBuilder::new()
-            .with_initial_balance(payer(), 1_000_000_000_000)
-            .with_initial_balance(recipient(), RECIPIENT_BALANCE);
+            .with_initial_balance(payer(), INITIAL_BALANCE)
+            .with_initial_balance(recipient(), INITIAL_BALANCE);
         match ledger_subnet {
             LedgerSubnet::Same => {}
             LedgerSubnet::Another => {
@@ -871,7 +859,7 @@ fn assert_withdrawn_to_recipient(env: &Env, deal: &DealView, dispute_id: Dispute
     assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedSettled);
     assert_eq!(
         env.balance(recipient()),
-        RECIPIENT_BALANCE - deal.fees.dispute_reserve_per_party - 2 * lf + AMOUNT + unused
+        INITIAL_BALANCE - deal.fees.dispute_reserve_per_party - 2 * lf + AMOUNT + unused
             - unused / 2
             - 4 * lf
     );

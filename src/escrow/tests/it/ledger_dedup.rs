@@ -24,7 +24,7 @@ use escrow::{
         },
         results::{
             AcceptDealResult, CancelDealResult, ConsentDealResult, CreateDealResult, DealView,
-            GetDealResult, ReclaimDealResult, RejectDealResult,
+            ReclaimDealResult, RejectDealResult,
         },
     },
     ledger::TransferKey,
@@ -39,31 +39,14 @@ use pocket_ic::{PocketIc, PocketIcBuilder};
 use crate::utils::{
     icrc_ledger::{Account, IcrcLedger, IcrcLedgerBuilder},
     pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
+    setup::{admin, get_deal, payer, recipient, CREATION_FEE, INITIAL_BALANCE},
     unanswered::{self, land_as_escrow},
 };
 
 pub const AMOUNT: u128 = 1_000_000_000;
 
-const INITIAL_BALANCE: u128 = 1_000_000_000_000;
-
-/// Default creation fee on the test ledger: two of its `10_000`
-/// transfer fees.
-const CREATION_FEE: u128 = 20_000;
-
-pub fn payer() -> Principal {
-    Principal::from_slice(&[1])
-}
-
-pub fn recipient() -> Principal {
-    Principal::from_slice(&[2])
-}
-
 fn stranger() -> Principal {
     Principal::from_slice(&[5])
-}
-
-fn admin() -> Principal {
-    Principal::from_slice(&[200])
 }
 
 /// The escrow and a ledger on another subnet that runs first in each
@@ -157,16 +140,6 @@ pub fn create_bound(pic: &PocketIc, escrow: &PicCanister, ledger: &IcrcLedger) -
     create(pic, escrow, ledger, Some(recipient()), hours(1))
 }
 
-pub fn get_deal(escrow: &PicCanister, deal_id: u64) -> DealView {
-    let result: GetDealResult = escrow
-        .query(payer(), "get_deal", (deal_id,))
-        .expect("get_deal call");
-    match result {
-        GetDealResult::Ok(view) => *view,
-        GetDealResult::Err(e) => panic!("get_deal: {e:?}"),
-    }
-}
-
 fn claim(escrow: &PicCanister, tip: &DealView) -> AcceptDealResult {
     claim_as(escrow, tip, recipient())
 }
@@ -212,7 +185,7 @@ fn deal_account(escrow: &PicCanister, deal: &DealView) -> Account {
 }
 
 fn pending_transfer(escrow: &PicCanister, deal_id: u64) -> PendingTransfer {
-    get_deal(escrow, deal_id)
+    get_deal(escrow, payer(), deal_id)
         .pending_transfer
         .expect("the unanswered transfer is recorded")
 }
@@ -231,7 +204,7 @@ pub fn leave_unanswered(
         pic,
         escrow,
         ledger,
-        || get_deal(escrow, deal_id).pending_transfer,
+        || get_deal(escrow, payer(), deal_id).pending_transfer,
         wait,
         call,
     )
@@ -265,7 +238,7 @@ fn each_leg_carries_the_deal_memo_and_the_time_of_its_own_first_attempt() {
     );
     let payout_time = payout.created_at_time.expect("created_at_time");
     assert!(payout_time >= claimed_at, "{payout_time} < {claimed_at}");
-    assert_eq!(get_deal(&escrow, tip.id).pending_transfer, None);
+    assert_eq!(get_deal(&escrow, payer(), tip.id).pending_transfer, None);
 }
 
 #[test]
@@ -285,7 +258,10 @@ fn a_refund_that_landed_unanswered_is_paid_once_after_a_fee_change() {
     );
     assert_eq!(pending.leg, TransferLeg::RefundPayout);
     assert_eq!(pending.amount, AMOUNT - tip.fees.escrow_fee - old_fee);
-    assert_eq!(get_deal(&escrow, tip.id).status, DealStatus::Funded);
+    assert_eq!(
+        get_deal(&escrow, payer(), tip.id).status,
+        DealStatus::Funded
+    );
     land_as_escrow(&escrow, &ledger, &tip, &pending);
 
     // The fee changes before the retry: the escrow would now price the
@@ -294,7 +270,7 @@ fn a_refund_that_landed_unanswered_is_paid_once_after_a_fee_change() {
     let result = reclaim(&escrow, tip.id);
 
     assert!(matches!(result, ReclaimDealResult::Ok(_)), "{result:?}");
-    let refunded = get_deal(&escrow, tip.id);
+    let refunded = get_deal(&escrow, payer(), tip.id);
     assert_eq!(refunded.status, DealStatus::Refunded);
     assert_eq!(refunded.pending_transfer, None);
     assert_eq!(
@@ -330,7 +306,10 @@ fn a_leg_first_sent_late_in_the_deal_is_deduplicated_on_its_own_time() {
     let result = reclaim(&escrow, tip.id);
 
     assert!(matches!(result, ReclaimDealResult::Ok(_)), "{result:?}");
-    assert_eq!(get_deal(&escrow, tip.id).status, DealStatus::Refunded);
+    assert_eq!(
+        get_deal(&escrow, payer(), tip.id).status,
+        DealStatus::Refunded
+    );
     assert_eq!(
         ledger.balance_of_owner(payer()) - payer_before,
         pending.amount
@@ -364,7 +343,10 @@ fn a_consent_deposit_that_landed_unanswered_is_pulled_once() {
     let result = consent(&escrow, deal.id);
 
     assert!(matches!(result, ConsentDealResult::Ok(_)), "{result:?}");
-    assert_eq!(get_deal(&escrow, deal.id).status, DealStatus::Funded);
+    assert_eq!(
+        get_deal(&escrow, payer(), deal.id).status,
+        DealStatus::Funded
+    );
     assert_eq!(
         recipient_before - ledger.balance_of_owner(recipient()),
         reserve + ledger.fee
@@ -395,7 +377,10 @@ fn the_expiry_sweep_and_reclaim_share_the_recorded_tip_refund() {
     let result = reclaim(&escrow, tip.id);
 
     assert!(matches!(result, ReclaimDealResult::Ok(_)), "{result:?}");
-    assert_eq!(get_deal(&escrow, tip.id).status, DealStatus::Refunded);
+    assert_eq!(
+        get_deal(&escrow, payer(), tip.id).status,
+        DealStatus::Refunded
+    );
     assert_eq!(ledger.balance_of_owner(payer()), payer_after_refund);
 }
 
@@ -434,7 +419,7 @@ fn an_unanswered_leg_that_never_landed_does_not_block_another_one() {
         .expect("cancel_deal call");
 
     assert!(matches!(result, CancelDealResult::Ok(_)), "{result:?}");
-    let cancelled = get_deal(&escrow, deal.id);
+    let cancelled = get_deal(&escrow, payer(), deal.id);
     assert_eq!(cancelled.status, DealStatus::Cancelled);
     assert_eq!(cancelled.pending_transfer, None);
     assert_eq!(
@@ -464,7 +449,10 @@ fn a_retry_past_the_window_sends_anew_when_the_balance_shows_nothing_left() {
     let result = reclaim(&escrow, tip.id);
 
     assert!(matches!(result, ReclaimDealResult::Ok(_)), "{result:?}");
-    assert_eq!(get_deal(&escrow, tip.id).status, DealStatus::Refunded);
+    assert_eq!(
+        get_deal(&escrow, payer(), tip.id).status,
+        DealStatus::Refunded
+    );
     assert_eq!(
         ledger.balance_of_owner(payer()) - payer_before,
         pending.amount
@@ -515,7 +503,7 @@ fn an_unanswered_tip_claim_is_retried_by_its_claimer_and_refused_to_anyone_else(
     assert_eq!(pending.leg, TransferLeg::SettlementPayout);
     assert_eq!(pending.to.owner, recipient());
     // The claimer is bound only with a payout that landed.
-    let in_flight = get_deal(&escrow, tip.id);
+    let in_flight = get_deal(&escrow, payer(), tip.id);
     assert_eq!(in_flight.status, DealStatus::Funded);
     assert_eq!(in_flight.recipient, None);
 
@@ -529,14 +517,14 @@ fn an_unanswered_tip_claim_is_retried_by_its_claimer_and_refused_to_anyone_else(
         "{hijack:?}"
     );
     assert_eq!(
-        get_deal(&escrow, tip.id).pending_transfer,
+        get_deal(&escrow, payer(), tip.id).pending_transfer,
         Some(pending.clone())
     );
 
     let retried = claim(&escrow, &tip);
 
     assert!(matches!(retried, AcceptDealResult::Ok(_)), "{retried:?}");
-    let settled = get_deal(&escrow, tip.id);
+    let settled = get_deal(&escrow, payer(), tip.id);
     assert_eq!(settled.status, DealStatus::Settled);
     assert_eq!(settled.recipient, Some(recipient()));
     assert_eq!(settled.pending_transfer, None);
@@ -573,7 +561,7 @@ fn a_tip_claim_that_landed_unanswered_is_paid_once() {
     let retried = claim(&escrow, &tip);
 
     assert!(matches!(retried, AcceptDealResult::Ok(_)), "{retried:?}");
-    let settled = get_deal(&escrow, tip.id);
+    let settled = get_deal(&escrow, payer(), tip.id);
     assert_eq!(settled.status, DealStatus::Settled);
     assert_eq!(settled.recipient, Some(recipient()));
     assert_eq!(
@@ -606,7 +594,7 @@ fn the_expiry_sweep_pays_an_unanswered_tip_claim_to_its_claimer() {
     // than refunding the tip.
     pass(&pic, hours(2));
 
-    let settled = get_deal(&escrow, tip.id);
+    let settled = get_deal(&escrow, payer(), tip.id);
     assert_eq!(settled.status, DealStatus::Settled);
     assert_eq!(settled.recipient, Some(recipient()));
     assert_eq!(
@@ -648,7 +636,7 @@ fn lose_consent_reply(pic: &PocketIc, escrow: &PicCanister, ledger: &IcrcLedger,
     );
     assert_eq!(pending.leg, TransferLeg::CounterpartyDeposit);
     land_as_escrow(escrow, ledger, deal, &pending);
-    let unrecorded = get_deal(escrow, deal.id);
+    let unrecorded = get_deal(escrow, payer(), deal.id);
     assert_eq!(unrecorded.status, DealStatus::Created);
     assert_eq!(unrecorded.recipient_consent, Consent::Pending);
 }
@@ -665,7 +653,7 @@ fn a_cancel_returns_a_consent_deposit_whose_reply_was_lost() {
     let result = cancel(&escrow, payer(), deal.id);
 
     assert!(matches!(result, CancelDealResult::Ok(_)), "{result:?}");
-    let cancelled = get_deal(&escrow, deal.id);
+    let cancelled = get_deal(&escrow, payer(), deal.id);
     assert_eq!(cancelled.status, DealStatus::Cancelled);
     assert_eq!(cancelled.pending_transfer, None);
     assert_eq!(cancelled.pending_payout, None);
@@ -700,7 +688,7 @@ fn a_reject_after_expiry_returns_a_consent_deposit_whose_reply_was_lost() {
     let result = reject(&escrow, recipient(), deal.id);
 
     assert!(matches!(result, RejectDealResult::Ok(_)), "{result:?}");
-    let rejected = get_deal(&escrow, deal.id);
+    let rejected = get_deal(&escrow, payer(), deal.id);
     assert_eq!(rejected.status, DealStatus::Rejected);
     assert_eq!(rejected.recipient_consent, Consent::Rejected);
     assert_eq!(
@@ -731,7 +719,7 @@ fn a_cancel_retried_after_a_partial_refund_returns_the_payer_deposit_once() {
     let result = cancel(&escrow, payer(), deal.id);
 
     assert!(matches!(result, CancelDealResult::Err(_)), "{result:?}");
-    let half_done = get_deal(&escrow, deal.id);
+    let half_done = get_deal(&escrow, payer(), deal.id);
     assert_eq!(half_done.status, DealStatus::Created);
     assert_eq!(
         half_done
@@ -763,7 +751,7 @@ fn a_cancel_retried_after_a_partial_refund_returns_the_payer_deposit_once() {
     let result = cancel(&escrow, recipient(), deal.id);
 
     assert!(matches!(result, CancelDealResult::Ok(_)), "{result:?}");
-    let cancelled = get_deal(&escrow, deal.id);
+    let cancelled = get_deal(&escrow, payer(), deal.id);
     assert_eq!(cancelled.status, DealStatus::Cancelled);
     assert_eq!(cancelled.pending_payout, None);
     assert_eq!(cancelled.pending_transfer, None);
@@ -781,7 +769,7 @@ fn a_cancel_retried_after_a_partial_refund_returns_the_payer_deposit_once() {
     let again = cancel(&escrow, payer(), deal.id);
 
     assert!(matches!(again, CancelDealResult::Ok(_)), "{again:?}");
-    let still = get_deal(&escrow, deal.id);
+    let still = get_deal(&escrow, payer(), deal.id);
     assert_eq!(still.status, DealStatus::Cancelled);
     assert_eq!(still.updated_at_ns, cancelled.updated_at_ns);
     assert_eq!(

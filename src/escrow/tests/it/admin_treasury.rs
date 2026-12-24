@@ -18,7 +18,7 @@ use escrow::{
             },
         },
         deals::{
-            params::{AcceptDealArgs, CreateDealArgs},
+            params::AcceptDealArgs,
             results::{AcceptDealResult, CreateDealResult, DealView},
         },
     },
@@ -29,41 +29,11 @@ use pocket_ic::PocketIc;
 use crate::utils::{
     icrc_ledger::{IcrcLedger, IcrcLedgerBuilder},
     pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
+    setup::{admin, bound_deal_args, claimer, escrow_and_ledger, payer, tip_args, CREATION_FEE},
 };
-
-const CREATION_FEE: u128 = 20_000;
-
-fn admin() -> Principal {
-    Principal::from_slice(&[200])
-}
-
-fn payer() -> Principal {
-    Principal::from_slice(&[1])
-}
-
-fn recipient() -> Principal {
-    Principal::from_slice(&[2])
-}
-
-fn claimer() -> Principal {
-    Principal::from_slice(&[3])
-}
 
 fn drain_target() -> Principal {
     Principal::from_slice(&[210])
-}
-
-fn setup() -> (Arc<PocketIc>, PicCanister, IcrcLedger) {
-    let pic = Arc::new(PocketIc::new());
-    let escrow = PicCanisterBuilder::new("escrow")
-        .with_controllers(vec![admin()])
-        .deploy_to(&pic);
-    let ledger = IcrcLedgerBuilder::new()
-        .with_initial_balance(payer(), 1_000_000_000_000)
-        .with_initial_balance(recipient(), 1_000_000_000_000)
-        .deploy_to(&pic);
-    ledger.allow_in(&escrow, admin());
-    (pic, escrow, ledger)
 }
 
 /// Returns the canonical treasury subaccount (mirrors
@@ -98,17 +68,7 @@ fn create_3a_bound(
         escrow.canister_id(),
         amount + amount / 40 + CREATION_FEE + 2 * lf + 1,
     );
-    let args = CreateDealArgs {
-        amount,
-        asset: Asset::Icrc(ledger.principal()),
-        expires_at_ns,
-        payer: Some(payer()),
-        recipient: Some(recipient()),
-        title: None,
-        note: None,
-        panel_size: None,
-        expiry_policy: None,
-    };
+    let args = bound_deal_args(ledger, amount, expires_at_ns);
     let result: CreateDealResult = escrow
         .update(payer(), "create_deal", (args,))
         .expect("create_deal call");
@@ -136,7 +96,7 @@ fn admin_treasury_balance(escrow: &PicCanister, caller: Principal, ledger: Princ
 
 #[test]
 fn creation_fee_lands_in_treasury_on_3a_create() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let amount: u128 = 1_000_000_000;
 
     let treasury_pre = ledger.balance_of_subaccount(escrow.canister_id(), treasury_subaccount());
@@ -177,17 +137,7 @@ fn creation_fee_follows_the_ledger_fee_on_a_bound_create() {
         escrow.canister_id(),
         amount + amount / 40 + creation_fee + 2 * ledger_fee + 1,
     );
-    let args = CreateDealArgs {
-        amount,
-        asset: Asset::Icrc(ledger.principal()),
-        expires_at_ns: far_future(&pic),
-        payer: Some(payer()),
-        recipient: Some(recipient()),
-        title: None,
-        note: None,
-        panel_size: None,
-        expiry_policy: None,
-    };
+    let args = bound_deal_args(&ledger, amount, far_future(&pic));
 
     let result: CreateDealResult = escrow
         .update(payer(), "create_deal", (args,))
@@ -206,7 +156,7 @@ fn creation_fee_follows_the_ledger_fee_on_a_bound_create() {
 
 #[test]
 fn admin_treasury_balance_returns_live_balance() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let amount: u128 = 1_000_000_000;
 
     // Two bound deals → treasury accumulates `2 * CREATION_FEE`.
@@ -223,7 +173,7 @@ fn admin_treasury_balance_returns_live_balance() {
 
 #[test]
 fn admin_treasury_balance_rejects_non_controller() {
-    let (_pic, escrow, ledger) = setup();
+    let (_pic, escrow, ledger) = escrow_and_ledger();
     // Non-controller principal: the payer test principal, definitely
     // not in the controllers list (we only added `admin()` above).
     let result: Result<AdminTreasuryBalanceResult, String> = escrow.update(
@@ -242,7 +192,7 @@ fn admin_treasury_balance_rejects_non_controller() {
 
 #[test]
 fn admin_treasury_withdraw_drains_to_destination() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let amount: u128 = 1_000_000_000;
     let lf = ledger.fee;
 
@@ -310,7 +260,7 @@ fn withdrawn_block(result: AdminTreasuryWithdrawResult) -> u128 {
 
 #[test]
 fn admin_treasury_withdraw_retried_with_the_same_time_pays_once() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let lf = ledger.fee;
     let _ = create_3a_bound(&escrow, &ledger, 1_000_000_000, far_future(&pic));
     let _ = create_3a_bound(&escrow, &ledger, 1_000_000_000, far_future(&pic));
@@ -345,7 +295,7 @@ fn admin_treasury_withdraw_retried_with_the_same_time_pays_once() {
 
 #[test]
 fn admin_treasury_withdraw_rejects_non_controller() {
-    let (_pic, escrow, ledger) = setup();
+    let (_pic, escrow, ledger) = escrow_and_ledger();
     let result: Result<AdminTreasuryWithdrawResult, String> = escrow.update(
         payer(),
         "admin_treasury_withdraw",
@@ -374,17 +324,7 @@ const TIP_AMOUNT: u128 = 1_000_000_000;
 /// no creation fee, so the treasury only sees what the collection moves.
 fn create_tip(pic: &PocketIc, escrow: &PicCanister, ledger: &IcrcLedger) -> DealView {
     ledger.approve(payer(), escrow.canister_id(), TIP_AMOUNT + ledger.fee);
-    let args = CreateDealArgs {
-        amount: TIP_AMOUNT,
-        asset: Asset::Icrc(ledger.principal()),
-        expires_at_ns: far_future(pic),
-        payer: None,
-        recipient: None,
-        title: None,
-        note: None,
-        panel_size: None,
-        expiry_policy: None,
-    };
+    let args = tip_args(ledger, TIP_AMOUNT, far_future(pic));
     let result: CreateDealResult = escrow
         .update(payer(), "create_deal", (args,))
         .expect("create_deal call");
@@ -447,7 +387,7 @@ fn collect(escrow: &PicCanister, limit: u32) -> EscrowFeeCollection {
 
 #[test]
 fn admin_collect_escrow_fees_moves_a_settled_deal_fee_to_the_treasury() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let tip = settled_tip(&pic, &escrow, &ledger);
 
     let collection = collect(&escrow, 50);
@@ -475,7 +415,7 @@ fn admin_collect_escrow_fees_moves_a_settled_deal_fee_to_the_treasury() {
 
 #[test]
 fn admin_collect_escrow_fees_twice_moves_nothing_more() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let tip = settled_tip(&pic, &escrow, &ledger);
     let _ = collect(&escrow, 50);
     let treasury_after_first = treasury_balance(&escrow, &ledger);
@@ -491,7 +431,7 @@ fn admin_collect_escrow_fees_twice_moves_nothing_more() {
 
 #[test]
 fn admin_collect_escrow_fees_skips_deals_that_are_not_concluded() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let funded_tip = create_tip(&pic, &escrow, &ledger);
     let created = create_3a_bound(&escrow, &ledger, TIP_AMOUNT, far_future(&pic));
     let funded_before = deal_balance(&escrow, &ledger, &funded_tip);
@@ -509,7 +449,7 @@ fn admin_collect_escrow_fees_skips_deals_that_are_not_concluded() {
 
 #[test]
 fn admin_collect_escrow_fees_pays_each_ledger_treasury() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let other = IcrcLedgerBuilder::new()
         .with_transfer_fee(1_000)
         .with_initial_balance(payer(), 1_000_000_000_000)
@@ -535,7 +475,7 @@ fn admin_collect_escrow_fees_pays_each_ledger_treasury() {
 
 #[test]
 fn admin_collect_escrow_fees_takes_deals_in_bounded_batches() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let tips: Vec<DealView> = (0..3)
         .map(|_| settled_tip(&pic, &escrow, &ledger))
         .collect();
@@ -561,7 +501,7 @@ fn admin_collect_escrow_fees_takes_deals_in_bounded_batches() {
 
 #[test]
 fn admin_collect_escrow_fees_rejects_non_controller() {
-    let (_pic, escrow, _ledger) = setup();
+    let (_pic, escrow, _ledger) = escrow_and_ledger();
     let err = try_collect(&escrow, payer(), 50)
         .expect_err("non-controller call must be rejected by guard");
     assert!(

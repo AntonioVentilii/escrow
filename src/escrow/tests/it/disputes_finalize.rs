@@ -13,30 +13,20 @@
 //! - `DisputeNotFound` on unknown id.
 //! - Anonymous caller blocked by guard.
 
-use std::sync::Arc;
-
 use candid::Principal;
 use escrow::api::{
     deals::errors::EscrowError,
     disputes::{params::FinalizeDisputeArgs, results::FinalizeDisputeResult},
 };
-use pocket_ic::PocketIc;
 
-use crate::utils::pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait};
-
-fn user(id: u8) -> Principal {
-    Principal::from_slice(&[id])
-}
-
-fn setup() -> (Arc<PocketIc>, PicCanister) {
-    let pic = Arc::new(PocketIc::new());
-    let escrow = PicCanisterBuilder::new("escrow").deploy_to(&pic);
-    (pic, escrow)
-}
+use crate::utils::{
+    pic_canister::PicCanisterTrait,
+    setup::{escrow_alone, user},
+};
 
 #[test]
 fn finalize_dispute_returns_dispute_not_found() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let result: FinalizeDisputeResult = escrow
         .update(
             user(1),
@@ -54,7 +44,7 @@ fn finalize_dispute_returns_dispute_not_found() {
 
 #[test]
 fn finalize_dispute_anonymous_caller_blocked() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let result: Result<FinalizeDisputeResult, String> = escrow.update(
         Principal::anonymous(),
         "finalize_dispute",

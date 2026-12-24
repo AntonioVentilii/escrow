@@ -5,8 +5,6 @@
 //! can self-opt-out (`deregister_arbitrator`); status moderation is
 //! admin-only (`admin_set_arbitrator_status`); reads are public.
 
-use std::sync::Arc;
-
 use candid::Principal;
 use escrow::{
     api::{
@@ -19,27 +17,11 @@ use escrow::{
     },
     types::arbitrator::{ArbitratorProfile, ArbitratorStatus},
 };
-use pocket_ic::PocketIc;
 
-use crate::utils::pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait};
-
-fn user(id: u8) -> Principal {
-    Principal::from_slice(&[id])
-}
-
-fn admin() -> Principal {
-    user(200)
-}
-
-/// Spins up a fresh canister with `admin()` as a controller. All admin
-/// endpoints in these tests are called through that principal.
-fn setup() -> (Arc<PocketIc>, PicCanister) {
-    let pic = Arc::new(PocketIc::new());
-    let escrow = PicCanisterBuilder::new("escrow")
-        .with_controllers(vec![admin()])
-        .deploy_to(&pic);
-    (pic, escrow)
-}
+use crate::utils::{
+    pic_canister::{PicCanister, PicCanisterTrait},
+    setup::{admin, escrow_alone, user},
+};
 
 fn admin_register(escrow: &PicCanister, target: Principal) -> AdminRegisterArbitratorResult {
     escrow
@@ -94,7 +76,7 @@ fn list(
 
 #[test]
 fn admin_register_creates_active_profile() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let target = user(1);
 
     let result = admin_register(&escrow, target);
@@ -110,7 +92,7 @@ fn admin_register_creates_active_profile() {
 
 #[test]
 fn admin_register_is_idempotent() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let target = user(2);
 
     let first = match admin_register(&escrow, target) {
@@ -130,7 +112,7 @@ fn admin_register_is_idempotent() {
 
 #[test]
 fn admin_register_reactivates_deregistered() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let target = user(3);
     admin_register(&escrow, target);
     deregister(&escrow, target);
@@ -148,7 +130,7 @@ fn admin_register_reactivates_deregistered() {
 
 #[test]
 fn admin_register_rejects_non_controller_caller() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let stranger = user(99);
 
     let result: Result<AdminRegisterArbitratorResult, String> = escrow.update(
@@ -162,7 +144,7 @@ fn admin_register_rejects_non_controller_caller() {
 
 #[test]
 fn admin_register_rejects_anonymous_target() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let result = admin_register(&escrow, Principal::anonymous());
     match result {
         AdminRegisterArbitratorResult::Err(EscrowError::AnonymousParty) => {}
@@ -172,7 +154,7 @@ fn admin_register_rejects_anonymous_target() {
 
 #[test]
 fn admin_register_rejects_canister_self() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let canister_id = escrow.canister_id();
     let result = admin_register(&escrow, canister_id);
     match result {
@@ -187,7 +169,7 @@ fn admin_register_rejects_canister_self() {
 
 #[test]
 fn admin_set_status_returns_not_found_for_unregistered() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let result = admin_set_status(&escrow, user(40), ArbitratorStatus::Suspended);
     match result {
         AdminSetArbitratorStatusResult::Err(EscrowError::NotFound) => {}
@@ -197,7 +179,7 @@ fn admin_set_status_returns_not_found_for_unregistered() {
 
 #[test]
 fn admin_set_status_supports_all_transitions() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let target = user(41);
     admin_register(&escrow, target);
 
@@ -218,7 +200,7 @@ fn admin_set_status_supports_all_transitions() {
 
 #[test]
 fn admin_set_status_rejects_non_controller_caller() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let stranger = user(98);
     let result: Result<AdminSetArbitratorStatusResult, String> = escrow.update(
         stranger,
@@ -236,7 +218,7 @@ fn admin_set_status_rejects_non_controller_caller() {
 
 #[test]
 fn deregister_unregistered_returns_not_found() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let result = deregister(&escrow, user(50));
     match result {
         DeregisterArbitratorResult::Err(EscrowError::NotFound) => {}
@@ -246,7 +228,7 @@ fn deregister_unregistered_returns_not_found() {
 
 #[test]
 fn deregister_is_idempotent() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let target = user(51);
     admin_register(&escrow, target);
 
@@ -264,7 +246,7 @@ fn deregister_is_idempotent() {
 
 #[test]
 fn deregister_anonymous_caller_blocked() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let result: Result<DeregisterArbitratorResult, String> =
         escrow.update(Principal::anonymous(), "deregister_arbitrator", ());
     let err = result.expect_err("anonymous should be rejected by guard");
@@ -278,7 +260,7 @@ fn deregister_anonymous_caller_blocked() {
 
 #[test]
 fn get_returns_registered_profile() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let target = user(60);
     admin_register(&escrow, target);
 
@@ -290,13 +272,13 @@ fn get_returns_registered_profile() {
 
 #[test]
 fn get_returns_none_for_unregistered() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     assert!(get(&escrow, user(70), user(71)).is_none());
 }
 
 #[test]
 fn list_returns_registered_arbitrators() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     for i in 80..85_u8 {
         admin_register(&escrow, user(i));
     }
@@ -306,7 +288,7 @@ fn list_returns_registered_arbitrators() {
 
 #[test]
 fn list_filters_by_status() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let active = user(90);
     let to_suspend = user(91);
     admin_register(&escrow, active);

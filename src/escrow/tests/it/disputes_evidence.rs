@@ -6,26 +6,16 @@
 //! → `open_dispute` → `submit_evidence`, which in turn needs an actual
 //! ledger for the funding step. That end-to-end flow lands in step 7.
 
-use std::sync::Arc;
-
 use candid::Principal;
 use escrow::api::{
     deals::errors::EscrowError,
     disputes::{params::SubmitEvidenceArgs, results::SubmitEvidenceResult},
 };
-use pocket_ic::PocketIc;
 
-use crate::utils::pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait};
-
-fn user(id: u8) -> Principal {
-    Principal::from_slice(&[id])
-}
-
-fn setup() -> (Arc<PocketIc>, PicCanister) {
-    let pic = Arc::new(PocketIc::new());
-    let escrow = PicCanisterBuilder::new("escrow").deploy_to(&pic);
-    (pic, escrow)
-}
+use crate::utils::{
+    pic_canister::{PicCanister, PicCanisterTrait},
+    setup::{escrow_alone, user},
+};
 
 fn try_submit(
     escrow: &PicCanister,
@@ -39,7 +29,7 @@ fn try_submit(
 
 #[test]
 fn submit_evidence_returns_dispute_not_found() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let result = try_submit(
         &escrow,
         user(1),
@@ -58,7 +48,7 @@ fn submit_evidence_returns_dispute_not_found() {
 
 #[test]
 fn submit_evidence_rejects_empty_payload_at_canister_boundary() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     // Even before reaching the dispute-not-found check, the validator
     // rejects empty evidence with `ValidationError`. This exercises the
     // canister-boundary length / shape validation end-to-end.
@@ -80,7 +70,7 @@ fn submit_evidence_rejects_empty_payload_at_canister_boundary() {
 
 #[test]
 fn submit_evidence_rejects_url_without_hash() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let result = try_submit(
         &escrow,
         user(1),
@@ -101,7 +91,7 @@ fn submit_evidence_rejects_url_without_hash() {
 
 #[test]
 fn submit_evidence_rejects_short_hash() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let result = try_submit(
         &escrow,
         user(1),
@@ -122,7 +112,7 @@ fn submit_evidence_rejects_short_hash() {
 
 #[test]
 fn submit_evidence_rejects_oversized_note() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let huge = "x".repeat(5000);
     let result = try_submit(
         &escrow,
@@ -144,7 +134,7 @@ fn submit_evidence_rejects_oversized_note() {
 
 #[test]
 fn submit_evidence_rejects_oversized_artefact_url() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     // 3000-byte URL exceeds the 2 KiB cap. Use a typed
     // `EvidenceTooLarge` variant matching the note-overflow shape
     // so callers can pattern-match all evidence size violations
@@ -171,7 +161,7 @@ fn submit_evidence_rejects_oversized_artefact_url() {
 
 #[test]
 fn submit_evidence_anonymous_caller_blocked() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let result: Result<SubmitEvidenceResult, String> = escrow.update(
         Principal::anonymous(),
         "submit_evidence",

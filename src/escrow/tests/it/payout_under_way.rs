@@ -13,12 +13,11 @@ use escrow::{
 };
 
 use crate::{
-    ledger_dedup::{
-        consent, create_bound, get_deal, leave_unanswered, payer, recipient, setup, AMOUNT,
-    },
+    ledger_dedup::{consent, create_bound, leave_unanswered, setup, AMOUNT},
     utils::{
         icrc_ledger::IcrcLedger,
         pic_canister::{PicCanister, PicCanisterTrait},
+        setup::{get_deal, payer, recipient},
         unanswered::land_as_escrow,
     },
 };
@@ -83,7 +82,7 @@ fn the_outcome_stands(endpoint: &str, other: &str, leg: TransferLeg, outcome: &D
     let repeated = sign(&escrow, payer(), endpoint, deal.id);
 
     assert!(matches!(repeated, SignDealResult::Ok(_)), "{repeated:?}");
-    let ended = get_deal(&escrow, deal.id);
+    let ended = get_deal(&escrow, payer(), deal.id);
     assert_eq!(&ended.status, outcome);
     assert_eq!(ended.pending_transfer, None);
     let after = balances(&ledger);
