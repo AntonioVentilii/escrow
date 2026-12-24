@@ -262,7 +262,7 @@ pub fn next_dispute_batch(limit: u32, due: impl Fn(&Dispute) -> bool) -> Vec<Dis
 /// the struct.  After `build` returns, the deal's `id` field is forcibly set
 /// to the allocated value (belt-and-suspenders) before insertion.
 pub fn insert_new_deal(build: impl FnOnce(DealId) -> Deal) -> Deal {
-    let deal_id = allocate_deal_id();
+    let deal_id = NEXT_DEAL_ID.with(allocate_id);
     let mut deal = build(deal_id);
     deal.id = deal_id;
     DEALS.with(|d| d.borrow_mut().insert(deal_id, deal.clone()));
@@ -368,13 +368,12 @@ pub fn reliability_counts(principal: Principal) -> ReliabilityCounts {
     RELIABILITY.with(|r| r.borrow().get(&principal).unwrap_or_default())
 }
 
-fn allocate_deal_id() -> DealId {
-    NEXT_DEAL_ID.with(|id| {
-        let mut id = id.borrow_mut();
-        let current = *id.get();
-        id.set(current.checked_add(1).expect("DealId overflow"));
-        current
-    })
+/// Hands out the id `next` holds and moves it to the following one.
+fn allocate_id(next: &RefCell<StableCell<u64, StableMemory>>) -> u64 {
+    let mut next = next.borrow_mut();
+    let id = *next.get();
+    next.set(id.checked_add(1).unwrap_or_else(|| trap("no id left")));
+    id
 }
 
 // --- Dispute storage ---
@@ -388,7 +387,7 @@ fn allocate_deal_id() -> DealId {
 /// is forcibly set to the allocated value before insertion (matches the
 /// `insert_new_deal` belt-and-suspenders pattern).
 pub fn insert_new_dispute(build: impl FnOnce(DisputeId) -> Dispute) -> Dispute {
-    let dispute_id = allocate_dispute_id();
+    let dispute_id = NEXT_DISPUTE_ID.with(allocate_id);
     let mut dispute = build(dispute_id);
     dispute.id = dispute_id;
     DISPUTES.with(|d| d.borrow_mut().insert(dispute_id, dispute.clone()));
@@ -426,15 +425,6 @@ pub fn dispute_ids_of(principal: Principal) -> Vec<DisputeId> {
             .keys_range(keys_of(principal))
             .map(|(_, dispute_id)| dispute_id)
             .collect()
-    })
-}
-
-fn allocate_dispute_id() -> DisputeId {
-    NEXT_DISPUTE_ID.with(|id| {
-        let mut id = id.borrow_mut();
-        let current = *id.get();
-        id.set(current.checked_add(1).expect("DisputeId overflow"));
-        current
     })
 }
 
