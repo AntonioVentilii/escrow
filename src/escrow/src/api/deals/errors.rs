@@ -107,10 +107,11 @@ pub enum EscrowError {
     /// the configured arbitration fee plus the per-arbitrator ICRC-1
     /// ledger fees. Tiny deals are not disputable.
     AmountTooSmallForArbitration { min: u128 },
-    /// `create_deal` was called with an `amount` too small to
-    /// cover the escrow fee + per-arbitrator ledger fees + the
-    /// full dispute reserve, leaving zero or negative remainder
-    /// for the recipient. The `min` field carries the **smallest
+    /// `create_deal` was called with an `amount` too small to leave
+    /// something to pay out once the costs of the deal are taken: the
+    /// escrow fee and one ledger fee or, when it is more, what a dispute
+    /// on a bound deal takes (both reserves and one ledger fee per
+    /// arbitrator plus one). The `min` field carries the **smallest
     /// acceptable amount** (i.e. one more than the rejected floor)
     /// so callers can retry with the reported value directly.
     /// Same convention as `AmountTooSmallForArbitration`.

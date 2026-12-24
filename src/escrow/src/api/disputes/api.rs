@@ -95,7 +95,8 @@ pub async fn finalize_dispute(
 /// same outcome, the dispute resolves with
 /// `DisputeOutcome::Withdrawn { agreed }`, the deal moves to
 /// `ArbitratedSettled` / `ArbitratedRefunded`, and arbitrators receive
-/// a reduced fee (`DisputeConfig::withdraw_fee_pct`). When a payout of
+/// a reduced fee (`withdraw_fee_pct` in the deal's `fees`, fixed when the
+/// deal was created). When a payout of
 /// that agreement fails, calling again finishes it, also after the
 /// Evidence phase.
 #[update(guard = "caller_is_not_anonymous")]
