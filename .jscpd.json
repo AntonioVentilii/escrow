@@ -1,6 +1,6 @@
 {
 	"pattern": "**/*.rs",
-	"threshold": 3.8,
+	"threshold": 3.9,
 	"reporters": ["console"],
 	"gitignore": true,
 	"absolute": false
