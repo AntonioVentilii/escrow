@@ -146,10 +146,10 @@ type ArbitratorProfile = record {
 // ```
 //
 // `Suspended` and `Deregistered` arbitrators cannot be selected for
-// new disputes, but in-flight assignments are honoured: a non-vote
-// from a non-Active panel member counts as `Vote::Abstain` at
-// finalize time. Both statuses are recoverable: admin can flip the
-// arbitrator back to `Active` via `admin_set_arbitrator_status`, and
+// new disputes. On a dispute they already sit on, a vote they cast
+// stands and is paid, but they can cast no other: a seat without a vote
+// goes to another arbitrator if the round ends without a majority. Both statuses are recoverable:
+// admin can flip the arbitrator back to `Active` via `admin_set_arbitrator_status`, and
 // an `admin_register_arbitrator` call on a `Deregistered` profile
 // reactivates it (idempotent).
 type ArbitratorStatus = variant { Deregistered; Active; Suspended };
@@ -346,8 +346,9 @@ type DealFees = record {
 	// Ledger `icrc1_fee` value at create time, in the deal's token.
 	//
 	// Amounts are never computed from it: every transfer asks the ledger
-	// for its fee and takes it out of the amount it sends, so if the fee
-	// changes the party receiving the transfer absorbs the difference;
+	// for its fee, which comes out of what a party receives, so if the fee
+	// changes that party absorbs the difference. In a dispute the
+	// prevailing party bears the fees of the panel's transfers too;
 	// `escrow_fee` is unaffected. It says what the parties were shown,
 	// and whether a cancel or a reject sends the recipient's reserve back:
 	// not when the reserve did not cover this fee.
@@ -1297,8 +1298,9 @@ service : () -> {
 	create_deal : (CreateDealArgs) -> (AcceptDealResult);
 	// Self-deregisters the caller's arbitrator profile. Opt-out is a
 	// fundamental right that doesn't require admin intervention. The
-	// status flips to `Deregistered`; in-flight assignments are honoured
-	// (a non-vote then counts as `Vote::Abstain` at finalize time).
+	// status flips to `Deregistered`. On a dispute the caller already sits
+	// on, a vote already cast stands and is paid, but no other can be cast:
+	// vote before leaving.
 	//
 	// To re-enter the pool the caller must be re-registered by an admin
 	// via `admin_register_arbitrator`: the curated registration model
