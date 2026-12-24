@@ -352,11 +352,11 @@ All three are gated by `caller_is_controller`. Non-controller callers are reject
 | `api/arbitrators/results.rs` | Public arbitrator result types                                                                                                                                   |
 | `api/icrc7/api.rs`           | ICRC-7 NFT standard query/update endpoints + ICRC-10 supported standards                                                                                         |
 | `api/admin/api.rs`           | Controller-only admin endpoints (`config`, `update_config`, arbitrator registry, treasury balance / withdraw, `admin_collect_escrow_fees`)                       |
-| `services/deals.rs`          | Core deal business logic (create, accept, reclaim, cancel, consent, reject, sign) + shared `record_signature_and_dispatch` helper + create-time deposit fan-out  |
+| `services/deals/`            | Deal flows, one module per step: create, consent, signing (with the claim of a tip), expired, payout, termination, fees, queries                                 |
 | `services/disputes/`         | Dispute lifecycle, one module per step: opening, evidence, voting, panel, fees, payout, finalize (with the auto-finalize sweep), withdrawal, queries             |
 | `services/arbitrators.rs`    | Arbitrator registry service (register / deregister / get / list)                                                                                                 |
 | `services/admin.rs`          | Controller-only treasury wrappers (`treasury_balance`, `treasury_withdraw`, `collect_escrow_fees`) for the canister-owned treasury subaccount                    |
-| `services/expiry.rs`         | The expiry sweep: takes the expired deals in turn and has `services/deals.rs` end each one. Skips `Disputed`.                                                    |
+| `services/expiry.rs`         | The expiry sweep: takes the expired deals in turn and has `services/deals/` end each one. Skips `Disputed`.                                                      |
 | `services/housekeeping.rs`   | Two repeating timers: expiry sweep (every 5 min) + dispute auto-finalize (every 5 min), with independent re-entrancy guards                                      |
 | `services/icrc7.rs`          | ICRC-7 service logic (token metadata, ownership, pagination, transfer rejection)                                                                                 |
 | `services/reliability.rs`    | Reliability score as payer or recipient, and the open-deal limits `create_deal` applies (lower for principals without a score)                                   |
