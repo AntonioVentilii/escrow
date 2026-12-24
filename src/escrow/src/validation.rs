@@ -503,8 +503,8 @@ pub fn validate_can_cancel(deal: &Deal, caller: Principal) -> Result<bool, Escro
 
 /// Validates that the caller can consent to a deal.
 ///
-/// Consent is allowed in `Created` or `Funded` states (a counterparty may
-/// consent after the other party has already funded).
+/// Consent is allowed in `Created`, and in `Funded` as a repeat: a deal is
+/// `Funded` only with both consents.
 ///
 /// A first consent on an expired `Created` deal is rejected with
 /// `Expired`: it would fund a deal that is already past its deadline,
