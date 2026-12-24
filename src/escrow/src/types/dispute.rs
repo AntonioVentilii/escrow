@@ -81,6 +81,31 @@ pub struct PanelMember {
     pub payout_ledger_fee: Option<u128>,
 }
 
+impl PanelMember {
+    /// A seat just given to `principal`: no vote, nothing paid.
+    #[must_use]
+    pub const fn new(principal: Principal) -> Self {
+        Self {
+            principal,
+            vote: None,
+            paid_at_ns: None,
+            payout_tx: None,
+            payout_ledger_fee: None,
+        }
+    }
+}
+
+/// Who opens a dispute, which decides whether the deal's expiry matters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisputeOpening {
+    /// A party, with `open_dispute` or a signature that makes the tally
+    /// mixed. Only before expiry: past it the deal's expiry policy decides,
+    /// and a party racing the sweep could override it.
+    ByParty,
+    /// The expiry sweep, dispatching an expired deal.
+    AtExpiry,
+}
+
 /// Outcome of a resolved dispute. Set on the `Dispute` record at finalize
 /// time. The mapping to `DealStatus` is:
 ///

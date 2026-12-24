@@ -11,7 +11,11 @@ use super::{
         GetPublicDisputeResult, OpenDisputeResult, SubmitEvidenceResult, WithdrawDisputeResult,
     },
 };
-use crate::{guards::caller_is_not_anonymous, services, types::dispute::DisputeId};
+use crate::{
+    guards::caller_is_not_anonymous,
+    services,
+    types::dispute::{DisputeId, DisputeOpening},
+};
 
 // ---------------------------------------------------------------------------
 // Update methods
@@ -23,7 +27,7 @@ use crate::{guards::caller_is_not_anonymous, services, types::dispute::DisputeId
 /// `Disputed` deals.
 #[update(guard = "caller_is_not_anonymous")]
 pub async fn open_dispute(OpenDisputeArgs { deal_id }: OpenDisputeArgs) -> OpenDisputeResult {
-    services::disputes::open(msg_caller(), deal_id, time())
+    services::disputes::open(msg_caller(), deal_id, time(), DisputeOpening::ByParty)
         .await
         .into()
 }

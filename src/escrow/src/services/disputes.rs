@@ -27,8 +27,8 @@ use crate::{
         arbitrator::{ArbitratorProfile, ArbitratorStatus},
         deal::{Deal, DealFees, DealId, DealStatus, Party, Signature},
         dispute::{
-            Dispute, DisputeConfig, DisputeId, DisputeOutcome, DisputePhase, Evidence, PanelMember,
-            Vote,
+            Dispute, DisputeConfig, DisputeId, DisputeOpening, DisputeOutcome, DisputePhase,
+            Evidence, PanelMember, Vote,
         },
         ledger_types::{Account, TransferLeg},
     },
@@ -57,11 +57,7 @@ pub fn compute_arbitration_fee(amount: u128, cfg: &DisputeConfig) -> u128 {
 ///
 /// Both halves of the dispute reserve are deposited at consent /
 /// fund / create-3b time so the subaccount holds the full panel
-/// pool by the time the deal reaches `Funded`. This helper is the
-/// single source of truth for the dispute service —
-/// `open_dispute_async`'s headroom check and `open_locked`'s
-/// `Dispute.arbitration_fee` persistence both call this so they
-/// can never diverge. Reading from the snapshot (instead of
+/// pool by the time the deal reaches `Funded`. Reading from the snapshot (instead of
 /// recomputing via `compute_arbitration_fee` against the live
 /// `DisputeConfig`) is what makes RFC-002's "deal terms are a
 /// contract at create time" promise enforceable: a controller-side
@@ -245,198 +241,67 @@ pub fn load_dispute_config() -> DisputeConfig {
     CONFIG.with(|c| c.borrow().dispute_config.clone())
 }
 
-/// Opens a new dispute on `deal_id`.
+/// Opens a new dispute on `deal_id`, on behalf of `opener`.
 ///
 /// On success: creates a `Dispute` with phase `Evidence`, transitions
 /// the deal `Funded → Disputed`, sets `Deal.dispute = Some(dispute_id)`,
 /// and increments `disputes_assigned` for each panel arbitrator.
 ///
+/// `opening` says whether a party asked for it or the expiry sweep
+/// dispatched an expired deal whose tally is `Mixed`. The sweep passes as
+/// `opener` the party whose effective signature is `No`, so the record
+/// shows who triggered arbitration.
+///
 /// Idempotent: calling `open` on a deal that's already `Disputed`
-/// returns the existing `DisputeView` — the original deadlines are
+/// returns the existing `DisputeView`: the original deadlines are
 /// preserved, not reset.
 pub async fn open(
-    caller: Principal,
+    opener: Principal,
     deal_id: DealId,
     now_ns: u64,
-) -> Result<DisputeView, EscrowError> {
-    open_inner(caller, deal_id, now_ns, false).await
-}
-
-/// System-only entry point for the expiry sweep's auto-dispute
-/// path. Identical to [`open`] except it bypasses the `Expired`
-/// rejection — the sweep is the canonical post-expiry dispatcher
-/// and may legally open a dispute when the tally after the deal's
-/// expiry policy produces a `Mixed` outcome on an expired deal (one
-/// effective signature `Yes`, the other `No`, once the policy has
-/// filled in any `Empty` one). `caller` should be the party whose
-/// effective signature is `No` so the dispute audit trail records
-/// who triggered arbitration.
-pub(crate) async fn open_post_expiry(
-    caller: Principal,
-    deal_id: DealId,
-    now_ns: u64,
-) -> Result<DisputeView, EscrowError> {
-    open_inner(caller, deal_id, now_ns, true).await
-}
-
-async fn open_inner(
-    caller: Principal,
-    deal_id: DealId,
-    now_ns: u64,
-    allow_expired: bool,
+    opening: DisputeOpening,
 ) -> Result<DisputeView, EscrowError> {
     let deal = get_deal(deal_id).ok_or(EscrowError::NotFound)?;
-
-    let already_done = validation::validate_can_open_dispute(&deal, caller, now_ns, allow_expired)?;
-    if already_done {
-        // Idempotent: deal is already Disputed; load and return the existing dispute.
-        let existing_id = deal.dispute.ok_or(EscrowError::DisputeNotFound)?;
-        let dispute = load_dispute(existing_id).ok_or(EscrowError::DisputeNotFound)?;
-        return Ok(DisputeView::for_viewer(&dispute, caller));
+    if validation::validate_can_open_dispute(&deal, opener, now_ns, opening)? {
+        return get(opener, deal.dispute.ok_or(EscrowError::DisputeNotFound)?);
     }
 
+    // The panel size the deal locked at create time wins over the
+    // canister default, so `update_config` cannot grow or shrink the
+    // panel of a deal already made.
     let cfg = load_dispute_config();
-
-    // Sync pre-checks first (fail fast before grabbing the lock).
-    // The eligible-pool size is read here purely for the early
-    // `InsufficientArbitrators` rejection; the actual selection runs
-    // inside the lock against a re-read snapshot in case the pool
-    // changes between this check and lock acquisition.
-    //
-    // Panel size: the deal's locked-in `panel_size` (set at create
-    // time via `CreateDealArgs.panel_size`) takes precedence over
-    // the canister-wide default. This keeps the dispute terms a
-    // contract from create time — admin can't retroactively grow
-    // or shrink panels for existing deals via `update_config`.
-    //
-    // Arbitration fee: read from the deal's fees snapshot via the
-    // shared helper so the headroom check here and the persisted
-    // `Dispute.arbitration_fee` in `open_locked` cannot diverge.
-    // A mid-flight `update_config` to `arbitration_fee_bps` /
-    // `arbitration_min_fee` does NOT change the economics of this
-    // dispute.
-    let fee = arbitration_fee_from_snapshot(&deal.fees);
-    let eligible_preview = eligible_arbitrators(&deal, &cfg);
-    let needed = deal.panel_size.unwrap_or(cfg.panel_size);
-    let have = u32::try_from(eligible_preview.len()).unwrap_or(u32::MAX);
-    if have < needed {
-        return Err(EscrowError::InsufficientArbitrators { need: needed, have });
-    }
-
-    // Acquire the per-deal lock BEFORE any async work. Querying
-    // `ledger::fee` is async; if it ran before the lock another
-    // canister call (e.g. accept_deal, reclaim_deal) could change
-    // the deal state in the gap, leaving us to transition a stale
-    // snapshot to `Disputed`. Locking first serialises the entire
-    // open-dispute flow against other deal mutations.
-    let _lock = lock_deal(deal_id)?;
-    open_with_lock(deal_id, caller, now_ns, cfg, fee, needed, allow_expired).await
-}
-
-async fn open_with_lock(
-    deal_id: DealId,
-    caller: Principal,
-    now_ns: u64,
-    cfg: DisputeConfig,
-    fee: u128,
-    needed: u32,
-    allow_expired: bool,
-) -> Result<DisputeView, EscrowError> {
-    // Re-read deal under the lock so any state change since the
-    // initial validation is observed. Re-validate the open-dispute
-    // preconditions; abort if the deal is no longer `Funded`, has
-    // expired, or has acquired a dispute attachment.
-    let deal = get_deal(deal_id).ok_or(EscrowError::NotFound)?;
-    let already_done = validation::validate_can_open_dispute(&deal, caller, now_ns, allow_expired)?;
-    if already_done {
-        let existing_id = deal.dispute.ok_or(EscrowError::DisputeNotFound)?;
-        let dispute = load_dispute(existing_id).ok_or(EscrowError::DisputeNotFound)?;
-        return Ok(DisputeView::for_viewer(&dispute, caller));
-    }
-
-    // Re-evaluate the eligible pool inside the lock so we don't open
-    // a dispute against an arbitrator who self-deregistered between
-    // the preview check and now.
+    let panel_size = deal.panel_size.unwrap_or(cfg.panel_size);
     let eligible = eligible_arbitrators(&deal, &cfg);
     let have = u32::try_from(eligible.len()).unwrap_or(u32::MAX);
-    if have < needed {
-        return Err(EscrowError::InsufficientArbitrators { need: needed, have });
-    }
-
-    // Fee headroom: the deal must cover the arbitration fee, one
-    // ICRC-1 fee per arbitrator transfer (worst case = full panel
-    // takes their slice), and one ICRC-1 fee for the prevailing-party
-    // transfer. If the amount can't cover all of that with at least
-    // 1 unit left for the prevailing party, finalize would later
-    // subtract it down to zero. Reject up front. `needed` here is
-    // the deal's locked-in panel_size (or canister default fallback)
-    // — using `cfg.panel_size` would over-/under-shoot the headroom
-    // for deals with a per-deal override.
-    let token_ledger = deal.asset.as_icrc()?;
-    let ledger_fee = ledger::fee(token_ledger).await?;
-    let total_required = fee
-        .checked_add(u128::from(needed).saturating_mul(ledger_fee))
-        .and_then(|v| v.checked_add(ledger_fee))
-        .unwrap_or(u128::MAX);
-    if deal.amount <= total_required {
-        return Err(EscrowError::AmountTooSmallForArbitration {
-            min: total_required.saturating_add(1),
-        });
-    }
-
-    open_locked(deal, caller, now_ns, cfg, eligible, needed).await
-}
-
-async fn open_locked(
-    deal: Deal,
-    caller: Principal,
-    now_ns: u64,
-    cfg: DisputeConfig,
-    eligible: Vec<(Principal, u32)>,
-    panel_size: u32,
-) -> Result<DisputeView, EscrowError> {
-    let (random_bytes,): (Vec<u8>,) = ledger::raw_rand().await?;
-    let panel_principals = select_panel(eligible, panel_size, &random_bytes);
-
-    if panel_principals.len() < panel_size as usize {
-        // Should be unreachable — we checked the pool size before raw_rand —
-        // but guard the contract explicitly rather than emit a malformed
-        // dispute record.
+    if have < panel_size {
         return Err(EscrowError::InsufficientArbitrators {
             need: panel_size,
-            have: u32::try_from(panel_principals.len()).unwrap_or(u32::MAX),
+            have,
         });
     }
 
-    let panel: Vec<PanelMember> = panel_principals
-        .iter()
-        .map(|p| PanelMember {
-            principal: *p,
-            vote: None,
-            paid_at_ns: None,
-            payout_tx: None,
-            payout_ledger_fee: None,
-        })
-        .collect();
+    // Taken before the first `await`, in the message that read the deal,
+    // so nothing can move the deal between the checks and the writes
+    // below.
+    let _lock = lock_deal(deal_id)?;
 
-    // Persist the snapshotted dispute fee on the `Dispute` record
-    // so downstream finalize / withdraw paths can keep reading
-    // `dispute.arbitration_fee` without having to re-derive from
-    // the deal's snapshot every time. Same helper as the headroom
-    // check above so the values cannot diverge.
     let arbitration_fee = arbitration_fee_from_snapshot(&deal.fees);
-    let evidence_deadline_ns = now_ns.saturating_add(cfg.evidence_window_ns);
-    let voting_deadline_ns = evidence_deadline_ns.saturating_add(cfg.voting_window_ns);
+    let ledger_fee = ledger::fee(deal.asset.as_icrc()?).await?;
+    validate_dispute_headroom(&deal, arbitration_fee, panel_size, ledger_fee)?;
 
+    let (random_bytes,): (Vec<u8>,) = ledger::raw_rand().await?;
+    let panel = select_panel(eligible, panel_size, &random_bytes);
+
+    let evidence_deadline_ns = now_ns.saturating_add(cfg.evidence_window_ns);
     let dispute = insert_new_dispute(|dispute_id| Dispute {
         id: dispute_id,
-        deal_id: deal.id,
-        opened_by: caller,
+        deal_id,
+        opened_by: opener,
         opened_at_ns: now_ns,
         phase: DisputePhase::Evidence,
         evidence_deadline_ns,
-        voting_deadline_ns,
-        panel: panel.clone(),
+        voting_deadline_ns: evidence_deadline_ns.saturating_add(cfg.voting_window_ns),
+        panel: panel.iter().copied().map(PanelMember::new).collect(),
         evidence: vec![],
         arbitration_fee,
         outcome: None,
@@ -446,42 +311,55 @@ async fn open_locked(
         replaced_arbitrators: vec![],
     });
 
-    // Wire the dispute back to the deal + transition to Disputed.
-    with_deal(deal.id, |d| {
+    with_deal(deal_id, |d| {
         d.status = DealStatus::Disputed;
         d.dispute = Some(dispute.id);
         d.awaiting_arbitrators_since_ns = None;
         d.updated_at_ns = Some(now_ns);
-        d.updated_by = Some(caller);
-        // Opening a dispute is conceptually a "No" vote: the
-        // opener disagrees that the deal completed correctly.
-        // If the opener's signature is still `Empty` (they never
-        // explicitly signed), record it as `No` for audit-trail
-        // consistency. The auto-Mixed dispatch from the expiry
-        // sweep already sets the dissenter's `No` before this
-        // (it's the trigger), so this branch is a no-op for that
-        // path. Direct manual `open_dispute` callers benefit:
-        // their open-dispute action implies a `No` and the deal
-        // record now reflects it.
-        if let Some(party) = d.party(caller) {
+        d.updated_by = Some(opener);
+        // Opening a dispute says the deal did not complete correctly, so
+        // an opener who never signed is recorded as a `No`.
+        if let Some(party) = d.party(opener) {
             let signature = d.signature_of_mut(party);
             if *signature == Signature::Empty {
                 *signature = Signature::No;
             }
         }
     });
+    count_assignments(&panel);
 
-    // Bump `disputes_assigned` for each panel member. The assigned counter
-    // tracks all panel selections, including seats later replaced and
-    // Withdrawn disputes:
-    // it's the only score-related counter that fires before resolution.
-    for member in &panel {
-        with_arbitrator(member.principal, |a| {
+    Ok(DisputeView::for_viewer(&dispute, opener))
+}
+
+/// Refuses a dispute the deal cannot pay for: the amount must cover the
+/// arbitration fee, one ledger fee per seat and the one of the prevailing
+/// party's payout, and leave something to pay out.
+fn validate_dispute_headroom(
+    deal: &Deal,
+    arbitration_fee: u128,
+    panel_size: u32,
+    ledger_fee: u128,
+) -> Result<(), EscrowError> {
+    let costs = ledger_fee
+        .saturating_mul(u128::from(panel_size).saturating_add(1))
+        .saturating_add(arbitration_fee);
+    if deal.amount <= costs {
+        return Err(EscrowError::AmountTooSmallForArbitration {
+            min: costs.saturating_add(1),
+        });
+    }
+    Ok(())
+}
+
+/// Counts one more assigned dispute for each of `arbitrators`. It is the
+/// only score counter that moves before the dispute resolves, and it stays
+/// for seats later replaced and for withdrawn disputes.
+fn count_assignments(arbitrators: &[Principal]) {
+    for arbitrator in arbitrators {
+        with_arbitrator(*arbitrator, |a| {
             a.disputes_assigned = a.disputes_assigned.saturating_add(1);
         });
     }
-
-    Ok(DisputeView::for_viewer(&dispute, caller))
 }
 
 /// Casts an arbitrator's vote on a dispute.
@@ -913,13 +791,7 @@ fn refill_silent_seats(panel: &mut [PanelMember], newcomers: &[Principal]) -> Ve
     let silent_seats = panel.iter_mut().filter(|m| !has_binding_vote(m));
     for (seat, newcomer) in silent_seats.zip(newcomers) {
         replaced.push(seat.principal);
-        *seat = PanelMember {
-            principal: *newcomer,
-            vote: None,
-            paid_at_ns: None,
-            payout_tx: None,
-            payout_ledger_fee: None,
-        };
+        *seat = PanelMember::new(*newcomer);
     }
     replaced
 }
@@ -975,11 +847,7 @@ async fn start_new_round(
     })
     .ok_or(EscrowError::DisputeNotFound)?;
 
-    for newcomer in &newcomers {
-        with_arbitrator(*newcomer, |a| {
-            a.disputes_assigned = a.disputes_assigned.saturating_add(1);
-        });
-    }
+    count_assignments(&newcomers);
 
     Ok(updated)
 }
@@ -1358,8 +1226,9 @@ mod tests {
     use candid::Principal;
 
     use super::{
-        arbitration_fee_from_snapshot, compute_arbitration_fee, eligible_arbitrators, get,
-        get_public, list_for_caller, load_dispute_config, select_panel, split_unused_reserve,
+        arbitration_fee_from_snapshot, compute_arbitration_fee, count_assignments,
+        eligible_arbitrators, get, get_public, list_for_caller, load_dispute_config, select_panel,
+        split_unused_reserve,
     };
     use crate::{
         api::{deals::errors::EscrowError, disputes::params::ListMyDisputesArgs},
@@ -1447,10 +1316,8 @@ mod tests {
 
     #[test]
     fn arbitration_fee_from_snapshot_doubles_per_party_reserve() {
-        // The shared helper used by `open_dispute_async` and
-        // `open_locked` simply doubles the snapshotted per-party
-        // reserve. `2 * dispute_reserve_per_party` is the full panel
-        // pool by RFC-002 construction.
+        // The two reserves are the full panel pool by RFC-002
+        // construction.
         let fees = DealFees {
             escrow_fee: 20_000,
             dispute_reserve_per_party: 30_000,
@@ -1495,10 +1362,8 @@ mod tests {
         // the dispute economics. This is the property that keeps
         // RFC-002's "deal terms are a contract at create time"
         // promise enforceable: as long as the dispute service reads
-        // the helper (which both `open_dispute_async` and
-        // `open_locked` do), they cannot drift back to the live
-        // config and silently rewrite the panel pool for in-flight
-        // deals.
+        // the helper, it cannot drift back to the live config and
+        // silently rewrite the panel pool for in-flight deals.
         let snapshot = DealFees {
             escrow_fee: 20_000,
             // Captured at create time when DC was 60_000 → DC/2 = 30_000.
@@ -2591,15 +2456,12 @@ mod tests {
     // --- assigned counter sanity (single-arbitrator case) ---
 
     #[test]
-    fn arbitrator_assigned_counter_helper() {
-        // We don't test `open()` directly here (async + raw_rand not available
-        // in unit tests). Instead, confirm the helper math used by `open_locked`
-        // when bumping `disputes_assigned` after panel commit.
-        let arb = make_arbitrator(180, None, ArbitratorStatus::Active);
-        with_arbitrator(arb, |a| {
-            a.disputes_assigned = a.disputes_assigned.saturating_add(1);
-        });
-        let loaded = get_arbitrator(arb).unwrap();
-        assert_eq!(loaded.disputes_assigned, 1);
+    fn every_drawn_arbitrator_counts_one_more_assignment() {
+        let first = make_arbitrator(180, None, ArbitratorStatus::Active);
+        let second = make_arbitrator(181, None, ArbitratorStatus::Active);
+        count_assignments(&[first, second]);
+        count_assignments(&[second]);
+        assert_eq!(get_arbitrator(first).unwrap().disputes_assigned, 1);
+        assert_eq!(get_arbitrator(second).unwrap().disputes_assigned, 2);
     }
 }

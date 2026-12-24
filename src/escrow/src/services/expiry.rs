@@ -5,7 +5,10 @@ use super::{deals, disputes};
 use crate::{
     api::deals::errors::EscrowError,
     memory::{get_deal, lock_deal, next_expired_batch, with_deal},
-    types::deal::{Deal, DealId, DealStatus, Signature},
+    types::{
+        deal::{Deal, DealId, DealStatus, Signature},
+        dispute::DisputeOpening,
+    },
     validation::{apply_expiry_policy, tally_signatures, SignatureTally},
 };
 
@@ -33,10 +36,10 @@ pub const MAX_EXPIRED_BATCH: u32 = 50;
 ///     post-expiry dispatcher).
 ///   - both `No` → abort (via [`deals::execute_refund`] with `target_status = Aborted`, same lock
 ///     pattern).
-///   - mixed → auto-open a dispute (via [`disputes::open_post_expiry`], which bypasses the normal
-///     `Expired` gate). The opener is the party whose effective signature is `No`. When too few
-///     arbitrators are eligible to fill the deal's panel, the deal stays `Funded`, is marked with
-///     `awaiting_arbitrators_since_ns`, and the next sweep tries again.
+///   - mixed → auto-open a dispute (via [`disputes::open`] with [`DisputeOpening::AtExpiry`], which
+///     bypasses the normal `Expired` gate). The opener is the party whose effective signature is
+///     `No`. When too few arbitrators are eligible to fill the deal's panel, the deal stays
+///     `Funded`, is marked with `awaiting_arbitrators_since_ns`, and the next sweep tries again.
 ///
 /// Safe to call repeatedly — idempotent and lock-guarded. Returns
 /// the list of deal IDs that were successfully dispatched.
@@ -96,9 +99,7 @@ pub(crate) async fn dispatch_one_expired(deal_id: DealId, now: u64) -> Result<()
     // ever a consequence of mutual `No`, dispatched here from the
     // tally rather than as a standalone caller-facing primitive.)
     //
-    // Mixed dispatches via `disputes::open_post_expiry`, which
-    // already takes `allow_expired = true` and acquires its own
-    // lock.
+    // Mixed dispatches via `disputes::open`, which acquires its own lock.
     let (eff_payer, eff_recipient) = apply_expiry_policy(
         deal.expiry_policy,
         &deal.payer_signature,
@@ -128,7 +129,7 @@ pub(crate) async fn dispatch_one_expired(deal_id: DealId, now: u64) -> Result<()
             let opener = no_signer_for_dispute(&eff_payer, &eff_recipient, &deal).ok_or(
                 EscrowError::ValidationError("Mixed tally at expiry has no No-signer".to_owned()),
             )?;
-            let opened = disputes::open_post_expiry(opener, deal_id, now).await;
+            let opened = disputes::open(opener, deal_id, now, DisputeOpening::AtExpiry).await;
             if matches!(opened, Err(EscrowError::InsufficientArbitrators { .. })) {
                 mark_awaiting_arbitrators(deal_id, now);
             }

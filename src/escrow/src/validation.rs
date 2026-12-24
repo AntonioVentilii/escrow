@@ -5,7 +5,7 @@ use crate::{
     memory,
     types::{
         deal::{Consent, Deal, DealFees, DealStatus, ExpiryPolicy, Party, Signature},
-        dispute::{Dispute, DisputeConfig, PANEL_SIZE_CEILING},
+        dispute::{Dispute, DisputeConfig, DisputeOpening, PANEL_SIZE_CEILING},
         ledger_types::TransferLeg,
         state::Config,
     },
@@ -667,22 +667,13 @@ pub fn validate_evidence(
 /// - Both `payer` and `recipient` are bound — tip flows (open recipient) are not disputable, since
 ///   there's no bound counterparty in canister state.
 /// - The caller is `payer` or `recipient` — either bound party can open a dispute (symmetric).
-/// - The deal has not yet expired *unless* `allow_expired` is true.
+/// - The deal has not yet expired, unless the expiry sweep is `opening` it ([`DisputeOpening`]).
 /// - No dispute is already attached to the deal.
-///
-/// `allow_expired` is `false` for direct callers (the public
-/// `open_dispute` endpoint) and `true` for the system-driven post-
-/// expiry auto-dispute path used by `services::expiry` when the
-/// tally after the deal's expiry policy (`apply_expiry_policy`)
-/// produces a `Mixed` outcome on an expired deal. Direct callers
-/// cannot bypass this: only the
-/// `pub(crate) disputes::open_post_expiry` entry point passes
-/// `true`, and it's only reachable from the expiry sweep.
 pub fn validate_can_open_dispute(
     deal: &Deal,
     caller: Principal,
     now_ns: u64,
-    allow_expired: bool,
+    opening: DisputeOpening,
 ) -> Result<bool, EscrowError> {
     if deal.recipient.is_none() || deal.payer.is_none() {
         return Err(EscrowError::DisputeRequiresBoundRecipient);
@@ -703,15 +694,7 @@ pub fn validate_can_open_dispute(
     }
     validate_no_pending_payout(deal)?;
 
-    // Expiry-at-open check: direct callers can't open a dispute
-    // after expiry. The expiry sweep, applying the deal's expiry
-    // policy, is the canonical post-expiry dispatcher, and letting
-    // a direct caller race it would let one party override what
-    // the policy decides. The sweep itself bypasses this check via
-    // `allow_expired = true` for the `Mixed` tally case (one
-    // effective signature `Yes`, the other `No`, once the policy
-    // has filled in any `Empty` one).
-    if !allow_expired && deal.expires_at_ns <= now_ns {
+    if opening == DisputeOpening::ByParty && deal.expires_at_ns <= now_ns {
         return Err(EscrowError::Expired);
     }
 
@@ -1598,7 +1581,7 @@ mod tests {
     // --- validate_dispute_config ---
 
     use super::{validate_dispute_config, MAX_DISPUTE_WINDOW_NS};
-    use crate::types::dispute::{DisputeConfig, PANEL_SIZE_CEILING};
+    use crate::types::dispute::{DisputeConfig, DisputeOpening, PANEL_SIZE_CEILING};
 
     fn validation_err_msg(cfg: &DisputeConfig) -> String {
         match validate_dispute_config(cfg).unwrap_err() {
@@ -1974,7 +1957,7 @@ mod tests {
         let payer = test_principal(1);
         let deal = make_deal(DealStatus::Funded, Some(payer), None);
         assert!(matches!(
-            validate_can_open_dispute(&deal, payer, 150, false),
+            validate_can_open_dispute(&deal, payer, 150, DisputeOpening::ByParty),
             Err(EscrowError::DisputeRequiresBoundRecipient)
         ));
     }
@@ -1987,7 +1970,7 @@ mod tests {
         let recip = test_principal(2);
         let deal = make_deal(DealStatus::Funded, None, Some(recip));
         assert!(matches!(
-            validate_can_open_dispute(&deal, recip, 150, false),
+            validate_can_open_dispute(&deal, recip, 150, DisputeOpening::ByParty),
             Err(EscrowError::DisputeRequiresBoundRecipient)
         ));
     }
@@ -1999,7 +1982,7 @@ mod tests {
         let stranger = test_principal(3);
         let deal = make_deal(DealStatus::Funded, Some(payer), Some(recip));
         assert!(matches!(
-            validate_can_open_dispute(&deal, stranger, 150, false),
+            validate_can_open_dispute(&deal, stranger, 150, DisputeOpening::ByParty),
             Err(EscrowError::NotAuthorised)
         ));
     }
@@ -2011,7 +1994,7 @@ mod tests {
         let payer = test_principal(1);
         let recip = test_principal(2);
         let deal = make_deal(DealStatus::Created, Some(payer), Some(recip));
-        match validate_can_open_dispute(&deal, payer, 150, false) {
+        match validate_can_open_dispute(&deal, payer, 150, DisputeOpening::ByParty) {
             Err(EscrowError::InvalidState { expected, actual }) => {
                 assert!(expected.contains("Funded"), "expected: {expected}");
                 assert!(actual.contains("Created"), "actual: {actual}");
@@ -2029,7 +2012,7 @@ mod tests {
         let mut deal = make_deal(DealStatus::Disputed, Some(payer), Some(recip));
         deal.dispute = Some(42);
         assert_eq!(
-            validate_can_open_dispute(&deal, payer, 150, false),
+            validate_can_open_dispute(&deal, payer, 150, DisputeOpening::ByParty),
             Ok(true)
         );
     }
@@ -2046,7 +2029,7 @@ mod tests {
         let mut deal = make_deal(DealStatus::Funded, Some(payer), Some(recip));
         deal.dispute = Some(7);
         assert!(matches!(
-            validate_can_open_dispute(&deal, payer, 150, false),
+            validate_can_open_dispute(&deal, payer, 150, DisputeOpening::ByParty),
             Err(EscrowError::DisputeAlreadyExists)
         ));
     }
@@ -2061,14 +2044,14 @@ mod tests {
             first_tx: 1,
         });
         assert!(matches!(
-            validate_can_open_dispute(&deal, payer, 150, false),
+            validate_can_open_dispute(&deal, payer, 150, DisputeOpening::ByParty),
             Err(EscrowError::InvalidState { .. })
         ));
     }
 
     #[test]
     fn open_dispute_rejects_expired_deal_for_direct_caller() {
-        // Direct callers (allow_expired=false) cannot open a dispute
+        // A party cannot open a dispute
         // after expiry: the expiry sweep, applying the deal's expiry
         // policy, is the canonical post-expiry dispatcher. Without
         // this gate a malicious user could let the deal expire and
@@ -2079,20 +2062,18 @@ mod tests {
         let deal = make_deal(DealStatus::Funded, Some(payer), Some(recip));
         // make_deal sets expires_at_ns = 200. now_ns = 300 → expired.
         assert!(matches!(
-            validate_can_open_dispute(&deal, payer, 300, false),
+            validate_can_open_dispute(&deal, payer, 300, DisputeOpening::ByParty),
             Err(EscrowError::Expired)
         ));
     }
 
     #[test]
-    fn open_dispute_accepts_expired_deal_when_allow_expired_set() {
-        // System-driven path (expiry sweep auto-Mixed dispatch)
-        // bypasses the expiry gate. Used by `disputes::open_post_expiry`.
+    fn the_expiry_sweep_opens_a_dispute_on_an_expired_deal() {
         let payer = test_principal(1);
         let recip = test_principal(2);
         let deal = make_deal(DealStatus::Funded, Some(payer), Some(recip));
         assert_eq!(
-            validate_can_open_dispute(&deal, payer, 300, true),
+            validate_can_open_dispute(&deal, payer, 300, DisputeOpening::AtExpiry),
             Ok(false)
         );
     }
@@ -2104,11 +2085,11 @@ mod tests {
         let deal = make_deal(DealStatus::Funded, Some(payer), Some(recip));
         // expires_at_ns = 200 in make_deal; 150 is within the window.
         assert_eq!(
-            validate_can_open_dispute(&deal, payer, 150, false),
+            validate_can_open_dispute(&deal, payer, 150, DisputeOpening::ByParty),
             Ok(false)
         );
         assert_eq!(
-            validate_can_open_dispute(&deal, recip, 150, false),
+            validate_can_open_dispute(&deal, recip, 150, DisputeOpening::ByParty),
             Ok(false)
         );
     }
