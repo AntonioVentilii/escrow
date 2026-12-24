@@ -25,7 +25,7 @@ use crate::{
     ledger_dedup::{cancel, consent, create_bound, leave_unanswered, setup, AMOUNT},
     utils::{
         icrc_ledger::IcrcLedger,
-        pic_canister::{PicCanister, PicCanisterTrait},
+        pic_canister::{tick_until, PicCanister, PicCanisterTrait},
         setup::{admin, get_deal, payer, recipient},
         unanswered::land_as_escrow,
     },
@@ -245,22 +245,14 @@ fn a_consent_finishes_when_a_cancel_stopped_with_both_deposits_in() {
         (recipient(), "consent_deal", consent_call),
     );
     land_as_escrow(&escrow, &ledger, &deal, &pending);
-    let cancelling = pic
-        .submit_call(
-            escrow.canister_id(),
-            payer(),
-            "cancel_deal",
-            encode_one(CancelDealArgs { deal_id: deal.id }).expect("encode"),
-        )
-        .expect("submit cancel_deal");
-    for _ in 0..200 {
-        if get_deal(&escrow, payer(), deal.id).recipient_consent == Consent::Accepted {
-            break;
-        }
-        pic.tick();
-    }
+    let args = CancelDealArgs { deal_id: deal.id };
+    let cancelling = escrow.submit(payer(), "cancel_deal", args);
+    tick_until(&pic, || {
+        get_deal(&escrow, payer(), deal.id).recipient_consent == Consent::Accepted
+    });
     ledger.stop();
-    pic.await_call(cancelling).expect("escrow reply");
+    let failed: CancelDealResult = escrow.reply(cancelling);
+    assert!(matches!(failed, CancelDealResult::Err(_)), "{failed:?}");
     ledger.start();
     let stopped = get_deal(&escrow, payer(), deal.id);
     assert_eq!(stopped.status, DealStatus::Created);
