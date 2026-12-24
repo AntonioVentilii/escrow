@@ -23,6 +23,8 @@ RUSTUP_VERSION="$(jq -re .rustup.version dev-tools.json)"
 
 # here we set the toolchain to 'none' and rustup will pick up on ./rust-toolchain.toml
 run curl --fail "https://raw.githubusercontent.com/rust-lang/rustup/refs/tags/${RUSTUP_VERSION}/rustup-init.sh" -sSf | run sh -s -- -y --no-modify-path
+# --no-modify-path leaves the shell as it is, so this script finds rustup by itself.
+export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 rustup toolchain install            # Version from rust-toolchain.toml
 rustup toolchain install "$version" # Version from dev-tools.json
 rustup component add clippy
