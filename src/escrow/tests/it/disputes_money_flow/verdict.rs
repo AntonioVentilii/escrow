@@ -41,7 +41,9 @@ fn finalize_majority_pays_panel_from_reserves_and_winner_the_full_amount() {
     let other_share = unused / 2;
     let prevailing_share = unused - other_share;
 
-    assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedSettled);
+    let settled = env.deal(deal.id);
+    assert_eq!(settled.status, DealStatus::ArbitratedSettled);
+    assert!(settled.settled_at_ns.is_some() && settled.refunded_at_ns.is_none());
     for arbitrator in arbitrators() {
         assert_eq!(env.balance(arbitrator), fee_per_arbitrator);
     }
@@ -84,7 +86,9 @@ fn finalize_twice_moves_no_more_funds() {
 
     env.finalize(dispute_id);
 
-    assert_eq!(env.deal(deal.id).status, DealStatus::ArbitratedRefunded);
+    let refunded = env.deal(deal.id);
+    assert_eq!(refunded.status, DealStatus::ArbitratedRefunded);
+    assert!(refunded.refunded_at_ns.is_some() && refunded.settled_at_ns.is_none());
     assert_eq!(env.balance(payer()), payer_after);
     assert_eq!(env.balance(recipient()), recipient_after);
     assert_eq!(env.subaccount_balance(&deal), subaccount_after);
