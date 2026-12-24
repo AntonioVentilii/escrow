@@ -158,7 +158,7 @@ Besides formatting, clippy, shellcheck and zizmor, `npm run lint` holds a few li
 | Check                          | Limit                                                                                                            |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
 | `clippy.toml`                  | Lines, arguments and complexity of a function. Complexity is checked on the canister, not on the tests.          |
-| `scripts/lint.rust.sh`         | No `unwrap()`, `panic!`, `unreachable!`, `todo!` or `unimplemented!` in the canister.                            |
+| `scripts/lint.rust.sh`         | No `unwrap()`, `expect()`, `panic!`, `unreachable!`, `todo!` or `unimplemented!` in the canister.                |
 | `scripts/lint.size.sh`         | 500 lines per Rust file, except the listed files, which may only shrink.                                         |
 | `scripts/lint.duplication.sh`  | The share of duplicated Rust lines (`.jscpd.json`).                                                              |
 | `scripts/lint.dead.sh`         | No public item that only its own unit tests use.                                                                 |

@@ -10,7 +10,7 @@ CLIPPY_RUSTFLAGS=(-W deprecated)
 DISALLOWED_MACROS_ALLOW=(-- -A clippy::disallowed_macros)
 
 # Only for the canister itself: a test may panic, and a long scenario is easier to read in one piece.
-PRODUCTION_LINTS=(-- -D clippy::cognitive_complexity -D clippy::unwrap_used -D clippy::panic
+PRODUCTION_LINTS=(-- -D clippy::cognitive_complexity -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic
   -D clippy::unreachable -D clippy::todo -D clippy::unimplemented)
 
 [[ "${1:-}" != "--help" ]] || {

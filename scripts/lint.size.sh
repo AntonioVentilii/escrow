@@ -22,17 +22,11 @@ MAX_LINES=500
 baseline() {
   case "$1" in
   src/escrow/src/ledger.rs) echo 915 ;;
-  src/escrow/src/memory.rs) echo 1546 ;;
-  src/escrow/src/services/deals.rs) echo 1799 ;;
-  src/escrow/src/services/disputes.rs) echo 2729 ;;
-  src/escrow/src/services/icrc7.rs) echo 623 ;;
-  src/escrow/src/types/icrc7.rs) echo 557 ;;
-  src/escrow/src/validation.rs) echo 2556 ;;
-  src/escrow/tests/it/admin_treasury.rs) echo 571 ;;
-  src/escrow/tests/it/deals_money_flow.rs) echo 1364 ;;
-  src/escrow/tests/it/disputes_money_flow.rs) echo 1526 ;;
-  src/escrow/tests/it/ledger_dedup.rs) echo 795 ;;
-  src/escrow/tests/it/tips_money_flow.rs) echo 506 ;;
+  src/escrow/src/memory.rs) echo 1421 ;;
+  src/escrow/src/services/icrc7.rs) echo 582 ;;
+  src/escrow/src/validation.rs) echo 2467 ;;
+  src/escrow/tests/it/admin_treasury.rs) echo 511 ;;
+  src/escrow/tests/it/ledger_dedup.rs) echo 783 ;;
   src/escrow/tests/it/utils/icrc_ledger.rs) echo 764 ;;
   *) echo "$MAX_LINES" ;;
   esac
