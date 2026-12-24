@@ -47,29 +47,35 @@ What each accessor guarantees is in
 
 ### Everything else
 
-| Item                                                                               | Where                                 | What it does                            |
-| ---------------------------------------------------------------------------------- | ------------------------------------- | --------------------------------------- |
-| `caller_is_not_anonymous`, `caller_is_controller`                                  | `guards.rs`                           | The two endpoint guards.                |
-| `derive_deal_subaccount`, `treasury_subaccount`                                    | `subaccounts.rs`                      | The canister's own subaccounts.         |
-| `treasury_account`                                                                 | `services/admin.rs`                   | The treasury as an `Account`.           |
-| `compute_arbitration_fee`, `arbitration_fee_from_snapshot`, `split_unused_reserve` | `services/disputes.rs`                | The arithmetic of the panel fee.        |
-| `eligible_arbitrators`, `select_panel`, `tally_votes`                              | `services/disputes.rs`                | Draw a panel, count its votes.          |
-| `compute_deal_fees`, `Config::fees_for`                                            | `services/deals.rs`, `types/state.rs` | The fee snapshot of a deal.             |
-| `finish_pending_payout`                                                            | `services/deals.rs`                   | Finishes a payout that stopped halfway. |
-| `ReliabilityScore`, `compute`                                                      | `services/reliability.rs`             | A principal's score.                    |
+| Item                                                                                | Where                                      | What it does                                                   |
+| ----------------------------------------------------------------------------------- | ------------------------------------------ | -------------------------------------------------------------- |
+| `caller_is_not_anonymous`, `caller_is_controller`                                   | `guards.rs`                                | The two endpoint guards.                                       |
+| `deal_account`, `treasury_account`, `derive_deal_subaccount`, `treasury_subaccount` | `subaccounts.rs`                           | The accounts the canister owns.                                |
+| `Account::of`                                                                       | `types/ledger_types.rs`                    | The default account of a principal.                            |
+| `Page`                                                                              | `api/mod.rs`                               | The page a list endpoint returns.                              |
+| `candid_result!`                                                                    | `api/mod.rs`                               | The named result of an endpoint.                               |
+| `compute_arbitration_fee`, `arbitration_fee_from_snapshot`, `split_unused_reserve`  | `services/disputes/fees.rs`                | The arithmetic of the panel fee.                               |
+| `eligible_arbitrators`, `random_numbers`, `select_panel`                            | `services/disputes/panel.rs`               | Draw a panel.                                                  |
+| `tally_votes`                                                                       | `services/disputes/voting.rs`              | Count its votes.                                               |
+| `resolve`                                                                           | `services/disputes/payout.rs`              | Pay everyone an outcome entitles, and close the dispute.       |
+| `execute_accept`, `execute_refund`                                                  | `services/deals/payout.rs`                 | Pay out a funded deal without a panel.                         |
+| `resolve_expired`, `dispatch_tally`                                                 | `services/deals/`                          | End a deal by its signatures, at expiry or when a party signs. |
+| `compute_deal_fees`, `Config::fees_for`                                             | `services/deals/fees.rs`, `types/state.rs` | The fee snapshot of a deal.                                    |
+| `finish_pending_payout`                                                             | `services/deals/payout.rs`                 | Finishes a payout that stopped halfway.                        |
+| `ReliabilityScore`, `compute`                                                       | `services/reliability.rs`                  | A principal's score.                                           |
 
 ## Types and constants
 
-| Item                                                                        | Where                     | Use                                                       |
-| --------------------------------------------------------------------------- | ------------------------- | --------------------------------------------------------- |
-| `EscrowError`                                                               | `api/deals/errors.rs`     | The only error type.                                      |
-| `Asset`                                                                     | `types/asset.rs`          | The currency of a deal. Read the ledger with `as_icrc()`. |
-| `Account`, `TransferLeg`, `PendingTransfer`                                 | `types/ledger_types.rs`   | Ledger accounts, and which transfer of a deal is which.   |
-| `Deal`, `DealStatus::is_open`, `DealFees`, `TokenSnapshot`, `PendingPayout` | `types/deal.rs`           | The stored deal and its parts.                            |
-| `Dispute::results_disclosed`, `DisputeConfig`, `PANEL_SIZE_CEILING`         | `types/dispute.rs`        | The stored dispute and its configuration.                 |
-| `Config`, `DEFAULT_LEDGERS`                                                 | `types/state.rs`          | The configuration of the canister and its defaults.       |
-| `Value`, `token_owner`, `token_holder`                                      | `types/icrc7.rs`          | ICRC-7 metadata and ownership.                            |
-| `DisputeView::for_viewer`                                                   | `api/disputes/results.rs` | The only way to show a dispute: it hides other votes.     |
+| Item                                                                                                | Where                     | Use                                                       |
+| --------------------------------------------------------------------------------------------------- | ------------------------- | --------------------------------------------------------- |
+| `EscrowError`                                                                                       | `api/deals/errors.rs`     | The only error type.                                      |
+| `Asset`                                                                                             | `types/asset.rs`          | The currency of a deal. Read the ledger with `as_icrc()`. |
+| `Account`, `TransferLeg`, `PendingTransfer`                                                         | `types/ledger_types.rs`   | Ledger accounts, and which transfer of a deal is which.   |
+| `Deal`, `Party`, `Deal::party`, `DealStatus::is_open`, `DealFees`, `TokenSnapshot`, `PendingPayout` | `types/deal.rs`           | The stored deal and its parts.                            |
+| `Dispute::results_disclosed`, `DisputeConfig`, `PANEL_SIZE_CEILING`                                 | `types/dispute.rs`        | The stored dispute and its configuration.                 |
+| `Config`, `DEFAULT_LEDGERS`                                                                         | `types/state.rs`          | The configuration of the canister and its defaults.       |
+| `Value`, `token_owner`, `token_holder`                                                              | `types/icrc7.rs`          | ICRC-7 metadata and ownership.                            |
+| `DisputeView::for_viewer`                                                                           | `api/disputes/results.rs` | The only way to show a dispute: it hides other votes.     |
 
 Limits sit next to the code that enforces them: `MAX_*` in `validation.rs`, `MAX_EXPIRED_BATCH` in
 `services/expiry.rs`, `MAX_FEE_COLLECTION_BATCH` in `services/admin.rs`, the reliability thresholds in
@@ -79,15 +85,17 @@ Limits sit next to the code that enforces them: `MAX_*` in `validation.rs`, `MAX
 
 In [`src/escrow/tests/it/utils/`](../../src/escrow/tests/it/utils/).
 
-| Item                                                                           | Path              | What it does                                               |
-| ------------------------------------------------------------------------------ | ----------------- | ---------------------------------------------------------- |
-| `PicCanisterBuilder`                                                           | `pic_canister.rs` | Installs a cargo-built wasm on PocketIC.                   |
-| `PicCanisterTrait::update`, `query`                                            | `pic_canister.rs` | Typed calls.                                               |
-| `PicCanister::upgrade`                                                         | `pic_canister.rs` | Upgrades to the wasm of the last build.                    |
-| `IcrcLedgerBuilder`                                                            | `icrc_ledger.rs`  | Installs the real ledger: fee, decimals, balances, subnet. |
-| `IcrcLedger::allow_in`, `approve`, `transfer`, `balance_of*`                   | `icrc_ledger.rs`  | The everyday ledger calls.                                 |
-| `IcrcLedger::set_transfer_fee`, `change_transfer_fee`, `stop`, `last_transfer` | `icrc_ledger.rs`  | Makes a ledger misbehave, reads what it recorded.          |
-| `leave_unanswered`, `land_as_escrow`                                           | `unanswered.rs`   | Loses the reply of a transfer, then lands it.              |
+| Item                                                                                                | Path              | What it does                                               |
+| --------------------------------------------------------------------------------------------------- | ----------------- | ---------------------------------------------------------- |
+| `escrow_alone`, `escrow_and_ledger`, `tip_args`, `bound_deal_args`, `get_deal`, the test principals | `setup.rs`        | What most tests start from.                                |
+| `Deal::sample`                                                                                      | `types/deal.rs`   | The deal unit tests start from.                            |
+| `PicCanisterBuilder`                                                                                | `pic_canister.rs` | Installs a cargo-built wasm on PocketIC.                   |
+| `PicCanisterTrait::update`, `query`                                                                 | `pic_canister.rs` | Typed calls.                                               |
+| `PicCanister::upgrade`                                                                              | `pic_canister.rs` | Upgrades to the wasm of the last build.                    |
+| `IcrcLedgerBuilder`                                                                                 | `icrc_ledger.rs`  | Installs the real ledger: fee, decimals, balances, subnet. |
+| `IcrcLedger::allow_in`, `approve`, `transfer`, `balance_of*`                                        | `icrc_ledger.rs`  | The everyday ledger calls.                                 |
+| `IcrcLedger::set_transfer_fee`, `change_transfer_fee`, `stop`, `last_transfer`                      | `icrc_ledger.rs`  | Makes a ledger misbehave, reads what it recorded.          |
+| `leave_unanswered`, `land_as_escrow`                                                                | `unanswered.rs`   | Loses the reply of a transfer, then lands it.              |
 
 ## Scripts
 

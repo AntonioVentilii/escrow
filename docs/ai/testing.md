@@ -22,9 +22,9 @@
 - Its name is a sentence that says the behaviour:
   `withdraw_retry_after_ledger_failure_keeps_the_recorded_agreement`. No `test_` prefix: clippy's
   `redundant_test_prefix` refuses it.
-- Install the canister with `PicCanisterBuilder::new("escrow")` and the ledger with
-  `IcrcLedgerBuilder`, then `IcrcLedger::allow_in` so the escrow accepts it. The other helpers are in
-  [`reusability.md`](reusability.md#test-helpers).
+- Start from `escrow_and_ledger()` in `utils/setup.rs`, and from `tip_args` or `bound_deal_args` for
+  a deal. A test with other needs builds its own with `PicCanisterBuilder` and `IcrcLedgerBuilder`. The
+  other helpers are in [`reusability.md`](reusability.md#test-helpers).
 - Call with `escrow.update(caller, "method", (args,))` or `.query(...)`, typed on the result. A guard
   that refuses the caller comes back as `Err(String)`.
 - `unwrap()`, `expect()` and `panic!()` are fine in tests.
