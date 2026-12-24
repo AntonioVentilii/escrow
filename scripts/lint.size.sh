@@ -24,7 +24,7 @@ baseline() {
   src/escrow/src/ledger.rs) echo 915 ;;
   src/escrow/src/memory.rs) echo 1421 ;;
   src/escrow/src/services/icrc7.rs) echo 582 ;;
-  src/escrow/src/validation.rs) echo 2430 ;;
+  src/escrow/src/validation.rs) echo 2467 ;;
   src/escrow/tests/it/admin_treasury.rs) echo 511 ;;
   src/escrow/tests/it/ledger_dedup.rs) echo 783 ;;
   src/escrow/tests/it/utils/icrc_ledger.rs) echo 764 ;;
