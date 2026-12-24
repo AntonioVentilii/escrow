@@ -13,8 +13,9 @@ use crate::{
 
 /// Self-deregisters the caller's arbitrator profile. Opt-out is a
 /// fundamental right that doesn't require admin intervention. The
-/// status flips to `Deregistered`; in-flight assignments are honoured
-/// (a non-vote then counts as `Vote::Abstain` at finalize time).
+/// status flips to `Deregistered`. On a dispute the caller already sits
+/// on, a vote already cast stands and is paid, but no other can be cast:
+/// vote before leaving.
 ///
 /// To re-enter the pool the caller must be re-registered by an admin
 /// via `admin_register_arbitrator`: the curated registration model
