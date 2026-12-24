@@ -1465,8 +1465,7 @@ service : () -> {
 	// pagination.
 	list_my_deals : (ListMyDealsArgs) -> (vec DealView) query;
 	// Lists disputes the caller is involved with (party of the parent
-	// deal or arbitrator on the panel), reverse-chronological by
-	// `opened_at_ns`.
+	// deal or arbitrator on the panel), newest first.
 	list_my_disputes : (ListMyDisputesArgs) -> (vec DisputeView) query;
 	// Opens a new dispute on a `Funded` deal. Caller must be `payer` or
 	// `recipient`. Funds remain in the escrow subaccount; the deal
