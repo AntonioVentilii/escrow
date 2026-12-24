@@ -357,7 +357,6 @@ pub struct IcrcLedger {
     pub pic: Arc<PocketIc>,
     pub canister_id: Principal,
     pub minter: Principal,
-    pub controller: Principal,
     pub fee: u128,
 }
 
@@ -389,20 +388,9 @@ impl IcrcLedger {
         );
     }
 
-    /// Upgrades the ledger to the same wasm with a new transfer fee, as a
-    /// token whose fee changes over time would. Works on a stopped
-    /// ledger too.
+    /// [`Self::change_transfer_fee`], and `fee` follows it.
     pub fn set_transfer_fee(&mut self, fee: u128) {
-        let wasm_path = icrc1_ledger_wasm_path();
-        let wasm_bytes = fs::read(&wasm_path)
-            .unwrap_or_else(|e| panic!("read icrc1 ledger wasm at {}: {e}", wasm_path.display()));
-        let arg = encode_one(LedgerArg::Upgrade(Some(UpgradeArgs {
-            transfer_fee: Some(Nat::from(fee)),
-        })))
-        .expect("encode ledger upgrade arg");
-        self.pic
-            .upgrade_canister(self.canister_id, wasm_bytes, arg, Some(self.controller))
-            .expect("upgrade ledger");
+        self.change_transfer_fee(fee);
         self.fee = fee;
     }
 
@@ -540,8 +528,9 @@ impl IcrcLedger {
     }
 
     /// Upgrades the ledger with a new transfer fee, the way a token's
-    /// fee can change while deals are open. `fee` keeps the old value:
-    /// tests compute the amounts of transfers made before the change.
+    /// fee can change while deals are open. Works on a stopped ledger too.
+    /// `fee` keeps the old value: tests compute the amounts of transfers
+    /// made before the change.
     pub fn change_transfer_fee(&self, fee: u128) {
         let wasm_path = icrc1_ledger_wasm_path();
         let wasm_bytes = fs::read(&wasm_path)
@@ -740,7 +729,6 @@ impl IcrcLedgerBuilder {
             pic: pic.clone(),
             canister_id,
             minter: self.minter,
-            controller: self.controllers[0],
             fee: self.transfer_fee,
         }
     }

@@ -445,15 +445,7 @@ impl Env {
             self.pic.tick();
         }
         assert!(any_paid(), "no panel member was paid");
-        self.pic
-            .stop_canister(self.ledger.principal(), Some(self.ledger.controller))
-            .expect("stop ledger");
-    }
-
-    fn start_ledger(&self) {
-        self.pic
-            .start_canister(self.ledger.principal(), Some(self.ledger.controller))
-            .expect("start ledger");
+        self.ledger.stop();
     }
 
     /// [`unanswered::leave_unanswered`] for the next transfer of

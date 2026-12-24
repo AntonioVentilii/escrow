@@ -259,7 +259,6 @@ fn stop_ledger_between_transfers<R: CandidType + DeserializeOwned>(
     message: RawMessageId,
     first_transfer_landed: impl Fn() -> bool,
 ) -> R {
-    let ledger_controller = Principal::from_slice(&[10, 0, 1]);
     for _ in 0..200 {
         if first_transfer_landed() {
             break;
@@ -267,10 +266,8 @@ fn stop_ledger_between_transfers<R: CandidType + DeserializeOwned>(
         pic.tick();
     }
     assert!(first_transfer_landed(), "the first transfer never landed");
-    pic.stop_canister(ledger.principal(), Some(ledger_controller))
-        .expect("stop ledger");
+    ledger.stop();
     let reply = pic.await_call(message).expect("escrow reply");
-    pic.start_canister(ledger.principal(), Some(ledger_controller))
-        .expect("start ledger");
+    ledger.start();
     decode_one(&reply).expect("decode")
 }

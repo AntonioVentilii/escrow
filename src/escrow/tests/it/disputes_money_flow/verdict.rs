@@ -135,7 +135,7 @@ fn finalize_retried_after_a_partial_panel_payout_closes_when_the_ledger_fee_drop
     // The ledger comes back with a lower fee.
     let new_fee = old_fee / 2;
     env.ledger.set_transfer_fee(new_fee);
-    env.start_ledger();
+    env.ledger.start();
     env.finalize(dispute_id);
 
     let pool = 2 * reserve;
