@@ -131,9 +131,24 @@ fn validate_dispute_headroom(
 
 #[cfg(test)]
 mod tests {
+    use super::{load_dispute_config, validate_dispute_headroom};
+    use crate::{
+        api::deals::errors::EscrowError,
+        types::{deal::Deal, dispute::DisputeConfig},
+    };
 
-    use super::load_dispute_config;
-    use crate::types::dispute::DisputeConfig;
+    #[test]
+    fn a_dispute_needs_one_unit_more_than_it_costs() {
+        let mut deal = Deal::sample();
+        let costs = deal.fees.dispute_costs(10_000, 3);
+        deal.amount = costs;
+        assert_eq!(
+            validate_dispute_headroom(&deal, 3, 10_000),
+            Err(EscrowError::AmountTooSmallForArbitration { min: costs + 1 })
+        );
+        deal.amount = costs + 1;
+        assert_eq!(validate_dispute_headroom(&deal, 3, 10_000), Ok(()));
+    }
 
     #[test]
     fn load_dispute_config_reads_canister_default() {

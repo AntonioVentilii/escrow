@@ -8,11 +8,12 @@ use escrow::{
         params::CancelDealArgs,
         results::{CancelDealResult, ConsentDealResult},
     },
-    types::deal::DealStatus,
+    types::deal::{DealStatus, Signature},
 };
 
 use super::{
-    consent, create_bound_deal_as, far_future, payer_create_approval, short_expiry, try_consent,
+    consent, create_bound_deal_as, far_future, payer_create_approval, recipient_create_approval,
+    short_expiry, sign, try_consent,
 };
 use crate::utils::{
     pic_canister::PicCanisterTrait,
@@ -70,6 +71,41 @@ fn consent_deal_is_idempotent_for_already_consented_receiver() {
         subaccount_after_second, subaccount_after_first,
         "subaccount must not double-credit on a redundant consent",
     );
+}
+
+#[test]
+fn a_payer_consenting_to_an_invoice_brings_the_amount() {
+    let (pic, escrow, ledger) = escrow_and_ledger();
+    let amount: u128 = 1_000_000_000;
+    let lf = ledger.fee;
+    let approval = recipient_create_approval(amount, lf);
+    ledger.approve(recipient(), escrow.canister_id(), approval);
+    let deal = create_bound_deal_as(&escrow, recipient(), &ledger, amount, far_future(&pic));
+    let reserve = deal.fees.dispute_reserve_per_party;
+    let held =
+        || ledger.balance_of_subaccount(escrow.canister_id(), deal.escrow_subaccount.clone());
+
+    // Enough for two pulls, so a second one would go through.
+    ledger.approve(payer(), escrow.canister_id(), 2 * (amount + reserve + lf));
+    let payer_before = ledger.balance_of_owner(payer());
+    for _ in 0..2 {
+        consent(&escrow, payer(), deal.id);
+        assert_eq!(
+            payer_before - ledger.balance_of_owner(payer()),
+            amount + reserve + lf
+        );
+        assert_eq!(held(), amount + 2 * reserve);
+    }
+
+    let recipient_before = ledger.balance_of_owner(recipient());
+    sign(&escrow, recipient(), deal.id, &Signature::Yes);
+    let settled = sign(&escrow, payer(), deal.id, &Signature::Yes);
+    assert_eq!(settled.status, DealStatus::Settled);
+    assert_eq!(
+        ledger.balance_of_owner(recipient()) - recipient_before,
+        amount - deal.fees.escrow_fee + reserve - lf
+    );
+    assert_eq!(held(), deal.fees.escrow_fee);
 }
 
 #[test]

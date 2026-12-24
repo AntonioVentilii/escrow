@@ -260,6 +260,34 @@ fn a_party_opens_a_dispute_once_and_before_the_deal_expires() {
 }
 
 #[test]
+fn a_dispute_the_deal_cannot_pay_for_is_refused() {
+    let env = Env::new();
+    let deal = env.funded_deal();
+    let held = env.subaccount_balance(&deal);
+    // Three seats and the payout: four ledger fees above the amount.
+    env.ledger.change_transfer_fee(AMOUNT / 4);
+
+    let refused: OpenDisputeResult = env
+        .escrow
+        .update(
+            payer(),
+            "open_dispute",
+            (OpenDisputeArgs { deal_id: deal.id },),
+        )
+        .expect("open_dispute call");
+
+    assert!(
+        matches!(
+            refused,
+            OpenDisputeResult::Err(EscrowError::AmountTooSmallForArbitration { min }) if min > AMOUNT
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(env.deal(deal.id).status, DealStatus::Funded);
+    assert_eq!(env.subaccount_balance(&deal), held);
+}
+
+#[test]
 fn two_parties_opening_at_once_open_one_dispute() {
     let env = Env::with_ledger_on_another_subnet();
     let deal = env.funded_deal();

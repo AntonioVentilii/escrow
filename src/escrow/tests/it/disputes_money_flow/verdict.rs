@@ -2,20 +2,16 @@
 
 use candid::encode_one;
 use escrow::{
-    api::{admin::results::UpdateConfigResult, disputes::params::FinalizeDisputeArgs},
+    api::disputes::params::FinalizeDisputeArgs,
     types::{
         deal::DealStatus,
         dispute::{DisputePhase, Vote},
         ledger_types::TransferLeg,
-        state::Config,
     },
 };
 
-use super::{
-    admin, arbitrators, paid_seats, recorded_seat_fee, Env, AMOUNT, PAST_EVIDENCE, PAST_VOTING,
-};
+use super::{arbitrators, paid_seats, recorded_seat_fee, Env, AMOUNT, PAST_EVIDENCE, PAST_VOTING};
 use crate::utils::{
-    pic_canister::PicCanisterTrait,
     setup::{payer, recipient},
     unanswered::land_as_escrow,
 };
@@ -69,12 +65,22 @@ fn finalize_twice_moves_no_more_funds() {
     for arbitrator in arbitrators() {
         env.vote(arbitrator, dispute_id, Vote::IncorrectlyConcluded);
     }
+    let payer_before = env.balance(payer());
+    let recipient_before = env.balance(recipient());
     env.advance(PAST_VOTING);
     env.finalize(dispute_id);
 
+    // The payer won: it gets the amount, minus the ledger fees of the three
+    // seats and its own. What is left of the reserves is rounding dust.
     let payer_after = env.balance(payer());
     let recipient_after = env.balance(recipient());
     let subaccount_after = env.subaccount_balance(&deal);
+    let dust = 2 * deal.fees.dispute_reserve_per_party % 3;
+    assert_eq!(
+        payer_after - payer_before,
+        AMOUNT + dust - dust / 2 - 4 * env.ledger.fee
+    );
+    assert_eq!(recipient_after, recipient_before);
 
     env.finalize(dispute_id);
 
@@ -283,17 +289,10 @@ fn finalize_records_the_new_fee_for_a_panel_payout_that_never_reached_the_ledger
 fn finalize_with_a_free_panel_charges_no_panel_ledger_fees() {
     let env = Env::new();
     let lf = env.ledger.fee;
-    let mut config: Config = env
-        .escrow
-        .query(admin(), "config", ())
-        .expect("config query");
-    config.dispute_config.arbitration_fee_bps = 0;
-    config.dispute_config.arbitration_min_fee = 0;
-    let updated: UpdateConfigResult = env
-        .escrow
-        .update(admin(), "update_config", (config,))
-        .expect("update_config call");
-    assert!(matches!(updated, UpdateConfigResult::Ok), "{updated:?}");
+    env.configure(|config| {
+        config.dispute_config.arbitration_fee_bps = 0;
+        config.dispute_config.arbitration_min_fee = 0;
+    });
 
     let deal = env.funded_deal();
     assert_eq!(deal.fees.dispute_reserve_per_party, 0);
