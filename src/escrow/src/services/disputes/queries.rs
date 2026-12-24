@@ -1,7 +1,5 @@
 //! Reading disputes.
 
-use core::cmp::Reverse;
-
 use candid::Principal;
 
 use crate::{
@@ -34,21 +32,22 @@ pub fn get_public(dispute_id: DisputeId) -> Result<PublicDisputeView, EscrowErro
 }
 
 /// Lists disputes the caller is involved with (party of the parent deal
-/// or arbitrator on the panel), reverse-chronological by `opened_at_ns`.
+/// or arbitrator on the panel), newest first. Ids grow with each dispute,
+/// and reading stops at the end of the page.
 #[must_use]
 pub fn list_for_caller(
     caller: Principal,
     phase: Option<&DisputePhase>,
     page: Page,
 ) -> Vec<DisputeView> {
-    let mut matched: Vec<DisputeView> = dispute_ids_of(caller)
+    page.of(dispute_ids_of(caller)
         .into_iter()
+        .rev()
         .filter_map(load_dispute)
-        .filter(|d| phase.is_none_or(|p| d.phase == *p))
-        .map(|d| DisputeView::for_viewer(&d, caller))
-        .collect();
-    matched.sort_by_key(|d| Reverse(d.opened_at_ns));
-    page.of(matched)
+        .filter(|d| phase.is_none_or(|p| d.phase == *p)))
+        .iter()
+        .map(|d| DisputeView::for_viewer(d, caller))
+        .collect()
 }
 
 pub(super) fn authorize_dispute_view(
