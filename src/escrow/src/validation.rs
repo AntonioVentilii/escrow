@@ -544,7 +544,7 @@ pub fn validate_can_cancel(deal: &Deal, caller: Principal) -> Result<bool, Escro
 /// A first consent on an expired `Created` deal is rejected with
 /// `Expired`: it would fund a deal that is already past its deadline,
 /// where neither party can sign or open a dispute any more and the
-/// expiry sweep would settle it at once on the default-YES rule. A
+/// expiry sweep would end it at once. A
 /// repeated consent from a party that already consented stays an
 /// idempotent success.
 ///

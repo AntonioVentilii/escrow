@@ -16,8 +16,7 @@ pub enum EscrowError {
         /// The state the deal is actually in.
         actual: String,
     },
-    /// The deal has already reached a terminal state (`Settled`, `Refunded`, `Cancelled`, or
-    /// `Rejected`).
+    /// The deal has already reached a terminal state.
     AlreadyFinalised,
     /// A reclaim was attempted before the deal's expiry deadline.
     NotExpired,
@@ -31,7 +30,8 @@ pub enum EscrowError {
     LedgerError(String),
     /// The ledger accepted the call but the transfer itself failed.
     TransferFailed(String),
-    /// The caller does not match the deal's bound recipient.
+    /// The caller is not the deal's bound recipient, or not the claimer whose
+    /// payout of this tip is still unanswered.
     RecipientMismatch,
     /// A generic validation error with a human-readable message.
     ValidationError(String),
