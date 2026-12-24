@@ -1,10 +1,7 @@
 use core::{cmp::Reverse, fmt::Write};
 
 use candid::Principal;
-use ic_cdk::{
-    api::{canister_self, time},
-    println,
-};
+use ic_cdk::{api::time, println};
 
 use super::{disputes, reliability};
 use crate::{
@@ -18,7 +15,7 @@ use crate::{
         deal_ids_of, get_deal as load_deal, get_dispute, insert_new_deal, lock_deal, remove_deal,
         with_deal, CONFIG,
     },
-    subaccounts::{derive_deal_subaccount, treasury_subaccount},
+    subaccounts::{deal_account, derive_deal_subaccount, treasury_account},
     types::{
         deal::{
             Consent, Deal, DealFees, DealId, DealMetadata, DealStatus, PendingPayout, Signature,
@@ -254,19 +251,6 @@ async fn execute_create_time_creator_deposit(
     token_ledger: Principal,
     now: u64,
 ) -> Result<(), EscrowError> {
-    let creator_account = Account {
-        owner: caller,
-        subaccount: None,
-    };
-    let escrow_account = Account {
-        owner: canister_self(),
-        subaccount: Some(deal.escrow_subaccount.clone()),
-    };
-    let treasury_account = Account {
-        owner: canister_self(),
-        subaccount: Some(treasury_subaccount()),
-    };
-
     // Decide what the creator deposits + whether the deal flips to Funded.
     let is_tip = deal.recipient.is_none();
     let caller_is_payer = deal.payer == Some(caller);
@@ -288,8 +272,8 @@ async fn execute_create_time_creator_deposit(
         let key = TransferKey::for_deal(deal_id, TransferLeg::CreatorDeposit, time());
         let pull_result = ledger::transfer_from(
             token_ledger,
-            creator_account.clone(),
-            escrow_account.clone(),
+            Account::of(caller),
+            deal_account(deal),
             big_pull,
             key,
         )
@@ -318,8 +302,8 @@ async fn execute_create_time_creator_deposit(
         let key = TransferKey::for_deal(deal_id, TransferLeg::CreationFee, time());
         let fee_pull = ledger::transfer_from(
             token_ledger,
-            creator_account.clone(),
-            treasury_account,
+            Account::of(caller),
+            treasury_account(),
             creation_fee,
             key,
         )
@@ -419,11 +403,7 @@ async fn return_cancelled_deposit(deal_id: DealId, actor: Principal) -> Result<(
         return Ok(());
     }
     let token_ledger = deal.asset.as_icrc()?;
-    let deal_account = Account {
-        owner: canister_self(),
-        subaccount: Some(deal.escrow_subaccount.clone()),
-    };
-    let balance = ledger::balance_of(token_ledger, deal_account).await?;
+    let balance = ledger::balance_of(token_ledger, deal_account(&deal)).await?;
     if balance == 0 {
         with_deal(deal_id, |d| {
             d.unreturned_create_deposit = None;
@@ -444,10 +424,7 @@ async fn return_cancelled_deposit(deal_id: DealId, actor: Principal) -> Result<(
         deal_id,
         TransferLeg::CreatorDepositReturn,
         None,
-        Account {
-            owner: deal.created_by,
-            subaccount: None,
-        },
+        Account::of(deal.created_by),
         refund,
     )
     .await?;
@@ -787,10 +764,7 @@ pub fn get_claimable(
 pub fn get_escrow_account(caller: Principal, deal_id: DealId) -> Result<Account, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
     authorize_deal_participant(&deal, caller)?;
-    Ok(Account {
-        owner: canister_self(),
-        subaccount: Some(deal.escrow_subaccount),
-    })
+    Ok(deal_account(&deal))
 }
 
 fn authorize_deal_participant(deal: &Deal, caller: Principal) -> Result<(), EscrowError> {
@@ -849,19 +823,11 @@ async fn execute_counterparty_consent(
     };
 
     if pull > 0 {
-        let caller_account = Account {
-            owner: caller,
-            subaccount: None,
-        };
-        let escrow_account = Account {
-            owner: canister_self(),
-            subaccount: Some(deal.escrow_subaccount.clone()),
-        };
         send_deal_transfer(
             deal_id,
             TransferLeg::CounterpartyDeposit,
-            Some(caller_account),
-            escrow_account,
+            Some(Account::of(caller)),
+            deal_account(deal),
             pull,
         )
         .await
@@ -1043,10 +1009,7 @@ pub(crate) async fn execute_accept(
             deal_id,
             TransferLeg::SettlementPayout,
             None,
-            Account {
-                owner: recipient,
-                subaccount: None,
-            },
+            Account::of(recipient),
             recipient_payout,
         )
         .await?;
@@ -1071,10 +1034,7 @@ pub(crate) async fn execute_accept(
                 deal_id,
                 TransferLeg::SettlementReserveReturn,
                 None,
-                Account {
-                    owner: payer,
-                    subaccount: None,
-                },
+                Account::of(payer),
                 payer_reserve_refund,
             )
             .await?;
@@ -1164,10 +1124,7 @@ pub(crate) async fn execute_refund(
             deal_id,
             TransferLeg::RefundPayout,
             None,
-            Account {
-                owner: payer,
-                subaccount: None,
-            },
+            Account::of(payer),
             payer_refund,
         )
         .await?;
@@ -1181,10 +1138,7 @@ pub(crate) async fn execute_refund(
                 deal_id,
                 TransferLeg::RefundReserveReturn,
                 None,
-                Account {
-                    owner: recipient,
-                    subaccount: None,
-                },
+                Account::of(recipient),
                 recipient_reserve_refund,
             )
             .await?;
@@ -1278,10 +1232,7 @@ async fn execute_terminate(
                     deal_id,
                     TransferLeg::PayerDepositReturn,
                     None,
-                    Account {
-                        owner: payer,
-                        subaccount: None,
-                    },
+                    Account::of(payer),
                     refund,
                 )
                 .await?;
@@ -1307,10 +1258,7 @@ async fn execute_terminate(
                     deal_id,
                     TransferLeg::RecipientDepositReturn,
                     None,
-                    Account {
-                        owner: recipient,
-                        subaccount: None,
-                    },
+                    Account::of(recipient),
                     refund,
                 )
                 .await?;
@@ -1370,6 +1318,7 @@ async fn count_unanswered_deposit(
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
     let Some(pending) = deal
         .pending_transfer
+        .as_ref()
         .filter(|p| p.leg == TransferLeg::CounterpartyDeposit)
     else {
         return Ok(());
@@ -1377,12 +1326,8 @@ async fn count_unanswered_deposit(
     let Some(depositor) = pending.from.as_ref().map(|from| from.owner) else {
         return Ok(());
     };
-    let deal_account = Account {
-        owner: canister_self(),
-        subaccount: Some(deal.escrow_subaccount.clone()),
-    };
-    let balance = ledger::balance_of(deal.asset.as_icrc()?, deal_account).await?;
-    let landed = ledger::recorded_transfer_landed(&pending, balance);
+    let balance = ledger::balance_of(deal.asset.as_icrc()?, deal_account(&deal)).await?;
+    let landed = ledger::recorded_transfer_landed(pending, balance);
     with_deal(deal_id, |d| {
         d.pending_transfer = None;
         if landed {

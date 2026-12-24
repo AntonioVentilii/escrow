@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use candid::Principal;
-use ic_cdk::api::{canister_self, time};
+use ic_cdk::api::time;
 
 use crate::{
     api::{
@@ -20,7 +20,7 @@ use crate::{
     },
     ledger::{self, TransferKey},
     memory::{get_deal, lock_deal, next_fee_batch, CONFIG},
-    subaccounts::treasury_subaccount,
+    subaccounts::{deal_account, treasury_account, treasury_subaccount},
     types::{
         asset::Asset,
         deal::DealId,
@@ -63,17 +63,6 @@ pub fn add_allowed_ledger(ledger: Principal) -> Result<(), EscrowError> {
 /// and refund on the ledger they were created on.
 pub fn remove_allowed_ledger(ledger: Principal) {
     CONFIG.with(|c| c.borrow_mut().allowed_ledgers.retain(|l| *l != ledger));
-}
-
-/// Returns the canister-owned treasury subaccount as an
-/// [`Account`]. Same shape every caller needs (`balance_of` /
-/// `transfer`).
-#[must_use]
-pub fn treasury_account() -> Account {
-    Account {
-        owner: canister_self(),
-        subaccount: Some(treasury_subaccount()),
-    }
 }
 
 /// Returns the live `icrc1_balance_of` of the treasury subaccount
@@ -156,11 +145,7 @@ async fn collect_escrow_fee(
         return Ok(None);
     }
     let ledger = deal.asset.as_icrc()?;
-    let deal_account = Account {
-        owner: canister_self(),
-        subaccount: Some(deal.escrow_subaccount.clone()),
-    };
-    let balance = ledger::balance_of(ledger, deal_account).await?;
+    let balance = ledger::balance_of(ledger, deal_account(&deal)).await?;
     if balance == 0 {
         return Ok(None);
     }

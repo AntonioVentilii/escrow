@@ -376,10 +376,7 @@ mod tests {
     fn matching_principal_owns_token() {
         let payer = test_principal(1);
         let deal = make_deal(DealStatus::Created, Some(payer), None);
-        let account = Account {
-            owner: payer,
-            subaccount: None,
-        };
+        let account = Account::of(payer);
         assert!(account_owns_token(&account, &deal));
     }
 
@@ -410,10 +407,7 @@ mod tests {
         let payer = test_principal(1);
         let other = test_principal(2);
         let deal = make_deal(DealStatus::Created, Some(payer), None);
-        let account = Account {
-            owner: other,
-            subaccount: None,
-        };
+        let account = Account::of(other);
         assert!(!account_owns_token(&account, &deal));
     }
 

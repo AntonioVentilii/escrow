@@ -2,13 +2,14 @@ use core::fmt::Debug;
 
 use candid::{Nat, Principal};
 use ic_cdk::{
-    api::{canister_self, time},
+    api::time,
     call::{Call, CallErrorExt, CallFailed},
 };
 
 use crate::{
     api::deals::errors::EscrowError,
     memory::{get_deal, with_deal},
+    subaccounts::deal_account,
     types::{
         deal::{DealId, TokenSnapshot},
         ledger_types::{
@@ -375,10 +376,7 @@ async fn send_leg(
 ) -> Result<(u128, Option<u128>), EscrowError> {
     let deal = get_deal(deal_id).ok_or(EscrowError::NotFound)?;
     let ledger = deal.asset.as_icrc()?;
-    let deal_account = Account {
-        owner: canister_self(),
-        subaccount: Some(deal.escrow_subaccount.clone()),
-    };
+    let deal_account = deal_account(&deal);
 
     let mut resend = match deal.pending_transfer {
         Some(pending) if pending.leg == leg && pending.from == from && pending.to == to => {
@@ -756,10 +754,7 @@ mod tests {
     }
 
     fn pending(from: Option<Account>) -> PendingTransfer {
-        let account = Account {
-            owner: Principal::from_slice(&[1]),
-            subaccount: None,
-        };
+        let account = Account::of(Principal::from_slice(&[1]));
         PendingTransfer {
             leg: TransferLeg::RefundPayout,
             from,
@@ -782,10 +777,7 @@ mod tests {
 
     #[test]
     fn a_pull_in_landed_when_the_balance_grew_by_its_amount() {
-        let pull = pending(Some(Account {
-            owner: Principal::from_slice(&[2]),
-            subaccount: None,
-        }));
+        let pull = pending(Some(Account::of(Principal::from_slice(&[2]))));
         assert!(recorded_transfer_landed(&pull, 1_300));
         assert!(recorded_transfer_landed(&pull, 1_400));
         assert!(!recorded_transfer_landed(&pull, 1_299));

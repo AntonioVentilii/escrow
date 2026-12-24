@@ -444,10 +444,7 @@ mod tests {
         store_deal(DealStatus::Created, payer, None);
         store_deal(DealStatus::Funded, payer, None);
 
-        let account = Account {
-            owner: payer,
-            subaccount: None,
-        };
+        let account = Account::of(payer);
         let result = balance_of(vec![account]);
         let balance: u64 = result[0].0.to_string().parse().unwrap();
         assert!(balance >= 2);
@@ -472,16 +469,7 @@ mod tests {
         let b = test_principal(19);
         store_deal(DealStatus::Created, a, None);
 
-        let accounts = vec![
-            Account {
-                owner: a,
-                subaccount: None,
-            },
-            Account {
-                owner: b,
-                subaccount: None,
-            },
-        ];
+        let accounts = vec![Account::of(a), Account::of(b)];
         let result = balance_of(accounts);
         assert_eq!(result.len(), 2);
         let a_balance: u64 = result[0].0.to_string().parse().unwrap();
@@ -585,10 +573,7 @@ mod tests {
     fn transfer_rejects_all() {
         let args = vec![Icrc7TransferArg {
             from_subaccount: None,
-            to: Account {
-                owner: test_principal(30),
-                subaccount: None,
-            },
+            to: Account::of(test_principal(30)),
             token_id: Nat::from(1_u64),
             memo: None,
             created_at_time: None,

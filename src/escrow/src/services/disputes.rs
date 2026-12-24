@@ -141,10 +141,7 @@ async fn refund_unused_reserve(
         deal.id,
         TransferLeg::UnusedReserveReturn,
         None,
-        Account {
-            owner: other,
-            subaccount: None,
-        },
+        Account::of(other),
         refund,
     )
     .await?;
@@ -790,14 +787,10 @@ async fn finalize_locked(
             if !has_binding_vote(&member) {
                 continue;
             }
-            let arb_account = Account {
-                owner: member.principal,
-                subaccount: None,
-            };
             let paid = send_deal_payout(
                 deal.id,
                 TransferLeg::ArbitratorFee,
-                arb_account,
+                Account::of(member.principal),
                 fee_per_arbitrator,
                 PayoutSize::Exact,
             )
@@ -861,14 +854,10 @@ async fn finalize_locked(
     )
     .await?;
 
-    let prevailing_account = Account {
-        owner: prevailing_principal,
-        subaccount: None,
-    };
     let prevailing_block_index = send_deal_payout(
         deal.id,
         TransferLeg::DisputePayout,
-        prevailing_account,
+        Account::of(prevailing_principal),
         prevailing_payout,
         PayoutSize::AtMostBalance,
     )
@@ -1200,14 +1189,10 @@ async fn withdraw_finalize_locked(
             if member.paid_at_ns.is_some() {
                 continue;
             }
-            let arb_account = Account {
-                owner: member.principal,
-                subaccount: None,
-            };
             let paid = send_deal_payout(
                 deal.id,
                 TransferLeg::ArbitratorFee,
-                arb_account,
+                Account::of(member.principal),
                 fee_per_arbitrator,
                 PayoutSize::Exact,
             )
@@ -1265,14 +1250,10 @@ async fn withdraw_finalize_locked(
     )
     .await?;
 
-    let prevailing_account = Account {
-        owner: prevailing_principal,
-        subaccount: None,
-    };
     let prevailing_block_index = send_deal_payout(
         deal.id,
         TransferLeg::DisputePayout,
-        prevailing_account,
+        Account::of(prevailing_principal),
         prevailing_payout,
         PayoutSize::AtMostBalance,
     )

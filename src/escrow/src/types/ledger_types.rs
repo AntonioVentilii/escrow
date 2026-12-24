@@ -6,6 +6,17 @@ pub struct Account {
     pub subaccount: Option<Vec<u8>>,
 }
 
+impl Account {
+    /// The default account of `owner`: no subaccount.
+    #[must_use]
+    pub const fn of(owner: Principal) -> Self {
+        Self {
+            owner,
+            subaccount: None,
+        }
+    }
+}
+
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub struct TransferArg {
     pub from_subaccount: Option<Vec<u8>>,
