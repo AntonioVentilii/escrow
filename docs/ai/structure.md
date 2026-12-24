@@ -37,7 +37,8 @@ TIPS.md                  the tip flow for frontend developers
 - One script per check, `scripts/lint.<what>.sh`, called by `scripts/lint.sh`; the same for
   `scripts/format.<what>.sh`. CI runs `npm run lint` and `npm run format`, so a check added to
   `lint.sh` runs in CI without touching a workflow.
-- A script starts with `#!/usr/bin/env bash` and `set -euo pipefail`, and moves to the repository root
-  itself, so it works from any folder.
+- A new script starts with `#!/usr/bin/env bash` and `set -euo pipefail`, and moves to the repository root
+  itself, so it works from any folder. Some older ones, `scripts/setup` among them, still have to be started
+  from the root.
 - `scripts/setup` reads the install method and the version of a tool from `dev-tools.json`. A tool
   that needs more than that has its own `scripts/setup-<tool>`.

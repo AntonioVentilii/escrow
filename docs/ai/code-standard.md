@@ -10,7 +10,7 @@ Cite a rule by its number and name, for example "rule 5, one value, one place", 
 
 ### 1. Idiomatic
 
-Follow the conventions of the surrounding code: its naming, its file layout, its error handling, its test style. Not the conventions of your training data, and not those of another repository. When the code holds two styles, follow the one its `docs/ai/patterns.md` names, or the more recent one.
+Follow the conventions of the surrounding code: its naming, its file layout, its error handling, its test style. Not the conventions of your training data, and not those of another repository. When the code holds two styles, follow the one its `docs/ai/backend/patterns.md` names, or the more recent one.
 
 ### 2. Scoped
 
@@ -38,7 +38,7 @@ New code goes in the module that owns that concern, and dependencies point the w
 
 ### 8. Design for change
 
-Small functions with one responsibility. Pure logic kept apart from I/O, so it can be tested without a network or a database. Seams where the repository already has them (ports, adapters, stores), not new ones. The patterns in the repository's `docs/ai/patterns.md`, not new ones.
+Small functions with one responsibility. Pure logic kept apart from I/O, so it can be tested without a network or a database. Seams where the repository already has them (ports, adapters, stores), not new ones. The patterns in the repository's `docs/ai/backend/patterns.md`, not new ones.
 
 ### 9. No smells
 

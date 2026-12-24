@@ -24,7 +24,7 @@ src/escrow/src/
 │   ├── reliability/        Reliability-score read endpoint.
 │   └── admin/              Controller-gated config, arbitrator registry + treasury endpoints, plus the public `get_fees` snapshot.
 │
-├── services/               Core business logic. The caller is always an argument.
+├── services/               Core business logic. A caller, when there is one, is an argument.
 │   ├── mod.rs
 │   ├── admin.rs            Treasury subaccount wrappers (balance / withdraw / escrow fee collection) for controller-only admin endpoints.
 │   ├── arbitrators.rs      Curated arbitrator registry (register, status changes, eligibility).
@@ -74,8 +74,9 @@ services/    (orchestration, business logic)
   `memory.rs` or `subaccounts.rs`, not in one of the two.
 
 ```
-housekeeping → expiry → deals → disputes
-            ↘ disputes        ↘ reliability
+housekeeping → expiry, disputes
+expiry       → deals, disputes
+deals        → disputes, reliability
 ```
 
 `deals::reclaim` calls back into `expiry` for a bound deal. It is the
