@@ -83,7 +83,7 @@ fn withdraw_retry_after_ledger_failure_keeps_the_recorded_agreement() {
         .expect("withdraw_dispute call");
     assert!(matches!(failed, WithdrawDisputeResult::Err(_)));
 
-    // Both then try to flip the agreement before the retry.
+    // The payer then tries to flip the agreement, which retries it.
     env.pic
         .start_canister(env.ledger.principal(), Some(ledger_controller))
         .expect("start ledger");

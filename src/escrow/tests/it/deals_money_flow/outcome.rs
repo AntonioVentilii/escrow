@@ -331,7 +331,7 @@ fn sign_both_no_aborts_with_refund_money_flow() {
 }
 
 #[test]
-fn sign_mixed_auto_opens_dispute() {
+fn signatures_that_differ_wait_for_arbitrators() {
     let (pic, escrow, ledger) = escrow_and_ledger();
     let amount: u128 = 1_000_000_000;
 

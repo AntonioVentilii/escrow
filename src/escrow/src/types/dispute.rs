@@ -164,7 +164,9 @@ pub struct Dispute {
     /// Arbitration fee in the deal's token: the two dispute reserves the
     /// parties deposited, so it is fixed when the deal is created.
     pub arbitration_fee: u128,
-    /// Tally + outcome. `None` until the dispute is `Resolved`.
+    /// How the dispute ends. `None` until the panel decides or the parties
+    /// agree on a withdrawal. An agreement is recorded before its payouts,
+    /// so it can be set while the dispute is not `Resolved` yet.
     pub outcome: Option<DisputeOutcome>,
     /// Payer's out-of-band withdrawal proposal. Resolution fires when
     /// both party fields are `Some` and equal.
@@ -183,8 +185,8 @@ pub struct Dispute {
 }
 
 impl Dispute {
-    /// Whether the votes, the tally and the outcome may be shown to
-    /// anyone but their author. Only once the dispute is `Resolved`:
+    /// Whether a vote may be shown to anyone but its author, and the tally
+    /// and the outcome to the public. Only once the dispute is `Resolved`:
     /// the score rewards voting with the majority, so an arbitrator who
     /// could read the votes already cast would be pushed to follow them
     /// (#88).
@@ -260,7 +262,7 @@ impl DisputeConfig {
         Self {
             panel_size: 3,
             min_panel_size: 3,
-            // Default 11 (4 odd choices: 3, 5, 7, 9, 11) lets the
+            // Default 11 (5 odd choices: 3, 5, 7, 9, 11) lets the
             // Figma 3 / 7 / 11 picker triplet work without admin
             // intervention. Earlier draft used 9 which rejected the
             // "Slow" Figma option.
