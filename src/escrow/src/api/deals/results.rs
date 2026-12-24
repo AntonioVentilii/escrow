@@ -87,9 +87,10 @@ pub struct DealView {
     /// Per-deal fee snapshot taken at `create_deal` time:
     /// `escrow_fee`, per-party dispute reserve, withdraw-fee
     /// percentage, and create-time ledger fee. Frontends should
-    /// render these for transparent quoting (the recipient's
-    /// expected payout is `amount - fees.escrow_fee - live ledger
-    /// fee`).
+    /// render these for transparent quoting: when both parties sign
+    /// `Yes`, the recipient receives `amount - fees.escrow_fee +
+    /// fees.dispute_reserve_per_party - live ledger fee`. The
+    /// reserve is its own deposit coming back, `0` on a tip.
     pub fees: DealFees,
     /// Payer's settlement signature on a `Funded` bound deal:
     /// `Empty` until the payer calls `sign_yes` / `sign_no`. Tip
