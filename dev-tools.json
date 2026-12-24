@@ -3,11 +3,7 @@
 		"method": "curl",
 		"version": "1.28.1",
 		"url": "https://raw.githubusercontent.com/rust-lang/rustup/${VERSION}/rustup-init.sh",
-		"pipe": [
-			[
-				"sh"
-			]
-		]
+		"pipe": [["sh"]]
 	},
 	"rust": {
 		"method": "sh",
