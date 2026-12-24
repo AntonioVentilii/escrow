@@ -2,7 +2,31 @@
 set -euo pipefail
 cd "$(dirname "$(realpath "$0")")/.."
 
-# Generates the Candid interface of the canister from its code.
+print_help() {
+  cat <<-EOF
+
+	Generates the Candid interface of the canister from its code.
+
+	Usage: $0 [--check | --help]
+
+	Options:
+	  --check  Change nothing, and fail if the committed interface is not the one the code gives.
+	  --help   Show this help message and exit.
+
+	EOF
+}
+
+case "${1:-}" in
+--help)
+  print_help
+  exit 0
+  ;;
+--check | "") ;;
+*)
+  print_help
+  exit 1
+  ;;
+esac
 
 WASM=target/wasm32-unknown-unknown/release/escrow.wasm
 DID=src/escrow/escrow.did
@@ -15,4 +39,12 @@ generated="$(mktemp)"
 trap 'rm -f "$generated" "$generated.did"' EXIT
 candid-extractor "$WASM" >"$generated"
 npx prettier --stdin-filepath "$DID" <"$generated" >"$generated.did"
-mv "$generated.did" "$DID"
+
+if [[ "${1:-}" == "--check" ]]; then
+  diff -u "$DID" "$generated.did" || {
+    echo "ERROR: $DID is not what the code gives. Run 'npm run did' and commit it."
+    exit 1
+  }
+else
+  mv "$generated.did" "$DID"
+fi
