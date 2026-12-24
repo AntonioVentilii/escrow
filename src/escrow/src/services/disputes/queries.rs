@@ -232,4 +232,27 @@ mod tests {
         let theirs = list_for_caller(other, None, Page::new(None, None));
         assert!(!theirs.iter().any(|d| d.deal_id == deal.id));
     }
+
+    #[test]
+    fn list_keeps_only_the_phase_asked_for() {
+        let payer = principal(160);
+        let recipient = principal(161);
+        let dispute_in = |phase| {
+            make_disputed_deal_with_dispute(payer, recipient, vec![], phase, 1_000)
+                .1
+                .id
+        };
+        let evidence = dispute_in(DisputePhase::Evidence);
+        let voting = dispute_in(DisputePhase::Voting);
+        let listed = |phase: Option<&DisputePhase>| -> Vec<_> {
+            list_for_caller(payer, phase, Page::new(None, None))
+                .iter()
+                .map(|d| d.id)
+                .collect()
+        };
+
+        assert_eq!(listed(Some(&DisputePhase::Evidence)), vec![evidence]);
+        assert_eq!(listed(Some(&DisputePhase::Voting)), vec![voting]);
+        assert_eq!(listed(None), vec![voting, evidence]);
+    }
 }

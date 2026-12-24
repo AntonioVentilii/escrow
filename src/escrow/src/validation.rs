@@ -1005,6 +1005,7 @@ mod tests {
     #[test]
     fn create_rejects_past_expiry() {
         assert!(validate_create(100, 50, 100).is_err());
+        assert!(validate_create(100, 100, 100).is_err());
     }
 
     #[test]

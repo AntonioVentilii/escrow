@@ -4,6 +4,8 @@
 //! voting, finalize, out-of-band withdrawal, queries, and the
 //! auto-finalize sweep that ticks past the voting deadline.
 
+#[cfg(test)]
+mod deadline_tests;
 mod evidence;
 mod fees;
 mod finalize;
