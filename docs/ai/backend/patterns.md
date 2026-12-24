@@ -16,7 +16,7 @@ pub async fn reject_deal(RejectDealArgs { deal_id }: RejectDealArgs) -> RejectDe
         .into()
 }
 
-// 2. services/deals.rs: the flow. Validate, lock, move money, store.
+// 2. services/deals/termination.rs: the flow. Validate, lock, move money, store.
 pub async fn reject(caller: Principal, deal_id: DealId, now: u64) -> Result<DealView, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
     let is_payer = validation::validate_can_reject(&deal, caller)?;
@@ -47,6 +47,11 @@ pub async fn send_deal_transfer(/* … */) -> Result<u128, EscrowError> { /* …
 `EscrowError` (in `api/deals/errors.rs`) is the canonical error type.
 All public flows return `Result<T, EscrowError>`, and each endpoint turns
 it into a named enum defined with `candid_result!` (`api/mod.rs`).
+
+A deal or a dispute in the wrong state is refused with
+`EscrowError::wrong_status(expected, status)` or
+`EscrowError::wrong_phase(expected, actual)`: a service never formats a
+status or a phase itself.
 
 ### Adding a variant
 
@@ -88,7 +93,7 @@ read/write goes through one of these:
 | `with_deals(f)`                | Read-only access to the whole `DealMap`.                                                                                      |
 | `remove_deal(id)`              | Only for `create` undoing its own insert when the ledger refuses the first deposit.                                           |
 
-Disputes (`with_dispute`, `with_disputes`, …) and arbitrators
+Disputes (`with_dispute`, `insert_new_dispute`, …) and arbitrators
 (`with_arbitrator`, `with_arbitrators`, …) follow the same shape.
 
 Every value a stable map yields is decoded from Candid, so iterating
@@ -120,7 +125,7 @@ stable memory included: the previous wasm keeps running unchanged,
 and the bump needs a rebuild spread over several messages
 instead. Bump `INDEX_VERSION` only while that cost is known to fit.
 
-In `with_deals` / `with_disputes` / `with_arbitrators`, use `keys()` /
+In `with_deals` / `with_arbitrators`, use `keys()` /
 `keys_range()` when only the IDs are needed, and remember that
 `values()` and `range()` yield owned values (`range()` yields entries:
 `entry.key()`, `entry.value()`).
@@ -180,7 +185,7 @@ The pattern is **early-return-Ok on already-terminal status**:
 match deal.status {
     DealStatus::Refunded => return Ok(true), // idempotent
     DealStatus::Funded => {}
-    _ => return Err(EscrowError::InvalidState { … }),
+    other => return Err(EscrowError::wrong_status("Funded", other)),
 }
 ```
 
@@ -241,7 +246,7 @@ may have left the ledger changed, an unreadable reply) is covered by
 subnet that runs before the escrow's in each round (the NNS subnet, as
 in `tests/it/ledger_dedup.rs` and
 `Env::with_ledger_on_the_nns_subnet` in
-`tests/it/disputes_money_flow.rs`), with the helpers of
+`tests/it/disputes_money_flow/`), with the helpers of
 `tests/it/utils/unanswered.rs`: `leave_unanswered` stops the ledger
 once the record appears, so the transfer meets a stopped ledger, then
 `land_as_escrow` sends the recorded transaction to the ledger as the
@@ -434,38 +439,35 @@ subaccount balance (`ledger::recorded_transfer_landed`) and, if it
 landed, counts the depositor's consent as `Accepted`, so it is returned
 with the rest.
 
-`validate_can_fund` was removed in PR #41 alongside the `fund_deal`
-endpoint: funding now happens inside `create_deal` (creator's
-deposit) and `consent_deal` (counterparty's deposit) under the
-**commit-at-first-action** model.
+There is no funding endpoint: each party deposits what it owes in its
+first call, `create_deal` or `consent_deal` (**commit-at-first-action**).
 
-`validate_can_open_dispute` takes an `allow_expired: bool` flag: `false` for direct callers
-(`open_dispute`), `true` for the system-only `disputes::open_post_expiry` path used by the
-expiry sweep when the tally after the deal's expiry policy produces a `Mixed` outcome on an already-expired deal.
+`validate_can_open_dispute` is told who opens the dispute (`DisputeOpening`): a party, only before
+expiry, or the expiry sweep, for an expired deal whose tally is mixed.
 
-The two-signature tally (driven by `validation::tally_signatures`) maps
-`(payer_signature, recipient_signature)` to a dispatch:
+The two signatures are tallied by `validation::tally_signatures`, and
+`dispatch_tally` in `services/deals/signing.rs` applies the result, both
+when a party signs and at expiry:
 
-| Tally                | Dispatch                                   | Resulting `DealStatus`                                     |
-| -------------------- | ------------------------------------------ | ---------------------------------------------------------- |
-| both `Yes`           | `services::deals::execute_accept`          | `Settled`                                                  |
-| both `No`            | `services::deals::execute_refund(Aborted)` | `Aborted` (new terminal; same fee math as `Refunded`)      |
-| mixed `Yes` / `No`   | `services::disputes::open`                 | `Disputed` (auto-opened; the latest signer is the opener)  |
-| at least one `Empty` | (no dispatch; deal stays `Funded`)         | `Funded` (signature recorded for next call / expiry sweep) |
+| Tally                | Dispatch                           | Resulting `DealStatus`                                     |
+| -------------------- | ---------------------------------- | ---------------------------------------------------------- |
+| both `Yes`           | `execute_accept`                   | `Settled`                                                  |
+| both `No`            | `execute_refund` with `Aborted`    | `Aborted` (same fee math as `Refunded`)                    |
+| mixed `Yes` / `No`   | `services::disputes::open`         | `Disputed` (auto-opened; the latest signer is the opener)  |
+| at least one `Empty` | (no dispatch; deal stays `Funded`) | `Funded` (signature recorded for next call / expiry sweep) |
 
-At expiry the housekeeping sweep (`services::expiry::process_expired`)
-applies `validation::apply_expiry_policy` first: a signature a party
+At expiry `deals::resolve_expired` (called by the sweep and by
+`reclaim_deal`) applies `validation::apply_expiry_policy` first: a signature a party
 gave stands, and an `Empty` one is filled in as the deal's
 `expiry_policy` says (`ReleaseToRecipient`, the default: `Yes`;
 `RefundToPayer`: `No`; `OpenDispute`: the opposite of the other
 signature, so any silence opens a dispute). Then it runs the same tally +
 dispatch table; the dispute's opener of record is the party whose
 effective signature is `No`. Tip flows
-(`recipient = None`) bypass the tally entirely and fall back to the
-legacy "refund payer on expiry" behaviour since signatures don't apply
-without a bound counterparty.
+(`recipient = None`) bypass the tally entirely and refund the
+payer: signatures do not apply without a bound counterparty.
 
-The dispute-side state then advances inside `services/disputes.rs`
+The dispute-side state then advances inside `services/disputes/`
 without further `validate_can_*` entries (phase / deadline gates live
 in the service itself):
 

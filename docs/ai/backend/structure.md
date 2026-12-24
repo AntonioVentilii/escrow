@@ -28,9 +28,9 @@ src/escrow/src/
 │   ├── mod.rs
 │   ├── admin.rs            Treasury subaccount wrappers (balance / withdraw / escrow fee collection) for controller-only admin endpoints.
 │   ├── arbitrators.rs      Curated arbitrator registry (register, status changes, eligibility).
-│   ├── deals.rs            create / accept / reclaim / cancel / consent / reject / sign. Money flows on first action.
-│   ├── disputes.rs         Dispute lifecycle: panel draw, evidence, votes, finalize / withdraw payouts, auto-finalize.
-│   ├── expiry.rs           Expired-deal dispatcher: tip → refund payer; bound → expiry policy, then tally.
+│   ├── deals/              A deal, one module per step: create, consent, signing, expired, payout, termination, fees, queries.
+│   ├── disputes/           A dispute, one module per step: opening, evidence, voting, panel, fees, payout, finalize, withdrawal, queries.
+│   ├── expiry.rs           The expiry sweep: takes the expired deals in turn and has `deals` end each one.
 │   ├── housekeeping.rs     Two repeating timers (every 5 minutes): the expiry sweep and the dispute auto-finalize.
 │   ├── icrc7.rs            ICRC-7 service logic (token metadata, ownership, transfer rejection).
 │   └── reliability.rs      Reliability score (deals as payer or recipient) + open-deal limit checked at create.
@@ -50,7 +50,7 @@ src/escrow/src/
 │                           on upgrade, processing locks.
 ├── ledger.rs               ICRC-1 / -2 inter-canister call helpers (`send_deal_transfer` records
 │                           a deal's in-flight transfer for retries); `raw_rand` wrapper.
-├── subaccounts.rs          Deterministic per-deal subaccount derivation.
+├── subaccounts.rs          The canister's own accounts: one per deal, and the treasury.
 ├── validation.rs           State-machine + consent + input validation.
 └── guards.rs               Caller authentication guards (`caller_is_not_anonymous`).
 ```
@@ -75,12 +75,9 @@ services/    (orchestration, business logic)
 
 ```
 housekeeping → expiry, disputes
-expiry       → deals, disputes
+expiry       → deals
 deals        → disputes, reliability
 ```
-
-`deals::reclaim` calls back into `expiry` for a bound deal. It is the
-only call against the arrows: do not add another.
 
 ## Naming conventions
 
@@ -89,12 +86,12 @@ rest are on you.
 
 ### File suffixes
 
-| Where             | Convention              | Example                                          |
-| ----------------- | ----------------------- | ------------------------------------------------ |
-| `api/<area>/`     | One module per concern  | `api.rs`, `params.rs`, `results.rs`, `errors.rs` |
-| `services/`       | `<area>.rs` per concern | `deals.rs`, `expiry.rs`, `icrc7.rs`              |
-| `types/`          | `<area>.rs` per concern | `deal.rs`, `state.rs`, `ledger_types.rs`         |
-| Top-level helpers | `<concern>.rs`          | `validation.rs`, `guards.rs`, `memory.rs`        |
+| Where             | Convention                                        | Example                                          |
+| ----------------- | ------------------------------------------------- | ------------------------------------------------ |
+| `api/<area>/`     | One module per concern                            | `api.rs`, `params.rs`, `results.rs`, `errors.rs` |
+| `services/`       | `<area>.rs`, or a folder with one module per step | `expiry.rs`, `disputes/voting.rs`                |
+| `types/`          | `<area>.rs` per concern                           | `deal.rs`, `state.rs`, `ledger_types.rs`         |
+| Top-level helpers | `<concern>.rs`                                    | `validation.rs`, `guards.rs`, `memory.rs`        |
 
 ### Symbols
 
@@ -143,55 +140,10 @@ See [`patterns.md#errors`](./patterns.md#errors) for the full taxonomy.
 ## State machine
 
 `DealStatus` transitions are gated by the `validate_can_*` family in
-`validation.rs`. The current valid edges (RFC-001 added the `Disputed`,
-`ArbitratedSettled`, `ArbitratedRefunded` triple; the two-signature
-tally + `Aborted` + a fixed auto-YES expiry rule landed in PR #41
-without a preceding RFC, and PR #113 replaced that rule with the
-per-deal `expiry_policy`; PR #41 also restructured the create / consent flow into
-the **commit-at-first-action** model: `fund_deal` was removed and
-money now moves on each party's first interaction with the deal):
-
-```
-                      create_deal (creator deposits everything they owe)
-                                          │
-        ┌─────────────────────────────────┼─────────────────────────────────┐
-        ▼ tip (recipient = None)          ▼ bound (3a / 3b)                  │
-     Funded                            Created                               │
-        │                                 │                                  │
-        │                                 ├─ cancel_deal / reject_deal ─▶ Cancelled / Rejected
-        │                                 │
-        │                                 ▼ consent_deal (counterparty deposits THEIR obligation)
-        │                              Funded
-        │                                 │
-        │ accept_deal(claim_code)         ▼ [two-sig tally]
-        ▼                                 ├─ BothYes ──▶ Settled
-     Settled                              ├─ BothNo  ──▶ Aborted
-                                          ├─ Mixed   ──▶ Disputed (auto-open)
-                                          └─ open_dispute ──▶ Disputed
-                                                                │
-                                                                ├─ majority CC ──▶ ArbitratedSettled
-                                                                ├─ majority IC ──▶ ArbitratedRefunded
-                                                                ├─ no majority ──▶ Disputed (silent arbitrators replaced, new round, Q9)
-                                                                └─ Q12 withdrawn ─▶ ArbitratedSettled / ArbitratedRefunded
-
-EXPIRY (bound deal):     expiry_policy fills in Empty signatures → re-tally → Settled / Aborted / Disputed
-EXPIRY (tip):            refund payer → Refunded (also via manual reclaim_deal)
-```
-
-`Funded → Settled` / `Aborted` / `Disputed` is driven by the two-party
-signature tally in `services::deals::record_signature_and_dispatch`,
-called from both `sign_yes` / `sign_no` and (for bound deals) `accept_deal`:
-
-| Tally                | Outcome          | Notes                                                                      |
-| -------------------- | ---------------- | -------------------------------------------------------------------------- |
-| both `Yes`           | `Settled`        | Recipient receives payout.                                                 |
-| both `No`            | `Aborted`        | Same fee math as `Refunded`; refund to payer.                              |
-| mixed                | `Disputed`       | Auto-opens via `disputes::open` (or `open_post_expiry` from the sweep).    |
-| at least one `Empty` | (stays `Funded`) | Signature recorded; deal sits until the other party signs or expiry fires. |
-
-Direct callers of `open_dispute` follow the legacy explicit path:
-caller-as-`No` is recorded on the deal, the panel is selected, status
-flips to `Disputed`.
+`validation.rs`. The edges are drawn in
+[`src/escrow/README.md`](../../../src/escrow/README.md#state-machine), and
+[`patterns.md`](./patterns.md#state-machine) says which validator guards each
+and how the two signatures decide.
 
 `Settled`, `Refunded`, `Cancelled`, `Rejected`, `Aborted`,
 `ArbitratedSettled`, `ArbitratedRefunded` are terminal. `Disputed` is
@@ -200,9 +152,7 @@ resolves.
 
 **Adding a new state or edge requires an [RFC](../governance.md#rfc-workflow).**
 The accepted RFC dictates the new transition table; the implementation
-PR adds it. (PR #41 was an explicit user-approved exception to ship
-without a preceding RFC; future state changes default back to
-RFC-first.)
+PR adds it.
 
 ## Where to put new files (decision tree)
 
