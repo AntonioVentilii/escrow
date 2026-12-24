@@ -228,9 +228,7 @@ pub async fn create(
         execute_create_time_creator_deposit(deal.id, &deal, caller, token_ledger, now).await?;
     }
 
-    load_deal(deal.id)
-        .map(|d| DealView::from(&d))
-        .ok_or(EscrowError::NotFound)
+    view(deal.id)
 }
 
 /// Pulls everything the creator is on the hook for into the deal
@@ -458,7 +456,7 @@ pub async fn accept(
     // answer is the full `DealView`. A tip's claimer whose payout is still unanswered retries it
     // here, after expiry too: the claim was made in time.
     if deal.party(caller).is_some() || validation::pending_tip_claimer(&deal) == Some(caller) {
-        if let Some(finished) = finish_pending_payout(deal_id, caller, now).await {
+        if let Some(finished) = finish_pending_payout(deal_id, caller).await {
             return finished;
         }
     }
@@ -504,7 +502,7 @@ pub async fn reclaim(
 ) -> Result<DealView, EscrowError> {
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
     if deal.party(caller).is_some() {
-        if let Some(finished) = finish_pending_payout(deal_id, caller, now).await {
+        if let Some(finished) = finish_pending_payout(deal_id, caller).await {
             return finished;
         }
     }
@@ -538,13 +536,11 @@ pub async fn reclaim(
     // since signatures don't apply to tip flows.
     if deal.recipient.is_some() {
         super::expiry::dispatch_one_expired(deal_id, now).await?;
-        return load_deal(deal_id)
-            .map(|d| DealView::from(&d))
-            .ok_or(EscrowError::NotFound);
+        return view(deal_id);
     }
 
     let _lock = lock_deal(deal_id)?;
-    execute_reclaim(deal_id, &deal, caller).await
+    execute_refund(deal_id, &deal, caller, DealStatus::Refunded).await
 }
 
 pub async fn cancel(caller: Principal, deal_id: DealId, now: u64) -> Result<DealView, EscrowError> {
@@ -558,9 +554,7 @@ pub async fn cancel(caller: Principal, deal_id: DealId, now: u64) -> Result<Deal
         // creator's deposit recorded, and its refund may have failed
         // too: cancelling again is how that deposit comes back.
         return_cancelled_deposit(deal_id, caller).await?;
-        return load_deal(deal_id)
-            .map(|d| DealView::from(&d))
-            .ok_or(EscrowError::NotFound);
+        return view(deal_id);
     }
     execute_terminate(deal_id, caller, now, DealStatus::Cancelled).await
 }
@@ -691,7 +685,7 @@ async fn record_signature_and_dispatch(
         }
         validation::SignatureTally::BothNo => {
             let _lock = lock_deal(deal_id)?;
-            execute_refund(deal_id, &updated, caller, now, DealStatus::Aborted).await
+            execute_refund(deal_id, &updated, caller, DealStatus::Aborted).await
         }
         validation::SignatureTally::Mixed => {
             // Auto-open a dispute. `disputes::open` acquires its own
@@ -701,9 +695,7 @@ async fn record_signature_and_dispatch(
             // and the caller can retry by signing again or calling
             // `open_dispute` explicitly.
             disputes::open(caller, deal_id, now).await?;
-            load_deal(deal_id)
-                .map(|d| DealView::from(&d))
-                .ok_or(EscrowError::NotFound)
+            view(deal_id)
         }
         validation::SignatureTally::Pending => Ok(DealView::from(&updated)),
     }
@@ -764,6 +756,13 @@ pub fn get_escrow_account(caller: Principal, deal_id: DealId) -> Result<Account,
         return Err(EscrowError::NotAuthorised);
     }
     Ok(deal_account(&deal))
+}
+
+/// The deal as it is stored now.
+fn view(deal_id: DealId) -> Result<DealView, EscrowError> {
+    load_deal(deal_id)
+        .map(|d| DealView::from(&d))
+        .ok_or(EscrowError::NotFound)
 }
 
 // ---------------------------------------------------------------------------
@@ -845,9 +844,7 @@ async fn execute_counterparty_consent(
         }
     });
 
-    load_deal(deal_id)
-        .map(|d| DealView::from(&d))
-        .ok_or(EscrowError::NotFound)
+    view(deal_id)
 }
 
 /// Finishes a payout that stopped after its first transfer, or a tip
@@ -868,7 +865,6 @@ async fn execute_counterparty_consent(
 pub(crate) async fn finish_pending_payout(
     deal_id: DealId,
     caller: Principal,
-    now: u64,
 ) -> Option<Result<DealView, EscrowError>> {
     let deal = load_deal(deal_id)?;
     if let Some(claimer) = validation::pending_tip_claimer(&deal) {
@@ -891,7 +887,7 @@ pub(crate) async fn finish_pending_payout(
             Some(recipient) => execute_accept(deal_id, &deal, recipient).await,
             None => Err(EscrowError::NeitherPartySet),
         },
-        target => execute_refund(deal_id, &deal, caller, now, target).await,
+        target => execute_refund(deal_id, &deal, caller, target).await,
     })
 }
 
@@ -903,8 +899,7 @@ fn recorded_first_transfer(
     deal_id: DealId,
     target: &DealStatus,
 ) -> Result<Option<u128>, EscrowError> {
-    let pending = with_deal(deal_id, |d| d.pending_payout.clone()).flatten();
-    match pending {
+    match load_deal(deal_id).and_then(|d| d.pending_payout) {
         None => Ok(None),
         Some(p) if &p.target_status == target => Ok(Some(p.first_tx)),
         Some(p) => Err(EscrowError::InvalidState {
@@ -933,212 +928,118 @@ fn record_first_transfer(
     });
 }
 
+/// Settles a `Funded` deal: the recipient gets the amount.
 pub(crate) async fn execute_accept(
     deal_id: DealId,
     deal: &Deal,
     recipient: Principal,
 ) -> Result<DealView, EscrowError> {
-    // Defensive: re-check the deal's status under the per-deal lock
-    // that the caller is expected to be holding. The `deal`
-    // snapshot may be stale if the caller acquired the lock AFTER
-    // its own `load_deal` (e.g. the sign dispatcher releases its
-    // brief sig-write lock and re-acquires for the executor; the
-    // expiry sweep snapshots before locking; the legacy
-    // `accept` validates pre-lock). Without this guard the ledger
-    // fan-out below would fire against the stale `amount` /
-    // `fees` even though another caller already finalised the
-    // deal — at best the ledger rejects on insufficient subaccount
-    // balance, at worst it surfaces a confusing error to a caller
-    // whose intent ("settle this deal") is already satisfied.
-    // Idempotent return on a non-`Funded` status is the same shape
-    // as `validate_can_accept(Settled) → Ok(true)` upstream.
-    let still_funded = with_deal(deal_id, |d| d.status == DealStatus::Funded).unwrap_or(false);
-    if !still_funded {
-        return load_deal(deal_id)
-            .map(|d| DealView::from(&d))
-            .ok_or(EscrowError::NotFound);
-    }
-
-    let token_ledger = deal.asset.as_icrc()?;
-    let ledger_fee = ledger::fee(token_ledger).await?;
-    let reserve = deal.fees.dispute_reserve_per_party;
-
-    // Fan-out per RFC-002 § Q5:
-    //   - Recipient gets `amount − EF + DC/2 − LF` in ONE combined transfer (settlement + reserve
-    //     refund, minus the single LF burned on the outbound transfer).
-    //   - Payer gets `DC/2 − LF` in a separate transfer.
-    // Subaccount math: held `amount + DC` after fund. Outgoing
-    // ledger debits: `(amount − EF + DC/2)` (combined transfer
-    // amount + 1 LF burned by the ledger) + `DC/2` (payer reserve
-    // amount + 1 LF burned), totalling `amount − EF + DC`. Subaccount
-    // left with `(amount + DC) − (amount − EF + DC) = EF`.
-    let recipient_payout = deal
-        .amount
-        .saturating_sub(deal.fees.escrow_fee)
-        .saturating_add(reserve)
-        .saturating_sub(ledger_fee);
-    let payer_reserve_refund = reserve.saturating_sub(ledger_fee);
-
-    // The two transfers are not atomic. The first is recorded on the
-    // deal before the second runs, so a retry after a failed second
-    // transfer skips it instead of paying the recipient twice.
-    let payout_tx = if let Some(tx) = recorded_first_transfer(deal_id, &DealStatus::Settled)? {
-        tx
-    } else {
-        let tx = send_deal_transfer(
-            deal_id,
-            TransferLeg::SettlementPayout,
-            None,
-            Account::of(recipient),
-            recipient_payout,
-        )
-        .await?;
-        // A tip's claimer is bound only with the payout that landed:
-        // bound before it, a failed payout would leave the tip looking
-        // like a two-party deal, routed to the signature tally on the
-        // next claim. Until then the claim in flight is the
-        // `pending_transfer` record (`validation::pending_tip_claimer`).
-        with_deal(deal_id, |d| {
-            if d.recipient.is_none() {
-                d.recipient = Some(recipient);
-            }
-            d.recipient_consent = Consent::Accepted;
-        });
-        record_first_transfer(deal_id, DealStatus::Settled, tx, recipient, time());
-        tx
+    let payout = Payout {
+        target: DealStatus::Settled,
+        main: (TransferLeg::SettlementPayout, recipient),
+        reserve_return: (TransferLeg::SettlementReserveReturn, deal.payer),
     };
-
-    if payer_reserve_refund > 0 {
-        if let Some(payer) = deal.payer {
-            send_deal_transfer(
-                deal_id,
-                TransferLeg::SettlementReserveReturn,
-                None,
-                Account::of(payer),
-                payer_reserve_refund,
-            )
-            .await?;
-        }
-    }
-
-    let settled_at = time();
-    with_deal(deal_id, |d| {
-        if d.status == DealStatus::Funded {
-            d.status = DealStatus::Settled;
-            d.settled_at_ns = Some(settled_at);
-            d.payout_tx = Some(payout_tx);
-            d.pending_payout = None;
-            d.updated_at_ns = Some(settled_at);
-            d.updated_by = Some(recipient);
-        }
-    });
-
-    load_deal(deal_id)
-        .map(|d| DealView::from(&d))
-        .ok_or(EscrowError::NotFound)
+    pay_out(deal_id, deal, payout, recipient).await
 }
 
-async fn execute_reclaim(
-    deal_id: DealId,
-    deal: &Deal,
-    caller: Principal,
-) -> Result<DealView, EscrowError> {
-    let now = time();
-    execute_refund(deal_id, deal, caller, now, DealStatus::Refunded).await
-}
-
-/// Refunds a `Funded` deal to the payer using the same fee math
-/// as `execute_reclaim` and flips the status to `target_status`
-/// (one of [`DealStatus::Refunded`] for expiry / payer-reclaim
-/// flows, or [`DealStatus::Aborted`] for the mutual-No tally
-/// terminal). Per the project constraint "no fee logic changes for
-/// the new terminal", `Aborted` and `Refunded` share the entire
-/// fan-out: payer gets `amount − EF + DC/2 − LF` combined, recipient
-/// gets `DC/2 − LF`, and the operator's `EF` stays in the subaccount.
-///
-/// Idempotent: a non-`Funded` deal is left unchanged at the final
-/// `with_deal` write — the fee math runs once, the status flip
-/// fires once.
+/// Returns the amount of a `Funded` deal to the payer and ends it in
+/// `target`: `Refunded` for an expired tip, `Aborted` when both parties
+/// signed `No`. The two share the whole fan-out.
 pub(crate) async fn execute_refund(
     deal_id: DealId,
     deal: &Deal,
-    caller: Principal,
-    now_ns: u64,
-    target_status: DealStatus,
+    actor: Principal,
+    target: DealStatus,
 ) -> Result<DealView, EscrowError> {
-    // Defensive: re-check status under the per-deal lock the caller
-    // is expected to be holding — same rationale as `execute_accept`.
-    // Without this guard a stale `deal` snapshot reaching here
-    // (sign dispatcher's release-then-reacquire pattern, or the
-    // expiry sweep's snapshot-before-lock) would fire the ledger
-    // fan-out against a deal that another caller already finalised.
-    let still_funded = with_deal(deal_id, |d| d.status == DealStatus::Funded).unwrap_or(false);
-    if !still_funded {
-        return load_deal(deal_id)
-            .map(|d| DealView::from(&d))
-            .ok_or(EscrowError::NotFound);
+    let payer = deal.payer.ok_or(EscrowError::PayerNotSet)?;
+    let payout = Payout {
+        target,
+        main: (TransferLeg::RefundPayout, payer),
+        reserve_return: (TransferLeg::RefundReserveReturn, deal.recipient),
+    };
+    pay_out(deal_id, deal, payout, actor).await
+}
+
+/// How a `Funded` deal ends without a panel.
+struct Payout {
+    target: DealStatus,
+    /// Who gets the amount, with its own reserve.
+    main: (TransferLeg, Principal),
+    /// Who gets only its reserve back. Nobody on a tip.
+    reserve_return: (TransferLeg, Option<Principal>),
+}
+
+/// Sends the two transfers of `payout` and flips the deal to its target
+/// status. The caller holds the per-deal lock.
+///
+/// RFC-002 § Q5: the subaccount holds `amount + DC`. The main transfer
+/// takes `amount − EF + DC/2` and the reserve return `DC/2`, the ledger
+/// fee of each included, which leaves `EF`.
+async fn pay_out(
+    deal_id: DealId,
+    deal: &Deal,
+    payout: Payout,
+    actor: Principal,
+) -> Result<DealView, EscrowError> {
+    // `deal` may have been read before the lock was taken. Another call
+    // may have concluded the deal since, and then its outcome stands: no
+    // money moves twice.
+    let current = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
+    if current.status != DealStatus::Funded {
+        return Ok(DealView::from(&current));
     }
 
-    let payer = deal.payer.ok_or(EscrowError::PayerNotSet)?;
-    let token_ledger = deal.asset.as_icrc()?;
-    let ledger_fee = ledger::fee(token_ledger).await?;
+    let ledger_fee = ledger::fee(deal.asset.as_icrc()?).await?;
     let reserve = deal.fees.dispute_reserve_per_party;
+    let (main_leg, main_to) = payout.main;
 
-    // Symmetric fan-out with `execute_accept`, but the deal amount
-    // flows BACK to the payer.
-    //   - Payer gets `amount − EF + DC/2 − LF` combined (deal-amount refund + their own reserve
-    //     refund, minus one outbound LF).
-    //   - Recipient gets `DC/2 − LF` separately.
-    let payer_refund = deal
-        .amount
-        .saturating_sub(deal.fees.escrow_fee)
-        .saturating_add(reserve)
-        .saturating_sub(ledger_fee);
-    let recipient_reserve_refund = reserve.saturating_sub(ledger_fee);
-
-    // Same two-step record as `execute_accept`.
-    let refund_tx = if let Some(tx) = recorded_first_transfer(deal_id, &target_status)? {
+    // The two transfers are not atomic. The first is recorded on the
+    // deal before the second runs, so a retry after a failed second
+    // transfer skips it instead of paying it twice.
+    let main_tx = if let Some(tx) = recorded_first_transfer(deal_id, &payout.target)? {
         tx
     } else {
-        let tx = send_deal_transfer(
-            deal_id,
-            TransferLeg::RefundPayout,
-            None,
-            Account::of(payer),
-            payer_refund,
-        )
-        .await?;
-        record_first_transfer(deal_id, target_status.clone(), tx, caller, now_ns);
+        let amount = deal
+            .amount
+            .saturating_sub(deal.fees.escrow_fee)
+            .saturating_add(reserve)
+            .saturating_sub(ledger_fee);
+        let tx = send_deal_transfer(deal_id, main_leg, None, Account::of(main_to), amount).await?;
+        if payout.target == DealStatus::Settled {
+            // A tip's claimer is bound only with the payout that landed:
+            // bound before it, a failed payout would leave the tip looking
+            // like a two-party deal, routed to the signature tally on the
+            // next claim. Until then the claim in flight is the
+            // `pending_transfer` record (`validation::pending_tip_claimer`).
+            with_deal(deal_id, |d| {
+                d.recipient.get_or_insert(main_to);
+                d.recipient_consent = Consent::Accepted;
+            });
+        }
+        record_first_transfer(deal_id, payout.target.clone(), tx, actor, time());
         tx
     };
 
-    if recipient_reserve_refund > 0 {
-        if let Some(recipient) = deal.recipient {
-            send_deal_transfer(
-                deal_id,
-                TransferLeg::RefundReserveReturn,
-                None,
-                Account::of(recipient),
-                recipient_reserve_refund,
-            )
-            .await?;
-        }
+    let reserve_refund = reserve.saturating_sub(ledger_fee);
+    if let (true, (leg, Some(to))) = (reserve_refund > 0, payout.reserve_return) {
+        send_deal_transfer(deal_id, leg, None, Account::of(to), reserve_refund).await?;
     }
 
+    let concluded_at = time();
     with_deal(deal_id, |d| {
-        if d.status == DealStatus::Funded {
-            d.status = target_status;
-            d.refunded_at_ns = Some(now_ns);
-            d.refund_tx = Some(refund_tx);
-            d.pending_payout = None;
-            d.updated_at_ns = Some(now_ns);
-            d.updated_by = Some(caller);
+        if payout.target == DealStatus::Settled {
+            d.settled_at_ns = Some(concluded_at);
+            d.payout_tx = Some(main_tx);
+        } else {
+            d.refunded_at_ns = Some(concluded_at);
+            d.refund_tx = Some(main_tx);
         }
+        d.status = payout.target;
+        d.pending_payout = None;
+        d.updated_at_ns = Some(concluded_at);
+        d.updated_by = Some(actor);
     });
-
-    load_deal(deal_id)
-        .map(|d| DealView::from(&d))
-        .ok_or(EscrowError::NotFound)
+    view(deal_id)
 }
 
 /// Returns the deposits made on a `Created` deal and flips the status
@@ -1250,9 +1151,7 @@ async fn execute_terminate(
         }
     });
 
-    load_deal(deal_id)
-        .map(|d| DealView::from(&d))
-        .ok_or(EscrowError::NotFound)
+    view(deal_id)
 }
 
 /// The parties a cancel or reject of `deal` returns a deposit to, as
@@ -1335,9 +1234,7 @@ async fn execute_terminate_with_reject(
         *d.consent_of_mut(party) = Consent::Rejected;
     });
     // Read again so the reply shows the rejection just stored.
-    load_deal(deal_id)
-        .map(|d| DealView::from(&d))
-        .ok_or(EscrowError::NotFound)
+    view(deal_id)
 }
 
 // ---------------------------------------------------------------------------

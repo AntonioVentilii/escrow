@@ -71,7 +71,7 @@ pub(crate) async fn dispatch_one_expired(deal_id: DealId, now: u64) -> Result<()
     // A payout that stopped after its first transfer, or a tip claim
     // whose payout is unanswered, finishes as recorded, whatever the
     // signatures or the expiry say now.
-    if let Some(finished) = deals::finish_pending_payout(deal_id, canister_self(), now).await {
+    if let Some(finished) = deals::finish_pending_payout(deal_id, canister_self()).await {
         return finished.map(|_| ());
     }
 
@@ -81,7 +81,7 @@ pub(crate) async fn dispatch_one_expired(deal_id: DealId, now: u64) -> Result<()
     // `pending_payout` before any second one.
     if deal.recipient.is_none() {
         let _lock = lock_deal(deal_id)?;
-        return deals::execute_refund(deal_id, &deal, canister_self(), now, DealStatus::Refunded)
+        return deals::execute_refund(deal_id, &deal, canister_self(), DealStatus::Refunded)
             .await
             .map(|_| ());
     }
@@ -108,18 +108,18 @@ pub(crate) async fn dispatch_one_expired(deal_id: DealId, now: u64) -> Result<()
         SignatureTally::BothYes => {
             let recipient = deal.recipient.expect("bound deal in dispatch_one_expired");
             let _lock = lock_deal(deal_id)?;
-            let result = deals::execute_accept(deal_id, &deal, recipient).await;
-            result.map(|_| ())
+            deals::execute_accept(deal_id, &deal, recipient)
+                .await
+                .map(|_| ())
         }
         SignatureTally::BothNo => {
             // Use the canister principal as the abort initiator —
             // neither party "won", the system is just dispatching
             // the agreed-upon outcome.
             let _lock = lock_deal(deal_id)?;
-            let result =
-                deals::execute_refund(deal_id, &deal, canister_self(), now, DealStatus::Aborted)
-                    .await;
-            result.map(|_| ())
+            deals::execute_refund(deal_id, &deal, canister_self(), DealStatus::Aborted)
+                .await
+                .map(|_| ())
         }
         SignatureTally::Mixed => {
             // The party whose effective signature is `No` is the
