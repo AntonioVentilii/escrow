@@ -48,6 +48,11 @@ pub async fn send_deal_transfer(/* … */) -> Result<u128, EscrowError> { /* …
 All public flows return `Result<T, EscrowError>`, and each endpoint turns
 it into a named enum defined with `candid_result!` (`api/mod.rs`).
 
+A deal or a dispute in the wrong state is refused with
+`EscrowError::wrong_status(expected, status)` or
+`EscrowError::wrong_phase(expected, actual)`: a service never formats a
+status or a phase itself.
+
 ### Adding a variant
 
 1. Add it to the enum in `api/deals/errors.rs` with a doc comment that
@@ -180,7 +185,7 @@ The pattern is **early-return-Ok on already-terminal status**:
 match deal.status {
     DealStatus::Refunded => return Ok(true), // idempotent
     DealStatus::Funded => {}
-    _ => return Err(EscrowError::InvalidState { … }),
+    other => return Err(EscrowError::wrong_status("Funded", other)),
 }
 ```
 
