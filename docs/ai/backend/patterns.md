@@ -60,8 +60,8 @@ pub async fn transfer(/* … */) -> Result<u128, EscrowError> { … }
 ## Errors
 
 `EscrowError` (in `api/deals/errors.rs`) is the canonical error type.
-All public flows return `Result<T, EscrowError>` (or a `*Result` enum
-that inlines this shape for Candid).
+All public flows return `Result<T, EscrowError>`, and each endpoint turns
+it into a named enum defined with `candid_result!` (`api/mod.rs`).
 
 ### Adding a variant
 
