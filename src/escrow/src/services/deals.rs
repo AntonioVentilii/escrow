@@ -1273,6 +1273,11 @@ async fn execute_terminate(
     let deal = load_deal(deal_id).ok_or(EscrowError::NotFound)?;
     let reserve = deal.fees.dispute_reserve_per_party;
     let (payer_refund_to, recipient_refund_to) = termination_depositors(&deal);
+    // A reserve that did not even cover the ledger fee at create stays in
+    // the subaccount, as when a payout ends the deal, instead of keeping the
+    // deal open until the ledger lowers its fee.
+    let recipient_refund_to =
+        recipient_refund_to.filter(|_| reserve > deal.fees.ledger_fee_at_create);
 
     if payer_refund_to.is_some() || recipient_refund_to.is_some() {
         let ledger_fee = ledger::fee(deal.asset.as_icrc()?).await?;
