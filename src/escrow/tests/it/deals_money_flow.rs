@@ -48,59 +48,16 @@ use serde::de::DeserializeOwned;
 use crate::utils::{
     icrc_ledger::{Account, IcrcLedger, IcrcLedgerBuilder},
     pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
+    setup::{admin, bound_deal_args, escrow_and_ledger, get_deal, payer, recipient, CREATION_FEE},
 };
 
 // ---------------------------------------------------------------------------
 // Test principals
 // ---------------------------------------------------------------------------
 
-fn payer() -> Principal {
-    Principal::from_slice(&[1])
-}
-
-fn recipient() -> Principal {
-    Principal::from_slice(&[2])
-}
-
-fn admin() -> Principal {
-    Principal::from_slice(&[200])
-}
-
 // ---------------------------------------------------------------------------
 // Setup
 // ---------------------------------------------------------------------------
-
-/// Spins up a fresh pocket-ic instance with both the escrow canister
-/// and the ICRC-1 ledger installed. Pre-funds both `payer` and
-/// `recipient` so each can cover their respective `DC/2` deposit +
-/// ledger fees under the RFC-002 two-sided flow.
-fn setup() -> (Arc<PocketIc>, PicCanister, IcrcLedger) {
-    let pic = Arc::new(PocketIc::new());
-    let escrow = PicCanisterBuilder::new("escrow")
-        .with_controllers(vec![admin()])
-        .deploy_to(&pic);
-    let ledger = IcrcLedgerBuilder::new()
-        .with_initial_balance(payer(), 1_000_000_000_000)
-        .with_initial_balance(recipient(), 1_000_000_000_000)
-        .deploy_to(&pic);
-    ledger.allow_in(&escrow, admin());
-    (pic, escrow, ledger)
-}
-
-/// Arguments of a bound deal between [`payer`] and [`recipient`].
-fn bound_deal_args(ledger: &IcrcLedger, amount: u128, expires_at_ns: u64) -> CreateDealArgs {
-    CreateDealArgs {
-        amount,
-        asset: Asset::Icrc(ledger.principal()),
-        expires_at_ns,
-        payer: Some(payer()),
-        recipient: Some(recipient()),
-        title: None,
-        note: None,
-        panel_size: None,
-        expiry_policy: None,
-    }
-}
 
 fn create_bound_deal_as(
     escrow: &PicCanister,
@@ -238,13 +195,6 @@ fn short_expiry(pic: &PocketIc) -> u64 {
     now_ns + bump
 }
 
-/// Default creation fee on the test ledger: `Config.creation_fee_multiplier`
-/// (2) times its transfer fee (`10_000`). Tests
-/// that need to pre-approve the creator's deposit hard-code this
-/// rather than reading it from the canister, so the approval call
-/// can fire BEFORE `create_deal`.
-const CREATION_FEE: u128 = 20_000;
-
 /// Conservative pre-approval headroom for a 3a payer-creator: the
 /// payer needs to cover `amount + DC/2 + creation_fee + 2*LF`
 /// (two `transfer_from`s at create — one to the deal subaccount,
@@ -287,20 +237,10 @@ fn setup_funded_3a_deal(
     consent(escrow, recipient(), deal.id);
     // pic.tick is unused here but the parameter is kept for callers that need a fresh time read.
     let _ = pic;
-    use_get_deal(escrow, payer(), deal.id)
+    get_deal(escrow, payer(), deal.id)
 }
 
 /// Convenience: refresh the latest `DealView` from canister state.
-fn use_get_deal(escrow: &PicCanister, caller: Principal, deal_id: u64) -> DealView {
-    let result: GetDealResult = escrow
-        .query(caller, "get_deal", (deal_id,))
-        .expect("get_deal call");
-    match result {
-        GetDealResult::Ok(view) => *view,
-        GetDealResult::Err(e) => panic!("get_deal: {e:?}"),
-    }
-}
-
 // ---------------------------------------------------------------------------
 // 3a happy path: payer-creator deposits everything at create →
 // recipient consent (deposits DC/2 + auto-flips to Funded) →
@@ -309,7 +249,7 @@ fn use_get_deal(escrow: &PicCanister, caller: Principal, deal_id: u64) -> DealVi
 
 #[test]
 fn accept_deal_3a_settles_with_two_sided_reserve_math() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let amount: u128 = 1_000_000_000;
     let lf = ledger.fee;
     let expires_at_ns = far_future(&pic);
@@ -482,7 +422,7 @@ fn settlement_stopped_after_the_first_transfer_finishes_on_retry() {
     });
     assert!(matches!(stopped, SignDealResult::Err(_)), "{stopped:?}");
 
-    let half_paid = use_get_deal(&escrow, payer(), deal.id);
+    let half_paid = get_deal(&escrow, payer(), deal.id);
     assert_eq!(half_paid.status, DealStatus::Funded);
     assert_eq!(
         half_paid.pending_payout.as_ref().map(|p| &p.target_status),
@@ -546,7 +486,7 @@ fn abort_stopped_after_the_first_transfer_finishes_from_the_expiry_sweep() {
     });
     assert!(matches!(stopped, SignDealResult::Err(_)), "{stopped:?}");
 
-    let half_paid = use_get_deal(&escrow, payer(), deal.id);
+    let half_paid = get_deal(&escrow, payer(), deal.id);
     assert_eq!(half_paid.status, DealStatus::Funded);
     assert_eq!(
         half_paid.pending_payout.as_ref().map(|p| &p.target_status),
@@ -570,7 +510,7 @@ fn abort_stopped_after_the_first_transfer_finishes_from_the_expiry_sweep() {
     pic.tick();
     for _ in 0..2 {
         process_expired(&escrow, admin(), 50);
-        let aborted = use_get_deal(&escrow, payer(), deal.id);
+        let aborted = get_deal(&escrow, payer(), deal.id);
         assert_eq!(aborted.status, DealStatus::Aborted);
         assert_eq!(aborted.pending_payout, None);
         assert_eq!(ledger.balance_of_owner(payer()), payer_refunded);
@@ -593,7 +533,7 @@ fn abort_stopped_after_the_first_transfer_finishes_from_the_expiry_sweep() {
 
 #[test]
 fn create_deal_3b_receiver_creator_deposits_reserve_atomically() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let amount: u128 = 1_000_000_000;
     let lf = ledger.fee;
 
@@ -631,7 +571,7 @@ fn create_deal_3b_naming_only_the_payer_pays_the_creation_fee() {
     // A recipient-creator usually names only the payer and lets
     // `resolve_parties` bind itself as recipient. The deal is bound,
     // so it pays the creation fee like any other bound deal.
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let amount: u128 = 1_000_000_000;
     let lf = ledger.fee;
     ledger.approve(
@@ -669,7 +609,7 @@ fn create_deal_3b_naming_only_the_payer_pays_the_creation_fee() {
 
 #[test]
 fn create_deal_3b_returns_dispute_reserve_required_without_approval() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     // Recipient does NOT approve. create_deal should fail and, since
     // no money moved, leave no deal behind.
     let result = try_create_bound_deal_as(
@@ -688,7 +628,7 @@ fn create_deal_3b_returns_dispute_reserve_required_without_approval() {
 
 #[test]
 fn create_deal_3a_returns_dispute_reserve_required_without_approval() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     // Symmetric coverage: payer-creator must also pre-approve at
     // create time. Without an approval the create call fails and
     // leaves no deal behind.
@@ -703,7 +643,7 @@ fn create_deal_3a_returns_dispute_reserve_required_without_approval() {
 
 #[test]
 fn create_deal_refunds_the_reserve_and_keeps_the_deal_when_the_creation_fee_fails() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let lf = ledger.fee;
     let amount: u128 = 1_000_000_000;
     // Under the default 5% arbitration fee the reserve is `amount / 40`.
@@ -718,7 +658,7 @@ fn create_deal_refunds_the_reserve_and_keeps_the_deal_when_the_creation_fee_fail
         CreateDealResult::Err(EscrowError::CreationFeeRequired) => {}
         other => panic!("expected CreationFeeRequired, got {other:?}"),
     }
-    let deal = use_get_deal(&escrow, recipient(), 1);
+    let deal = get_deal(&escrow, recipient(), 1);
     assert_eq!(deal.status, DealStatus::Cancelled);
     assert_eq!(
         recipient_before - ledger.balance_of_owner(recipient()),
@@ -767,7 +707,7 @@ fn cancel_returns_the_reserve_when_the_creation_fee_and_its_refund_both_fail() {
         "{created:?}"
     );
 
-    let deal = use_get_deal(&escrow, recipient(), 1);
+    let deal = get_deal(&escrow, recipient(), 1);
     assert_eq!(deal.status, DealStatus::Cancelled);
     let subaccount = deal.escrow_subaccount.clone();
     assert_eq!(
@@ -795,7 +735,7 @@ fn cancel_returns_the_reserve_when_the_creation_fee_and_its_refund_both_fail() {
 
 #[test]
 fn cancel_never_sends_an_unrecorded_counterparty_deposit_to_the_creator() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let lf = ledger.fee;
     let amount: u128 = 1_000_000_000;
     ledger.approve(
@@ -819,7 +759,7 @@ fn cancel_never_sends_an_unrecorded_counterparty_deposit_to_the_creator() {
         reserve,
     );
     assert_eq!(
-        use_get_deal(&escrow, payer(), deal.id).status,
+        get_deal(&escrow, payer(), deal.id).status,
         DealStatus::Created
     );
 
@@ -847,7 +787,7 @@ fn cancel_never_sends_an_unrecorded_counterparty_deposit_to_the_creator() {
 
 #[test]
 fn failed_creates_do_not_grow_the_state() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     for _ in 0..3 {
         let result =
             try_create_bound_deal_as(&escrow, payer(), &ledger, 1_000_000_000, far_future(&pic));
@@ -898,7 +838,7 @@ fn assert_no_deal_stored(escrow: &PicCanister) {
 
 #[test]
 fn reclaim_deal_auto_settles_bound_deal_when_both_silent_at_expiry() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let amount: u128 = 1_000_000_000;
     let lf = ledger.fee;
     let expires_at_ns = short_expiry(&pic);
@@ -945,7 +885,7 @@ fn reclaim_deal_auto_settles_bound_deal_when_both_silent_at_expiry() {
 
 #[test]
 fn process_expired_deals_auto_settles_bound_deal_when_both_silent_at_expiry() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let amount: u128 = 1_000_000_000;
     let lf = ledger.fee;
     let expires_at_ns = short_expiry(&pic);
@@ -989,7 +929,7 @@ fn process_expired_deals_auto_settles_bound_deal_when_both_silent_at_expiry() {
 
 #[test]
 fn sign_both_no_aborts_with_refund_money_flow() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let amount: u128 = 1_000_000_000;
     let lf = ledger.fee;
 
@@ -1036,7 +976,7 @@ fn sign_both_no_aborts_with_refund_money_flow() {
 
 #[test]
 fn sign_mixed_auto_opens_dispute() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let amount: u128 = 1_000_000_000;
 
     let deal = setup_funded_3a_deal(&pic, &escrow, &ledger, amount, far_future(&pic));
@@ -1059,7 +999,7 @@ fn sign_mixed_auto_opens_dispute() {
         SignDealResult::Err(EscrowError::InsufficientArbitrators { need, have }) => {
             assert!(have < need, "want < need, got need={need} have={have}");
             // Signature was still recorded under Phase 1 of sign().
-            let view = use_get_deal(&escrow, payer(), deal.id);
+            let view = get_deal(&escrow, payer(), deal.id);
             assert_eq!(view.payer_signature, Signature::No);
             assert_eq!(view.recipient_signature, Signature::Yes);
             assert_eq!(view.status, DealStatus::Funded);
@@ -1085,7 +1025,7 @@ fn reject_after_receiver_consent_refunds_minus_ledger_fee() {
     // creates, recipient REJECTS without consenting, and the
     // payer's create-time deposit is refunded minus one outgoing
     // LF. creation_fee stays in the treasury (forfeited per design).
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let amount: u128 = 1_000_000_000;
     let lf = ledger.fee;
 
@@ -1139,7 +1079,7 @@ fn reject_by_payer_3b_refunds_recipient_deposit() {
     // their `DC/2 + creation_fee` at create. Payer then rejects
     // BEFORE consenting. The recipient's `DC/2` deposit refunds
     // minus one outgoing LF. creation_fee stays in treasury.
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let amount: u128 = 1_000_000_000;
     let lf = ledger.fee;
 
@@ -1185,7 +1125,7 @@ fn reject_by_payer_3b_refunds_recipient_deposit() {
 
 #[test]
 fn consent_deal_is_idempotent_for_already_consented_receiver() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let amount: u128 = 1_000_000_000;
     let lf = ledger.fee;
 
@@ -1242,7 +1182,7 @@ fn consent_deal_is_idempotent_for_already_consented_receiver() {
 
 #[test]
 fn consent_deal_without_approval_returns_dispute_reserve_required() {
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let amount: u128 = 1_000_000_000;
     let lf = ledger.fee;
 
@@ -1274,7 +1214,7 @@ fn consent_deal_after_expiry_is_rejected_and_pulls_nothing() {
     // A late consent used to fund an already expired deal: neither
     // party could sign or open a dispute any more, and the expiry
     // sweep settled it to the recipient on the default-YES rule.
-    let (pic, escrow, ledger) = setup();
+    let (pic, escrow, ledger) = escrow_and_ledger();
     let amount: u128 = 1_000_000_000;
     let lf = ledger.fee;
     ledger.approve(
@@ -1300,7 +1240,7 @@ fn consent_deal_after_expiry_is_rejected_and_pulls_nothing() {
     }
     assert_eq!(ledger.balance_of_owner(recipient()), recipient_before);
     assert_eq!(
-        use_get_deal(&escrow, payer(), deal.id).status,
+        get_deal(&escrow, payer(), deal.id).status,
         DealStatus::Created
     );
 
@@ -1317,7 +1257,7 @@ fn consent_deal_after_expiry_is_rejected_and_pulls_nothing() {
         "cancel_deal: {cancelled:?}"
     );
     assert_eq!(
-        use_get_deal(&escrow, payer(), deal.id).status,
+        get_deal(&escrow, payer(), deal.id).status,
         DealStatus::Cancelled
     );
 }

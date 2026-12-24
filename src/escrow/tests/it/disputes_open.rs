@@ -33,20 +33,13 @@ use escrow::{
 };
 use pocket_ic::PocketIc;
 
-use crate::utils::pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait};
-
-fn user(id: u8) -> Principal {
-    Principal::from_slice(&[id])
-}
+use crate::utils::{
+    pic_canister::{PicCanister, PicCanisterBuilder, PicCanisterTrait},
+    setup::{escrow_alone, user},
+};
 
 fn ledger() -> Principal {
     Principal::from_slice(&[99])
-}
-
-fn setup() -> (Arc<PocketIc>, PicCanister) {
-    let pic = Arc::new(PocketIc::new());
-    let escrow = PicCanisterBuilder::new("escrow").deploy_to(&pic);
-    (pic, escrow)
 }
 
 // --- per-deal panel_size at create time ---
@@ -84,7 +77,7 @@ fn try_create_with_panel_size(
 
 #[test]
 fn create_deal_rejects_panel_size_below_min() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     // Default min = 3; n=1 is below.
     match try_create_with_panel_size(&escrow, user(20), Some(1)) {
         CreateDealResult::Err(EscrowError::PanelSizeOutOfRange { min, max, got }) => {
@@ -98,7 +91,7 @@ fn create_deal_rejects_panel_size_below_min() {
 
 #[test]
 fn create_deal_rejects_panel_size_above_max() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     // Default max = 11; n=13 is above.
     match try_create_with_panel_size(&escrow, user(21), Some(13)) {
         CreateDealResult::Err(EscrowError::PanelSizeOutOfRange { min, max, got }) => {
@@ -112,7 +105,7 @@ fn create_deal_rejects_panel_size_above_max() {
 
 #[test]
 fn create_deal_rejects_even_panel_size_in_range() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     // n=4 is within [3, 11] but even.
     match try_create_with_panel_size(&escrow, user(22), Some(4)) {
         CreateDealResult::Err(EscrowError::PanelSizeOutOfRange { min, max, got }) => {
@@ -162,7 +155,7 @@ fn create_deal_hard_fails_when_ledger_unreachable() {
 fn create_deal_refuses_an_unlisted_ledger_without_calling_it() {
     // Same fake ledger, not listed: refused before any call, so the
     // error is `UnsupportedAsset` rather than the call's `LedgerError`.
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     match try_create_with_panel_size(&escrow, user(31), Some(3)) {
         CreateDealResult::Err(EscrowError::UnsupportedAsset) => {}
         other => panic!("expected UnsupportedAsset, got: {other:?}"),
@@ -173,7 +166,7 @@ fn create_deal_refuses_an_unlisted_ledger_without_calling_it() {
 
 #[test]
 fn open_dispute_returns_not_found_for_unknown_deal() {
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let result: OpenDisputeResult = escrow
         .update(
             user(1),
@@ -193,7 +186,7 @@ fn open_dispute_rejects_anonymous_caller() {
     // The `caller_is_not_anonymous` guard fires before any deal lookup,
     // so we can probe it with a fabricated deal_id — no `create_deal`
     // (and therefore no real ledger) required.
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let result: Result<OpenDisputeResult, String> = escrow.update(
         Principal::anonymous(),
         "open_dispute",
@@ -211,7 +204,7 @@ fn open_dispute_rejects_anonymous_caller() {
 #[test]
 fn get_dispute_returns_not_found_for_unknown_id() {
     use escrow::api::disputes::results::GetDisputeResult;
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let result: GetDisputeResult = escrow
         .query(user(1), "get_dispute", (9_999_999_u64,))
         .expect("query failed");
@@ -225,7 +218,7 @@ fn get_dispute_returns_not_found_for_unknown_id() {
 #[test]
 fn get_public_dispute_returns_not_found_for_unknown_id() {
     use escrow::api::disputes::results::GetPublicDisputeResult;
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let result: GetPublicDisputeResult = escrow
         .query(user(1), "get_public_dispute", (9_999_999_u64,))
         .expect("query failed");
@@ -239,7 +232,7 @@ fn get_public_dispute_returns_not_found_for_unknown_id() {
 #[test]
 fn list_my_disputes_returns_empty_when_none() {
     use escrow::api::disputes::{params::ListMyDisputesArgs, results::DisputeView};
-    let (_pic, escrow) = setup();
+    let (_pic, escrow) = escrow_alone();
     let result: Vec<DisputeView> = escrow
         .query(
             user(1),
