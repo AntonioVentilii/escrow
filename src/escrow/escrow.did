@@ -164,8 +164,12 @@ type Asset = variant {
 	Icrc : principal
 };
 // Arguments for cancelling an unfunded deal.
+//
+// In `escrow.did` this type also stands for the arguments of the other
+// endpoints that take only a deal id, such as `consent_deal`, `reject_deal`,
+// `reclaim_deal` and `open_dispute`: Candid gives equal types one name.
 type CancelDealArgs = record {
-	// Identifier of the deal to cancel.
+	// Identifier of the deal.
 	deal_id : nat64
 };
 // Arguments for `cast_vote`.
@@ -1219,8 +1223,9 @@ service : () -> {
 	// minus one ledger fee. No `escrow_fee` is charged; the `creation_fee`
 	// stays in the treasury. Calling it again on a cancelled deal returns the
 	// creator's deposit when `create_deal` cancelled the deal and could not
-	// refund it. Funded deals cannot be cancelled: they end by the parties'
-	// signatures or at expiry.
+	// refund it. Funded deals cannot be cancelled: a tip ends when it is
+	// claimed or expires, a bound deal by the parties' signatures, by a dispute
+	// or at expiry.
 	cancel_deal : (CancelDealArgs) -> (AcceptDealResult);
 	// Casts a vote on a dispute. Caller must be on the panel and
 	// currently `Active`. Allowed only during the open voting window
@@ -1369,7 +1374,8 @@ service : () -> {
 	// Returns the owner account for each requested token ID.
 	//
 	// Ownership follows deal lifecycle: the payer owns the token in all states
-	// except `Settled` and `ArbitratedSettled`, where the recipient does.
+	// except `Settled` and `ArbitratedSettled`, where the recipient does. While
+	// a deal has no payer yet, its creator owns the token.
 	// Unknown IDs produce `None`.
 	icrc7_owner_of : (vec nat) -> (vec opt Account) query;
 	// Returns the permitted time drift for deduplication. Currently `None`.
@@ -1447,7 +1453,13 @@ service : () -> {
 	// would end it: its `expiry_policy` fills in each missing signature (`Yes`
 	// under the default `ReleaseToRecipient`), then both `Yes` settles to the
 	// recipient, both `No` refunds the payer (`Aborted`), and a mixed tally opens
-	// a dispute.
+	// a dispute. With too few eligible arbitrators the deal stays `Funded` and
+	// the sweep tries again on every round (`awaiting_arbitrators_since_ns`).
+	//
+	// A payout that already started comes first, whatever the expiry or the
+	// signatures say: it is finished as recorded, before expiry too, and either
+	// party may ask for it. A tip whose claim was sent but not answered is
+	// therefore paid to its claimer, not refunded.
 	reclaim_deal : (CancelDealArgs) -> (GetDealResult);
 	// Rejects a deal's terms. The deal transitions to `Rejected` (terminal).
 	//
