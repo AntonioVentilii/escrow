@@ -21,7 +21,7 @@ use crate::{
             Consent, Deal, DealFees, DealId, DealMetadata, DealStatus, Party, PendingPayout,
             Signature,
         },
-        dispute::DisputeConfig,
+        dispute::{DisputeConfig, DisputeOpening},
         ledger_types::{Account, TransferLeg},
     },
     validation,
@@ -704,7 +704,7 @@ async fn record_signature_and_dispatch(
             // the signature is still recorded, the deal stays `Funded`,
             // and the caller can retry by signing again or calling
             // `open_dispute` explicitly.
-            disputes::open(caller, deal_id, now).await?;
+            disputes::open(caller, deal_id, now, DisputeOpening::ByParty).await?;
             view(deal_id)
         }
         validation::SignatureTally::Pending => Ok(DealView::from(&updated)),
