@@ -1,5 +1,5 @@
-//! A two-party deal whose payout reached the ledger but whose reply was
-//! lost: its outcome can no longer change, and it can always be finished.
+//! A two-party deal whose outcome is decided but not paid yet: the outcome
+//! can no longer change, and the payout can always be finished.
 
 use core::time::Duration;
 
@@ -123,4 +123,39 @@ fn a_refund_whose_reply_was_lost_cannot_become_a_dispute() {
         TransferLeg::RefundPayout,
         &DealStatus::Aborted,
     );
+}
+
+#[test]
+fn an_outcome_both_signed_stands_when_the_ledger_was_down() {
+    for (endpoint, other, outcome) in [
+        ("sign_yes", "sign_no", DealStatus::Settled),
+        ("sign_no", "sign_yes", DealStatus::Aborted),
+    ] {
+        let (pic, escrow, ledger) = setup();
+        let deal = create_bound(&pic, &escrow, &ledger);
+        let reserve = deal.fees.dispute_reserve_per_party;
+        ledger.approve(recipient(), escrow.canister_id(), reserve + ledger.fee);
+        consent(&escrow, deal.id);
+        sign(&escrow, recipient(), endpoint, deal.id);
+        ledger.stop();
+        let unpaid = sign(&escrow, payer(), endpoint, deal.id);
+        assert!(matches!(unpaid, SignDealResult::Err(_)), "{unpaid:?}");
+        ledger.start();
+        let waiting = get_deal(&escrow, payer(), deal.id);
+        assert_eq!(waiting.status, DealStatus::Funded);
+        assert_eq!(waiting.pending_transfer, None);
+
+        let changed = sign(&escrow, recipient(), other, deal.id);
+        assert!(
+            matches!(
+                changed,
+                SignDealResult::Err(EscrowError::InvalidState { .. })
+            ),
+            "{changed:?}"
+        );
+
+        let repeated = sign(&escrow, recipient(), endpoint, deal.id);
+        assert!(matches!(repeated, SignDealResult::Ok(_)), "{repeated:?}");
+        assert_eq!(get_deal(&escrow, payer(), deal.id).status, outcome);
+    }
 }

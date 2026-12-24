@@ -724,16 +724,25 @@ pub fn validate_can_sign(
     caller_party(deal, caller)
 }
 
-/// The outcome a deal's payout is under way to, or `None`.
+/// The outcome a deal can no longer leave, or `None`.
 ///
-/// A payout is under way from the moment its first transfer is sent
-/// without an answer the escrow can rely on: it may have landed, so the
-/// outcome can no longer change. Once that transfer is known to have
+/// Two signatures that agree decide a `Funded` deal, whether or not its
+/// payout could start: if the ledger did not answer, the deal waits to be
+/// paid, not to be judged again. Otherwise a payout is under way from the
+/// moment its first transfer is sent without an answer the escrow can rely
+/// on, since it may have landed. Once that transfer is known to have
 /// landed, `pending_payout` holds the outcome until the second one does.
 #[must_use]
-pub fn payout_under_way(deal: &Deal) -> Option<DealStatus> {
+pub fn decided_outcome(deal: &Deal) -> Option<DealStatus> {
     if let Some(pending) = &deal.pending_payout {
         return Some(pending.target_status.clone());
+    }
+    if deal.status == DealStatus::Funded {
+        match tally_signatures(&deal.payer_signature, &deal.recipient_signature) {
+            SignatureTally::BothYes => return Some(DealStatus::Settled),
+            SignatureTally::BothNo => return Some(DealStatus::Aborted),
+            SignatureTally::Mixed | SignatureTally::Pending => {}
+        }
     }
     match deal.pending_transfer.as_ref()?.leg {
         TransferLeg::SettlementPayout => Some(DealStatus::Settled),
@@ -748,7 +757,7 @@ pub fn payout_under_way(deal: &Deal) -> Option<DealStatus> {
 /// (`services::deals::finish_pending_payout`, or the same `cancel_deal` /
 /// `reject_deal` for a `Created` deal).
 pub fn validate_no_pending_payout(deal: &Deal) -> Result<(), EscrowError> {
-    match payout_under_way(deal) {
+    match decided_outcome(deal) {
         None => Ok(()),
         Some(target) => Err(EscrowError::InvalidState {
             expected: "no payout in progress".to_owned(),
@@ -1916,9 +1925,6 @@ mod tests {
 
     #[test]
     fn open_dispute_rejects_open_payer_deal() {
-        // Payer is None (open-payer / invoice not yet paid): also
-        // rejected by DisputeRequiresBoundRecipient since both parties
-        // must be bound to dispute.
         let recip = test_principal(2);
         let deal = make_deal(DealStatus::Funded, None, Some(recip));
         assert!(matches!(
@@ -1971,11 +1977,6 @@ mod tests {
 
     #[test]
     fn open_dispute_rejects_deal_with_existing_dispute_attachment() {
-        // Funded but already has a dispute attached (e.g. the dispute
-        // resolved into ArbitratedSettled, leaving the audit-trail link:
-        // wait, status would be ArbitratedSettled then, not Funded.
-        // The realistic case: someone re-opens before status flips.
-        // Either way, the guard rejects DisputeAlreadyExists.
         let payer = test_principal(1);
         let recip = test_principal(2);
         let mut deal = make_deal(DealStatus::Funded, Some(payer), Some(recip));

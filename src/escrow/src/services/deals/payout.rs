@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// Finishes a payout that stopped halfway or whose first transfer is
-/// still unanswered ([`validation::payout_under_way`]), or returns `None`
+/// still unanswered ([`validation::decided_outcome`]), or returns `None`
 /// when the deal has none.
 ///
 /// The outcome is already decided and may be paid in part, so anyone
@@ -42,7 +42,7 @@ pub(crate) async fn finish_pending_payout(
         };
         return Some(execute_accept(deal_id, &deal, claimer).await);
     }
-    let target = validation::payout_under_way(&deal)?;
+    let target = validation::decided_outcome(&deal)?;
     if deal.status != DealStatus::Funded {
         return None;
     }
