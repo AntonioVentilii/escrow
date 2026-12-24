@@ -407,7 +407,8 @@ pub fn resolve_parties(
     Ok((payer, recipient, payer_consent, recipient_consent))
 }
 
-/// Returns `true` if the deal is already settled (idempotent success).
+/// Returns `true` if the deal is already settled and the caller is one of
+/// its parties (idempotent success).
 /// Returns `Err` if acceptance is not allowed.
 ///
 /// Acceptance requires:
@@ -422,7 +423,10 @@ pub fn validate_can_accept(
     claim_code: Option<&str>,
 ) -> Result<bool, EscrowError> {
     match deal.status {
-        DealStatus::Settled => return Ok(true),
+        // The answer is the full deal, so only its parties get it. A tip's
+        // claimer is its recipient by now.
+        DealStatus::Settled if deal.party(caller).is_some() => return Ok(true),
+        DealStatus::Settled => return Err(EscrowError::RecipientMismatch),
         DealStatus::Funded => {}
         _ => return Err(EscrowError::wrong_status("Funded", &deal.status)),
     }
@@ -752,16 +756,35 @@ pub fn validate_can_sign(
     caller_party(deal, caller)
 }
 
+/// The outcome a deal's payout is under way to, or `None`.
+///
+/// A payout is under way from the moment its first transfer is sent
+/// without an answer the escrow can rely on: it may have landed, so the
+/// outcome can no longer change. Once that transfer is known to have
+/// landed, `pending_payout` holds the outcome until the second one does.
+#[must_use]
+pub fn payout_under_way(deal: &Deal) -> Option<DealStatus> {
+    if let Some(pending) = &deal.pending_payout {
+        return Some(pending.target_status.clone());
+    }
+    match deal.pending_transfer.as_ref()?.leg {
+        TransferLeg::SettlementPayout => Some(DealStatus::Settled),
+        TransferLeg::RefundPayout if deal.recipient.is_some() => Some(DealStatus::Aborted),
+        TransferLeg::RefundPayout => Some(DealStatus::Refunded),
+        _ => None,
+    }
+}
+
 /// Refuses an action that could change the outcome of a deal whose
-/// payout already made its first transfer. Such a deal can only finish
-/// that payout (`services::deals::finish_pending_payout`, or the same
-/// `cancel_deal` / `reject_deal` for a `Created` deal).
+/// payout is under way. Such a deal can only finish that payout
+/// (`services::deals::finish_pending_payout`, or the same `cancel_deal` /
+/// `reject_deal` for a `Created` deal).
 pub fn validate_no_pending_payout(deal: &Deal) -> Result<(), EscrowError> {
-    match &deal.pending_payout {
+    match payout_under_way(deal) {
         None => Ok(()),
-        Some(pending) => Err(EscrowError::InvalidState {
+        Some(target) => Err(EscrowError::InvalidState {
             expected: "no payout in progress".to_owned(),
-            actual: format!("payout to {:?} in progress", pending.target_status),
+            actual: format!("payout to {target:?} in progress"),
         }),
     }
 }
@@ -1192,6 +1215,20 @@ mod tests {
         let payer = test_principal(1);
         let deal = make_deal(DealStatus::Settled, Some(payer), None);
         assert!(validate_can_accept(&deal, payer, 150, None).unwrap());
+    }
+
+    #[test]
+    fn accept_refuses_a_stranger_on_a_settled_deal() {
+        let deal = make_deal(
+            DealStatus::Settled,
+            Some(test_principal(1)),
+            Some(test_principal(2)),
+        );
+        assert!(validate_can_accept(&deal, test_principal(2), 150, None).unwrap());
+        assert!(matches!(
+            validate_can_accept(&deal, test_principal(3), 150, None),
+            Err(EscrowError::RecipientMismatch)
+        ));
     }
 
     #[test]
