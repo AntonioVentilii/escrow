@@ -156,6 +156,20 @@ Two rules keep the jobs from hanging on setup:
 
 The `lint` job restores `~/.cargo/registry`, `~/.cargo/git` and `target` (key: `Cargo.lock`, every `Cargo.toml` and `rust-toolchain.toml`, since a manifest can change dependency features without touching the lock) so clippy does not rebuild every dependency, and only a push to `main` saves them (`actions/cache/restore` and `actions/cache/save`, as in icdc-core): no pull request, queue or tag run can write a cache that a later run restores. Never use plain `actions/cache` here: it saves on every run, and zizmor's cache-poisoning audit fails on a workflow that also runs on tags.
 
+### What lint refuses
+
+Besides formatting, clippy, shellcheck and zizmor, `npm run lint` holds a few limits at the level the code had when they were added. They only tighten: a pull request that brings a number down lowers its limit too, and none is ever raised.
+
+| Check                          | Limit                                                                                                            |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `clippy.toml`                  | Lines, arguments and complexity of a function. Complexity is checked on the canister, not on the tests.          |
+| `scripts/lint.rust.sh`         | No `unwrap()`, `panic!`, `unreachable!` or `todo!` in the canister.                                              |
+| `scripts/lint.size.sh`         | 500 lines per Rust file, except the listed files, which may only shrink.                                         |
+| `scripts/lint.duplication.sh`  | The share of duplicated Rust lines (`.jscpd.json`).                                                              |
+| `scripts/lint.dead.sh`         | No public item that only its own unit tests use.                                                                 |
+| `scripts/lint.suppressions.sh` | The number of silenced lints, and no skipped test.                                                               |
+| `scripts/lint.dashes.sh`       | No em dash, and no en dash between spaces (rule 14), except the files counted in `scripts/lint.dashes.baseline`. |
+
 ### Releases
 
 Releases follow release-please, as in the maintainer's other canister repos:

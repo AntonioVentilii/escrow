@@ -9,6 +9,10 @@ CLIPPY_RUSTFLAGS=(-W deprecated)
 # (the wasm32 run above already enforces disallowed_macros on production code).
 DISALLOWED_MACROS_ALLOW=(-- -A clippy::disallowed_macros)
 
+# Only for the canister itself: a test may panic, and a long scenario is easier to read in one piece.
+PRODUCTION_LINTS=(-- -D clippy::cognitive_complexity -D clippy::unwrap_used -D clippy::panic
+  -D clippy::unreachable -D clippy::todo -D clippy::unimplemented)
+
 [[ "${1:-}" != "--help" ]] || {
   cat <<-EOF
 
@@ -48,7 +52,8 @@ for canister in "${CANISTERS[@]}"; do
     --manifest-path "$manifest_path" \
     --locked \
     --target wasm32-unknown-unknown \
-    --all-features
+    --all-features \
+    "${PRODUCTION_LINTS[@]}"
 
   RUSTFLAGS="${CLIPPY_RUSTFLAGS[*]}" cargo clippy ${FIX_ARGS[@]+"${FIX_ARGS[@]}"} \
     --manifest-path "$manifest_path" \
